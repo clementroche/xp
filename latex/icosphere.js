@@ -50,9 +50,75 @@ export function icosphere(subdivisions) {
   return {
     positions: new Float32Array(vertices.flatMap((v) => [...v, 0])),
     neighbours,
+    stencils: createStencils(vertices, neighbours, counts),
     indices: new Uint32Array(indices),
     count: vertices.length,
   }
+}
+
+// The triangles are not perfectly regular, and their spacing changes abruptly along the edges of
+// the original icosahedron. Treating all neighbours alike makes those edges show up as lines in
+// the ripples. So for each vertex, fit h = ax + by + cx²/2 + dxy + ey²/2 to its neighbours by
+// least squares, and keep how much each one weighs in the slope (xyz) and the curvature (w).
+function createStencils(vertices, neighbours, counts) {
+  const stencils = new Float32Array(neighbours.length * 4)
+
+  vertices.forEach((v, index) => {
+    const tangent = normalize(Math.abs(v[1]) < 0.9 ? [v[2], 0, -v[0]] : [0, -v[2], v[1]])
+    const bitangent = cross(v, tangent)
+
+    // lengths are divided by the spacing of the mesh, to keep the system well conditioned
+    const spacing = Math.hypot(...vertices[neighbours[index * 6]].map((n, i) => n - v[i]))
+    const rows = []
+    for (let k = 0; k < counts[index]; k++) {
+      const n = vertices[neighbours[index * 6 + k]]
+      const cos = dot(n, v)
+      const scale = Math.acos(Math.min(cos, 1)) / Math.sqrt(1 - cos * cos) / spacing
+      const x = dot(n, tangent) * scale
+      const y = dot(n, bitangent) * scale
+      rows.push([x, y, (x * x) / 2, x * y, (y * y) / 2])
+    }
+
+    const normal = rows[0].map((_, i) => rows[0].map((_, j) => rows.reduce((sum, r) => sum + r[i] * r[j], 0)))
+    const [a, b, c] = solve(normal, [
+      [1, 0, 0, 0, 0],
+      [0, 1, 0, 0, 0],
+      [0, 0, 1, 0, 1],
+    ])
+    rows.forEach((row, k) => {
+      const dx = dot(row, a) / spacing
+      const dy = dot(row, b) / spacing
+      const curvature = dot(row, c) / spacing ** 2
+      stencils.set([...tangent.map((t, i) => t * dx + bitangent[i] * dy), curvature], (index * 6 + k) * 4)
+    })
+  })
+
+  return stencils
+}
+
+// Solves matrix * x = b for several b, by Gauss-Jordan elimination.
+function solve(matrix, targets) {
+  const size = matrix.length
+  const m = matrix.map((row, i) => [...row, ...targets.map((target) => target[i])])
+  for (let i = 0; i < size; i++) {
+    let pivot = i
+    for (let j = i + 1; j < size; j++) if (Math.abs(m[j][i]) > Math.abs(m[pivot][i])) pivot = j
+    ;[m[i], m[pivot]] = [m[pivot], m[i]]
+    for (let j = 0; j < size; j++) {
+      if (j === i) continue
+      const factor = m[j][i] / m[i][i]
+      for (let k = i; k < m[i].length; k++) m[j][k] -= factor * m[i][k]
+    }
+  }
+  return targets.map((_, t) => m.map((row, i) => row[size + t] / row[i]))
+}
+
+function dot(a, b) {
+  return a.reduce((sum, v, i) => sum + v * b[i], 0)
+}
+
+function cross(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 function normalize(v) {

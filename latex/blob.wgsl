@@ -9,6 +9,7 @@ struct Uniforms {
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> positions: array<vec4f>;
 @group(0) @binding(2) var<storage, read> neighbours: array<array<u32, 6>>;
+@group(0) @binding(3) var<storage, read> stencils: array<array<vec4f, 6>>; // slope, curvature
 @group(1) @binding(0) var<storage, read> heights: array<f32>;
 
 // 4D simplex noise by Ian McEwan and Stefan Gustavson (Ashima Arts), MIT.
@@ -87,16 +88,13 @@ fn snoise(v: vec4f) -> vec4f {
   return 132.0 * result;
 }
 
-// Slope of the ripples along the surface, fitted to the surrounding vertices.
+// Slope of the ripples along the surface.
 fn rippleGradient(index: u32) -> vec3f {
-  let ring = neighbours[index];
-  let count = select(6u, 5u, ring[5] == index);
   var sum = vec3f(0.0);
-  for (var k = 0u; k < count; k++) {
-    let edge = positions[ring[k]].xyz - positions[index].xyz;
-    sum += edge * (heights[ring[k]] - heights[index]) / dot(edge, edge);
+  for (var k = 0u; k < 6; k++) {
+    sum += (heights[neighbours[index][k]] - heights[index]) * stencils[index][k].xyz;
   }
-  return sum * 2.0 / f32(count);
+  return sum;
 }
 
 struct Varyings {
