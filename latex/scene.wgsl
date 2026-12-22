@@ -32,7 +32,7 @@ struct Hit {
 
 // Keep in sync with main.js
 const RIPPLES_CENTER = vec3f(0.0, 2.2, 0.0);
-const RIPPLES_SIZE = vec3f(72.0, 148.0, 64.0) * 0.058;
+const RIPPLES_SIZE = vec3f(60.0, 124.0, 52.0) * 0.07;
 
 const FLOOR = -1.8; // bottom of the vial, inside
 const FAR = 20.0;
@@ -231,8 +231,8 @@ const RIPPLE_LIMIT = 0.08;
 // smooths the outline.
 fn trace(origin: vec3f, direction: vec3f, limit: f32) -> Hit {
   // the box that contains everything
-  let low = (vec3f(-2.3, -2.1, -2.3) - origin) / direction;
-  let high = (vec3f(2.3, 7.0, 2.3) - origin) / direction;
+  let low = (vec3f(-1.9, -1.9, -1.9) - origin) / direction;
+  let high = (vec3f(1.9, 6.7, 1.9) - origin) / direction;
   let near = min(low, high);
   let far = max(low, high);
   var t = max(max(near.x, near.y), max(near.z, 0.0));

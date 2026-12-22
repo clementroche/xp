@@ -2,7 +2,7 @@ import { Tween, elasticOut } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
-const MAX_PIXELS = 2.5e6 // every pixel follows a ray, sharper than this isn't worth it
+const MAX_PIXELS = 1.8e6 // every pixel follows a ray, sharper than this isn't worth it
 const FOV = radians(45)
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
@@ -15,13 +15,13 @@ const LABEL_FONT = 'Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Narrow
 const SCROLL_SPEED = 5 // higher follows the scroll more tightly
 
 // The volume where ripples travel, keep in sync with scene.wgsl
-const RIPPLES_SIZE = [72, 148, 64]
-const RIPPLES_CELL = 0.058
+const RIPPLES_SIZE = [60, 124, 52]
+const RIPPLES_CELL = 0.07
 const RIPPLES_CENTER = [0, 2.2, 0]
 
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.29
-const RIPPLE_SPEED = 0.31 // cells per step, unstable above 0.57
+const RIPPLE_SPEED = 0.257 // cells per step, unstable above 0.57
 const RIPPLE_FORCE = 0.28
 const VISCOSITY = 0.98
 
