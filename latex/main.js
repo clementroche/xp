@@ -42,6 +42,33 @@ const state = {
 const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
 
+// Power of the broken lamp: it stutters, dies, struggles to restart, then holds until the next time.
+// Never more than three flashes a second. [seconds, power], loops every LAMP_LOOP seconds.
+const LAMP_LOOP = 9.4
+const LAMP_FAULTS = [
+  [0, 1],
+  [2.6, 0.1],
+  [2.72, 1],
+  [3.1, 0.15],
+  [3.5, 0.8],
+  [3.62, 0.03],
+  [4.7, 0.35],
+  [4.82, 0.05],
+  [5.3, 1],
+  [7.9, 0.3],
+  [8, 1],
+]
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+function brokenLamp(seconds) {
+  if (reducedMotion.matches) return 1
+  const time = seconds % LAMP_LOOP
+  const index = LAMP_FAULTS.findLastIndex(([start]) => start <= time)
+  const [start, power] = LAMP_FAULTS[index]
+  const before = LAMP_FAULTS.at(index - 1)[1]
+  return power + (before - power) * Math.exp((start - time) * 30) // the tube takes a moment to fade
+}
+
 const lenis = new Lenis({ lerp: SCROLL_LERP })
 
 function onPointerMove(event) {
@@ -325,7 +352,7 @@ async function init() {
       ...camera.forward, camera.pixel,
       ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), latex.height, latex.size,
       latex.top, latex.bottom, latex.radius, latex.fill,
-      latex.pouring, latex.cap, 0, 0,
+      latex.pouring, latex.cap, brokenLamp(now / 1000), 0,
     ]))
 
     new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)

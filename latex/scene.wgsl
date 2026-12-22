@@ -17,6 +17,7 @@ struct Scene {
   fill: f32, // height of the latex in the vial
   pouring: f32, // how much the latex piles up where it lands
   cap: f32, // how far the cap is above the vial
+  lamp: f32, // power of the broken lamp
 }
 
 struct Hit {

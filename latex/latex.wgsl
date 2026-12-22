@@ -24,10 +24,10 @@ fn surfaceNormal(p: vec3f) -> vec3f {
 
 // What the latex is made of. Light fades inside of it, blue and red last the longest: thin parts
 // glow, thick ones are deep.
-const TINT = vec3f(0.036, 0.02, 0.085);
-const GLOW = vec3f(0.62, 0.3, 1.0); // what it scatters inside
-const ABSORPTION = vec3f(1.9, 5.6, 1.25); // per unit of thickness, blue and red travel far
-const BLEED = vec3f(0.5, 0.22, 0.6); // how far light wraps past the edge of the shadow
+const TINT = vec3f(0.4, 0.345, 0.245); // natural latex, milky ivory
+const GLOW = vec3f(0.85, 0.66, 0.36); // what it scatters inside
+const ABSORPTION = vec3f(2.6, 3.9, 7.5); // per unit of thickness, dense so only thin parts glow
+const BLEED = vec3f(0.6, 0.42, 0.22); // how far light wraps past the edge of the shadow
 const REFLECTANCE = 0.04;
 
 // Lights fixed in the room, they don't follow the camera or the pointer.
@@ -70,6 +70,7 @@ fn lamps(origin: vec3f, direction: vec3f, blur: f32, hall: bool) -> f32 {
   let p = origin.xz + direction.xz * t;
   let edge = 0.03 + t * blur;
   var q: vec2f;
+  var power = 1.0;
   if (hall) {
     if (p.y > -8.5 || p.y < HALL_LOW.z || abs(p.x) > 3.0) {
       return 0.0;
@@ -78,13 +79,16 @@ fn lamps(origin: vec3f, direction: vec3f, blur: f32, hall: bool) -> f32 {
     if (floor(p.y / 8.0) == -4.0) {
       return 0.0; // this one is dead
     }
+    if (floor(p.y / 8.0) == -2.0) {
+      power = scene.lamp * scene.lamp; // and this one is about to be
+    }
   } else {
     if (abs(p.x) > 8.0 || p.y < -8.0 || p.y > 16.0) {
       return 0.0;
     }
     q = 1.0 - abs(fract(p / 8.0) * 8.0 - 4.0); // one every 8 tiles, 2 tiles large
   }
-  return smoothstep(-edge, edge, q.x) * smoothstep(-edge, edge, q.y);
+  return smoothstep(-edge, edge, q.x) * smoothstep(-edge, edge, q.y) * power;
 }
 
 fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
@@ -125,7 +129,8 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
     // pools of light under each lamp, dimmer and dimmer
     let tube = (fract(p.z / 8.0) - 0.5) * 8.0;
     let dead = smoothstep(4.0, 2.0, abs(p.z + 28.0));
-    light *= (0.5 + 0.5 * exp(-tube * tube * 0.12) * (1.0 - dead)) * exp((p.z + 8.0) * 0.032);
+    let broken = smoothstep(9.0, 0.0, abs(p.z + 12.0)) * (1.0 - scene.lamp);
+    light *= (1.0 - broken * 0.75) * (0.5 + 0.5 * exp(-tube * tube * 0.12) * (1.0 - dead)) * exp((p.z + 8.0) * 0.032);
     let corners = 1.0 - 0.4 * exp(-min(p - HALL_LOW, HALL_HIGH + vec3f(0.0, 0.0, 9.0) - p) * 1.1) * (1.0 - side);
     light *= corners.x * corners.y;
   } else {
@@ -137,14 +142,15 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
     let away = max(max(abs(p.x), abs(p.z)) - 2.0, 0.0) + max(p.y + 1.93, 0.0);
     light *= 1.0 - 0.3 * exp(-away * 0.9);
   }
-  var color = WHITE * light;
+  // the whole room dips a little with the broken lamp
+  var color = WHITE * light * mix(0.88, 1.0, scene.lamp);
 
-  // the vial sits on its block, and light turns violet on its way through
+  // the vial sits on its block, and light turns amber on its way through
   if (block == 0 && n.y > 0.5) {
-    color *= 1.0 - vec3f(0.42, 0.5, 0.36) * exp(-max(length(p.xz) - 0.66, 0.0) * 3.5);
+    color *= 1.0 - vec3f(0.36, 0.42, 0.5) * exp(-max(length(p.xz) - 0.66, 0.0) * 3.5);
   }
   if (shadows && block == 0 && n.y > 0.5) {
-    color *= mix(vec3f(0.62, 0.52, 0.72), vec3f(1.0), castShadow(p + n * 0.02));
+    color *= mix(vec3f(0.66, 0.58, 0.47), vec3f(1.0), castShadow(p + n * 0.02));
   }
 
   let slanted = max(abs(dot(direction, n)), 0.08);
@@ -240,11 +246,11 @@ fn scattered(p: vec3f, direction: vec3f) -> vec3f {
     let path = select(crossed, AHEAD + ahead * mix(4.5, 1.0, closer), ahead > 0.0);
     let back = exp(-ABSORPTION * (travelled + path));
     let around = exp(-ABSORPTION * (travelled + max(depth, 0.0) * 1.3));
-    light += (BACK_COLOR * back * 1.45 + SKY * around * 0.1) * inside * step;
+    light += (BACK_COLOR * back * 1.1 + SKY * around * 0.12) * inside * step;
     travelled += step * inside * 0.5;
   }
   // and what comes straight through
-  return light * GLOW + BACK_COLOR * GLOW * exp(-ABSORPTION * travelled * 1.6) * 0.45;
+  return light * GLOW + BACK_COLOR * GLOW * exp(-ABSORPTION * travelled * 1.6) * 0.4;
 }
 
 fn occlusion(p: vec3f, n: vec3f) -> f32 {
@@ -263,6 +269,15 @@ fn toneMap(color: vec3f) -> vec3f {
 }
 
 // Without gloss where latex touches the glass: there is no air in between to reflect anything.
+// Wide highlight of a rough layer (GGX), it gives rubber its satin look.
+fn sheen(n: vec3f, v: vec3f, l: vec3f, roughness: f32) -> f32 {
+  let h = normalize(l + v);
+  let a = roughness * roughness;
+  let facing = saturate(dot(n, h));
+  let d = facing * facing * (a * a - 1.0) + 1.0;
+  return a * a / (3.14159 * d * d) * smoothstep(-0.1, 0.4, dot(n, l));
+}
+
 fn shadeLatex(p: vec3f, n: vec3f, v: vec3f, gloss: f32) -> vec3f {
   // never fully sideways, outlines would sparkle
   let facing = max(dot(n, v), 0.2);
@@ -280,11 +295,15 @@ fn shadeLatex(p: vec3f, n: vec3f, v: vec3f, gloss: f32) -> vec3f {
 
   color += scattered(p - n * 0.01, normalize(refract(-v, n, 1.0 / 1.4)));
 
+  // satin rubber under a glossy skin
+  let satin = KEY_COLOR * sheen(n, v, KEY, 0.58) * keyShadow + BACK_COLOR * sheen(n, v, BACK, 0.5) * 0.5;
+  color += satin * vec3f(1.0, 0.95, 0.85) * 0.06;
+
   // glossy skin
   let r = reflect(-v, n);
   let fresnel = REFLECTANCE + (1.0 - REFLECTANCE) * pow(1.0 - facing, 5.0);
   let mirrored = mix(0.15, 1.0, shadow(p + n * 0.02, r, 0.12)) * mix(open, 1.0, 0.4) * gloss;
-  return color * (1.0 - fresnel * gloss) + room(p, r, 0.02, false) * fresnel * mirrored;
+  return color * (1.0 - fresnel * gloss) + mix(room(p, r, 0.02, false), room(p, r, 0.3, false), 0.45) * fresnel * mirrored;
 }
 
 // The metal cap, with the rubber stopper under it.
@@ -424,7 +443,7 @@ fn render(start: vec3f) -> vec4f {
     let printed = ink(p) * step(0.0, -dot(direction, vec3f(p.x, 0.0, p.z)));
     let light = mix(GROUND, SKY, n.y * 0.5 + 0.5) * 2.0 + KEY_COLOR * (max(dot(n, KEY), 0.0) + 0.12) * 0.6;
     color += through * room(p, reflect(direction, n), 0.004, false) * fresnel;
-    color += through * 0.55 * light * printed * (1.0 - fresnel);
+    color += through * 0.012 * light * printed * (1.0 - fresnel);
     through *= (1.0 - fresnel) * (1.0 - printed);
     direction = refract(direction, n, 1.0 / GLASS);
 
