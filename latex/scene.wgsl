@@ -205,19 +205,22 @@ fn coatDistance(p: vec3f, detailed: bool) -> f32 {
 
 fn rippleHeight(p: vec3f) -> f32 {
   let uvw = (p - RIPPLES_CENTER) / RIPPLES_SIZE + 0.5;
-  return smoothSample(ripples, uvw).x;
+  let height = smoothSample(ripples, uvw).x * RIPPLE_HEIGHT;
+  // a pointer that stays still keeps pushing, latex only stretches so far
+  return height / sqrt(1.0 + pow(height / RIPPLE_LIMIT, 2.0));
 }
 
 fn latex(p: vec3f, detailed: bool) -> f32 {
   let falling = smin(blobDistance(p), streamDistance(p), 0.55 * smoothstep(0.0, 0.5, scene.blob.y) + 0.05);
   let distance = smin(falling, coatDistance(p, detailed), 0.22);
   if (detailed) {
-    return distance - rippleHeight(p) * RIPPLE_HEIGHT;
+    return distance - rippleHeight(p);
   }
   return distance;
 }
 
 const RIPPLE_HEIGHT = 0.04;
+const RIPPLE_LIMIT = 0.08;
 
 // Follows a ray until it touches latex. Rays that only graze it cover part of their pixel, which
 // smooths the outline.

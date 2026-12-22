@@ -21,7 +21,7 @@ const RIPPLES_CENTER = [0, 1.75, 0]
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.29
 const RIPPLE_SPEED = 0.39 // cells per step, unstable above 0.57
-const RIPPLE_FORCE = 0.38
+const RIPPLE_FORCE = 0.28
 const VISCOSITY = 0.98
 
 const IDLE = { frequency: 0.7, amplitude: 0.7, speed: 1, viscosity: VISCOSITY }
