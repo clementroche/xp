@@ -1,4 +1,5 @@
 import { icosphere } from './icosphere.js'
+import { loadShoe } from './shoe/load.js'
 import { Tween, elasticOut } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
@@ -13,7 +14,13 @@ const FAR = 20
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
 const ORBIT_SPEED = 3 // higher follows the pointer more tightly
-const HIT_RADIUS = 1.4 // the pointer hits a plain sphere, not the distorted one
+const PICK_RADIUS = 0.06
+const BLOB_RADIUS = 4 / 3 // average, noise pushes it both ways
+
+const MORPH_START = 0.05 // part of the scroll where the blob turns into the shoe
+const MORPH_END = 0.9
+const MORPH_SPREAD = 0.7 // how late the last point leaves compared to the first
+const SCROLL_SPEED = 5 // higher follows the scroll more tightly
 
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.22
@@ -36,6 +43,11 @@ const state = {
 
 const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
+
+function scrollProgress() {
+  const length = document.documentElement.scrollHeight - window.innerHeight
+  return length > 0 ? Math.min(Math.max(window.scrollY / length, 0), 1) : 0
+}
 
 function onPointerMove(event) {
   pointer.x = (event.clientX / window.innerWidth) * 2 - 1
@@ -81,22 +93,44 @@ function viewProjection({ right, up, back, distance }) {
   ]
 }
 
-// Where the pointer touches the sphere, as a direction from its centre.
-function pointerDirection({ right, up, back, distance, position }) {
+const smoothstep = (a, b, x) => {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1)
+  return t * t * (3 - 2 * t)
+}
+
+// The point of the sphere that currently lies under the pointer, whatever the shape is. Looks
+// for the vertices closest to the camera along the pointer's ray, and averages them.
+function pickDirection({ right, up, back, position }, sphere, shoe, morph) {
   if (!pointer.active) return OUTSIDE
 
   const tan = Math.tan(FOV / 2)
   const dx = pointer.x * tan * (canvas.width / canvas.height)
   const dy = pointer.y * tan
   const length = Math.hypot(dx, dy, 1)
-  const ray = back.map((v, i) => (right[i] * dx + up[i] * dy - v) / length)
+  const [rx, ry, rz] = back.map((v, i) => (right[i] * dx + up[i] * dy - v) / length)
 
-  const b = -distance / length
-  const discriminant = b * b - distance ** 2 + HIT_RADIUS ** 2
-  if (discriminant < 0) return OUTSIDE
+  const hits = []
+  let nearest = Infinity
+  for (let i = 0; i < sphere.positions.length; i += 4) {
+    const t = smoothstep(shoe.positions[i + 3], shoe.positions[i + 3] + 1, morph)
+    const blob = (1 - t) * BLOB_RADIUS
+    const x = sphere.positions[i] * blob + shoe.positions[i] * t - position[0]
+    const y = sphere.positions[i + 1] * blob + shoe.positions[i + 1] * t - position[1]
+    const z = sphere.positions[i + 2] * blob + shoe.positions[i + 2] * t - position[2]
+    const depth = x * rx + y * ry + z * rz
+    const weight = 1 - (x * x + y * y + z * z - depth * depth) / PICK_RADIUS ** 2
+    if (weight <= 0) continue
+    hits.push([i, depth, weight])
+    nearest = Math.min(nearest, depth)
+  }
 
-  const t = -b - Math.sqrt(discriminant)
-  return position.map((v, i) => (v + ray[i] * t) / HIT_RADIUS)
+  const sum = [0, 0, 0]
+  for (const [i, depth, weight] of hits) {
+    if (depth > nearest + PICK_RADIUS * 2) continue
+    for (let c = 0; c < 3; c++) sum[c] += sphere.positions[i + c] * weight
+  }
+  const norm = Math.hypot(...sum)
+  return norm > 0 ? sum.map((v) => v / norm) : OUTSIDE
 }
 
 // Viscosity is defined for one step per frame at 60 fps, like in 2019. These coefficients give
@@ -122,15 +156,22 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [ripplesModule, blobModule] = await Promise.all([
+  const sphere = icosphere(SUBDIVISIONS)
+  const [shoe, ripplesModule, shapeModule, blobModule] = await Promise.all([
+    loadShoe(sphere, MORPH_SPREAD),
     loadShader(device, './ripples.wgsl'),
+    loadShader(device, './shape.wgsl'),
     loadShader(device, './blob.wgsl'),
   ])
 
-  const [ripplesPipeline, blobPipeline] = await Promise.all([
+  const [ripplesPipeline, shapePipeline, blobPipeline] = await Promise.all([
     device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module: ripplesModule },
+    }),
+    device.createComputePipelineAsync({
+      layout: 'auto',
+      compute: { module: shapeModule },
     }),
     device.createRenderPipelineAsync({
       layout: 'auto',
@@ -148,16 +189,22 @@ async function init() {
     return buffer
   }
 
-  const sphere = icosphere(SUBDIVISIONS)
   const indexBuffer = createBuffer(sphere.indices, GPUBufferUsage.INDEX)
   const positionBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
   const neighbourBuffer = createBuffer(sphere.neighbours, GPUBufferUsage.STORAGE)
   const stencilBuffer = createBuffer(sphere.stencils, GPUBufferUsage.STORAGE)
 
+  const shoeBuffer = createBuffer(shoe.positions, GPUBufferUsage.STORAGE)
+  const shoeNormalBuffer = createBuffer(shoe.normals, GPUBufferUsage.STORAGE)
+  const surfaceBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
+
+  const shapeParams = new Float32Array(4)
+  const shapeParamsBuffer = createBuffer(shapeParams, GPUBufferUsage.UNIFORM)
+
   const rippleParams = new Float32Array(8)
   const rippleParamsBuffer = createBuffer(rippleParams, GPUBufferUsage.UNIFORM)
 
-  const uniforms = new Float32Array(24)
+  const uniforms = new Float32Array(20)
   const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
 
   const heights = [0, 1].map(() => createBuffer(new Float32Array(sphere.count), GPUBufferUsage.STORAGE))
@@ -176,10 +223,27 @@ async function init() {
     neighbourBuffer,
     stencilBuffer,
   )
-  const uniformsGroup = bind(blobPipeline, 0, uniformBuffer, positionBuffer, neighbourBuffer, stencilBuffer)
+  const shapeGroup = bind(
+    shapePipeline,
+    0,
+    shapeParamsBuffer,
+    positionBuffer,
+    shoeBuffer,
+    shoeNormalBuffer,
+    surfaceBuffer,
+  )
+  const uniformsGroup = bind(
+    blobPipeline,
+    0,
+    uniformBuffer,
+    positionBuffer,
+    neighbourBuffer,
+    stencilBuffer,
+    surfaceBuffer,
+  )
   // indexed by which of the two buffers holds the current heights
   const rippleGroups = [0, 1].map((i) => bind(ripplesPipeline, 1, heights[i], heights[1 - i]))
-  const heightGroups = [0, 1].map((i) => bind(blobPipeline, 1, heights[i]))
+  const heightGroups = [0, 1].map((i) => bind(shapePipeline, 1, heights[i]))
 
   let colorTexture
   let depthTexture
@@ -203,6 +267,7 @@ async function init() {
   let current = 0
   let time = 0
   let rippleTime = 0
+  let scroll = scrollProgress()
   let last
 
   function frame(now) {
@@ -214,22 +279,21 @@ async function init() {
     updateOrbit(delta)
     const camera = getCamera()
     time += delta * state.speed.value
+    scroll += (scrollProgress() - scroll) * (1 - Math.exp(-SCROLL_SPEED * delta))
+    const morph = smoothstep(MORPH_START, MORPH_END, scroll) * (1 + MORPH_SPREAD)
 
     rippleParams.set([
-      ...pointerDirection(camera),
+      ...pickDirection(camera, sphere, shoe, morph),
       RIPPLE_RADIUS,
       ...rippleCoefficients(state.viscosity.value),
       RIPPLE_SPEED ** 2,
     ])
     device.queue.writeBuffer(rippleParamsBuffer, 0, rippleParams)
 
-    // prettier-ignore
-    uniforms.set([
-      ...viewProjection(camera),
-      ...camera.position, time,
-      state.frequency.value,
-      state.amplitude.value,
-    ])
+    shapeParams.set([time, state.frequency.value, state.amplitude.value, morph])
+    device.queue.writeBuffer(shapeParamsBuffer, 0, shapeParams)
+
+    uniforms.set([...viewProjection(camera), ...camera.position])
     device.queue.writeBuffer(uniformBuffer, 0, uniforms)
 
     const encoder = device.createCommandEncoder()
@@ -243,6 +307,10 @@ async function init() {
       compute.dispatchWorkgroups(Math.ceil(sphere.count / 64))
       current = 1 - current
     }
+    compute.setPipeline(shapePipeline)
+    compute.setBindGroup(0, shapeGroup)
+    compute.setBindGroup(1, heightGroups[current])
+    compute.dispatchWorkgroups(Math.ceil(sphere.count / 64))
     compute.end()
 
     const render = encoder.beginRenderPass({
@@ -264,7 +332,6 @@ async function init() {
     })
     render.setPipeline(blobPipeline)
     render.setBindGroup(0, uniformsGroup)
-    render.setBindGroup(1, heightGroups[current])
     render.setIndexBuffer(indexBuffer, 'uint32')
     render.drawIndexed(sphere.indices.length)
     render.end()

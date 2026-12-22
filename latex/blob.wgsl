@@ -1,101 +1,13 @@
 struct Uniforms {
   viewProjection: mat4x4f,
   camera: vec3f,
-  time: f32,
-  frequency: f32,
-  amplitude: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var<storage, read> positions: array<vec4f>;
+@group(0) @binding(1) var<storage, read> positions: array<vec4f>; // on the unit sphere
 @group(0) @binding(2) var<storage, read> neighbours: array<array<u32, 6>>;
 @group(0) @binding(3) var<storage, read> stencils: array<array<vec4f, 6>>; // slope, curvature
-@group(1) @binding(0) var<storage, read> heights: array<f32>;
-
-// 4D simplex noise by Ian McEwan and Stefan Gustavson (Ashima Arts), MIT.
-// https://github.com/ashima/webgl-noise
-//
-// The original lets each corner reach 0.6, slightly past its simplex, so the noise jumps where
-// two simplices meet and draws thin lines on the surface. At 0.5 it is continuous, and 132
-// instead of 49 brings it back to the same strength.
-
-// The hash only handles integers. The + 0.5 here and in grad4 keeps them away from the edges
-// of floor() and fract(), where GPUs round differently and would tear the surface.
-fn mod289(x: vec4f) -> vec4f { return x - floor((x + 0.5) / 289.0) * 289.0; }
-fn permute(x: vec4f) -> vec4f { return mod289((x * 34.0 + 1.0) * x); }
-fn taylorInvSqrt(r: vec4f) -> vec4f { return 1.79284291400159 - 0.85373472095314 * r; }
-
-fn grad4(j: f32) -> vec4f {
-  let ip = vec3f(1.0 / 294.0, 1.0 / 49.0, 1.0 / 7.0);
-  var p = floor(fract((j + 0.5) * ip) * 7.0) * ip.z - 1.0;
-  let w = 1.5 - dot(abs(p), vec3f(1.0));
-  if (w < 0.0) {
-    p += select(vec3f(-1.0), vec3f(1.0), p < vec3f(0.0));
-  }
-  return vec4f(p, w);
-}
-
-// Returns the spatial gradient in xyz and the noise value in w.
-fn snoise(v: vec4f) -> vec4f {
-  const G = 0.138196601125010504; // (5 - sqrt(5)) / 20
-  const F = 0.309016994374947451; // (sqrt(5) - 1) / 4
-
-  let cell = floor(v + dot(v, vec4f(F)));
-  let x0 = v - cell + dot(cell, vec4f(G));
-
-  let isX = step(x0.yzw, x0.xxx);
-  let isYZ = step(x0.zww, x0.yyz);
-  let rank = vec4f(
-    isX.x + isX.y + isX.z,
-    1.0 - isX.x + isYZ.x + isYZ.y,
-    1.0 - isX.y + 1.0 - isYZ.x + isYZ.z,
-    1.0 - isX.z + 1.0 - isYZ.y + 1.0 - isYZ.z,
-  );
-  let i3 = saturate(rank);
-  let i2 = saturate(rank - 1.0);
-  let i1 = saturate(rank - 2.0);
-
-  let x1 = x0 - i1 + G;
-  let x2 = x0 - i2 + 2.0 * G;
-  let x3 = x0 - i3 + 3.0 * G;
-  let x4 = x0 - 1.0 + 4.0 * G;
-
-  let i = mod289(cell);
-  let j0 = permute(permute(permute(permute(i.wwww) + i.z) + i.y) + i.x).x;
-  let j1 = permute(permute(permute(permute(
-    i.w + vec4f(i1.w, i2.w, i3.w, 1.0))
-    + i.z + vec4f(i1.z, i2.z, i3.z, 1.0))
-    + i.y + vec4f(i1.y, i2.y, i3.y, 1.0))
-    + i.x + vec4f(i1.x, i2.x, i3.x, 1.0));
-
-  let p0 = grad4(j0);
-  let p1 = grad4(j1.x);
-  let p2 = grad4(j1.y);
-  let p3 = grad4(j1.z);
-  let p4 = grad4(j1.w);
-
-  let corners = array(x0, x1, x2, x3, x4);
-  let gradients = array(p0, p1, p2, p3, p4);
-  var result = vec4f(0.0);
-  for (var k = 0; k < 5; k++) {
-    let x = corners[k];
-    let g = gradients[k] * taylorInvSqrt(vec4f(dot(gradients[k], gradients[k]))).x;
-    let m = max(0.5 - dot(x, x), 0.0);
-    let m3 = m * m * m;
-    let d = dot(g, x);
-    result += vec4f(m3 * (m * g.xyz - 8.0 * d * x.xyz), m3 * m * d);
-  }
-  return 132.0 * result;
-}
-
-// Slope of the ripples along the surface.
-fn rippleGradient(index: u32) -> vec3f {
-  var sum = vec3f(0.0);
-  for (var k = 0u; k < 6; k++) {
-    sum += (heights[neighbours[index][k]] - heights[index]) * stencils[index][k].xyz;
-  }
-  return sum;
-}
+@group(0) @binding(4) var<storage, read> surface: array<vec4f>; // position, how much of a shoe it is
 
 struct Varyings {
   @builtin(position) clip: vec4f,
@@ -103,28 +15,33 @@ struct Varyings {
   @location(1) normal: vec3f,
 }
 
+// Moving along the sphere in two directions gives two tangents of the deformed surface.
+fn surfaceNormal(index: u32) -> vec3f {
+  let sphere = positions[index].xyz;
+  let along = select(vec3f(sphere.z, 0.0, -sphere.x), vec3f(0.0, -sphere.z, sphere.y), abs(sphere.y) > 0.9);
+  let across = cross(sphere, along);
+
+  var tangent = vec3f(0.0);
+  var bitangent = vec3f(0.0);
+  for (var k = 0u; k < 6; k++) {
+    let edge = surface[neighbours[index][k]].xyz - surface[index].xyz;
+    let slope = stencils[index][k].xyz;
+    tangent += edge * dot(slope, along);
+    bitangent += edge * dot(slope, across);
+  }
+  return normalize(cross(tangent, bitangent));
+}
+
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
-  let sphere = positions[index].xyz;
-
-  // Noise: push the point along its radius, and derive the normal from the noise gradient.
-  let noise = snoise(vec4f(sphere * u.frequency, u.time));
-  let radius = 1.0 + (1.0 + u.amplitude * noise.w) / 3.0;
-  let gradient = noise.xyz * u.frequency * u.amplitude / 3.0;
-  let p = sphere * radius;
-  let noiseNormal = normalize(sphere * radius - (gradient - sphere * dot(gradient, sphere)));
-
-  // Ripples: tilt the normal by the slope they really add to the surface. The constant +z isn't
-  // physical, it is what gives the 2019 version its soft shading.
-  const RIPPLE_HEIGHT = 0.02;
-  let normal = noiseNormal - rippleGradient(index) * RIPPLE_HEIGHT + vec3f(0.0, 0.0, 1.0);
-
-  let world = p * (1.0 + heights[index] * RIPPLE_HEIGHT);
+  let world = surface[index].xyz;
 
   var out: Varyings;
   out.clip = u.viewProjection * vec4f(world, 1.0);
   out.view = u.camera - world;
-  out.normal = normalize(normal);
+  // The +z isn't physical, it is what gives the 2019 version its soft shading. The shoe gets
+  // less of it, to keep its details readable.
+  out.normal = normalize(surfaceNormal(index) + vec3f(0.0, 0.0, mix(1.0, 0.3, surface[index].w)));
   return out;
 }
 
