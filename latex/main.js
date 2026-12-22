@@ -2,6 +2,7 @@ import { Tween, elasticOut } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
+const MAX_PIXELS = 2.5e6 // every pixel follows a ray, sharper than this isn't worth it
 const FOV = radians(45)
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
@@ -14,13 +15,13 @@ const SCROLL_SPEED = 5 // higher follows the scroll more tightly
 const MOLD_SIZE = [128, 64, 56]
 
 // The volume where ripples travel, keep in sync with scene.wgsl
-const RIPPLES_SIZE = [88, 120, 80]
-const RIPPLES_CELL = 0.046
+const RIPPLES_SIZE = [72, 96, 64]
+const RIPPLES_CELL = 0.058
 const RIPPLES_CENTER = [0, 1.75, 0]
 
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.29
-const RIPPLE_SPEED = 0.39 // cells per step, unstable above 0.57
+const RIPPLE_SPEED = 0.31 // cells per step, unstable above 0.57
 const RIPPLE_FORCE = 0.28
 const VISCOSITY = 0.98
 
@@ -273,7 +274,8 @@ async function init() {
   new Float32Array(params).set([RIPPLES_CELL, ...RIPPLES_CENTER, RIPPLE_RADIUS], 3)
 
   function resize() {
-    const ratio = Math.min(window.devicePixelRatio, 2)
+    const area = canvas.clientWidth * canvas.clientHeight
+    const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / area))
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))

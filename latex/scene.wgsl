@@ -35,7 +35,7 @@ const MOLD_PITCH = vec2f(0.9759, 0.2182);
 const MOLD_SCALE = 1.12;
 // Keep in sync with main.js
 const RIPPLES_CENTER = vec3f(0.0, 1.75, 0.0);
-const RIPPLES_SIZE = vec3f(88.0, 120.0, 80.0) * 0.046;
+const RIPPLES_SIZE = vec3f(72.0, 96.0, 64.0) * 0.058;
 
 const COAT = 0.05; // thickness of the latex on the mold
 const FAR = 20.0;
@@ -175,7 +175,7 @@ fn streamDistance(p: vec3f) -> f32 {
   return smin(column, drop, 0.3);
 }
 
-fn coatDistance(p: vec3f, detailed: bool) -> f32 {
+fn coatDistance(p: vec3f, detailed: bool, ripple: f32) -> f32 {
   if (scene.front <= -0.2) {
     return FAR;
   }
@@ -193,7 +193,8 @@ fn coatDistance(p: vec3f, detailed: bool) -> f32 {
   }
   var shoe = cell.x + outside;
   if (detailed) {
-    shoe -= latexNoise(p) * 0.025;
+    // the whole skin bends, it would tear if only its outside did
+    shoe -= latexNoise(p) * 0.025 + ripple * 0.6;
   }
 
   // only a skin, the mold itself is not there to be seen, with a swollen edge as it advances
@@ -211,12 +212,12 @@ fn rippleHeight(p: vec3f) -> f32 {
 }
 
 fn latex(p: vec3f, detailed: bool) -> f32 {
-  let falling = smin(blobDistance(p), streamDistance(p), 0.55 * smoothstep(0.0, 0.5, scene.blob.y) + 0.05);
-  let distance = smin(falling, coatDistance(p, detailed), 0.22);
+  var ripple = 0.0;
   if (detailed) {
-    return distance - rippleHeight(p);
+    ripple = rippleHeight(p);
   }
-  return distance;
+  let falling = smin(blobDistance(p), streamDistance(p), 0.55 * smoothstep(0.0, 0.5, scene.blob.y) + 0.05);
+  return smin(falling - ripple, coatDistance(p, detailed, ripple), 0.22);
 }
 
 const RIPPLE_HEIGHT = 0.04;
