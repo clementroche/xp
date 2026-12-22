@@ -1,6 +1,6 @@
 # xp
 
-One experiment a day. Each lives in its own dated folder and runs without a build step:
+One experiment a day. Each lives in its own folder and runs without a build step:
 
 ```sh
 npx serve .
@@ -8,4 +8,4 @@ npx serve .
 
 | Date | Experiment |
 | --- | --- |
-| 2026-12-22 | [Cobo latex sphere](./2026-12-22-cobo-latex-sphere), a noise-driven sphere with pointer ripples, ported from WebGL (2019) to WebGPU |
+| 2026-12-22 | [latex](./latex), a noise-driven latex sphere with pointer ripples, WebGPU remake of the one made for Cobo in 2019 |
