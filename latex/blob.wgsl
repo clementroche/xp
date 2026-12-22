@@ -2,7 +2,6 @@ struct Uniforms {
   viewProjection: mat4x4f,
   camera: vec3f,
   time: f32,
-  lightBottom: vec3f, // direction, normalized
   frequency: f32,
   amplitude: f32,
 }
@@ -138,7 +137,9 @@ const DIFFUSE = vec3f(228.0, 236.0, 250.0) / 255.0;
 const SPECULAR = 17.0 / 255.0;
 const SHININESS = 200.0;
 const AMBIENT = vec3f(16.0, 18.0, 40.0) / 255.0 * 0.7;
+// Directions in the room, the lights don't follow the camera or the pointer.
 const LIGHT_TOP = vec3f(0.0, 0.928476690885259, 0.371390676354104);
+const LIGHT_SIDE = vec3f(-0.824163383692134, -0.137360563948689, 0.549442255794756);
 
 // max(x, 0) with a rounded corner. The hard cut of a plain clamp shows as a thin line where the
 // light stops.
@@ -159,6 +160,6 @@ fn shade(n: vec3f, v: vec3f, l: vec3f, intensity: f32) -> vec3f {
 fn fragment(in: Varyings) -> @location(0) vec4f {
   let n = normalize(in.normal);
   let v = normalize(in.view);
-  let color = AMBIENT * DIFFUSE + shade(n, v, LIGHT_TOP, 0.65) + shade(n, v, u.lightBottom, 0.1);
+  let color = AMBIENT * DIFFUSE + shade(n, v, LIGHT_TOP, 0.65) + shade(n, v, LIGHT_SIDE, 0.1);
   return vec4f(color, 1.0);
 }
