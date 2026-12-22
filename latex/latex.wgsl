@@ -223,13 +223,13 @@ fn shadow(origin: vec3f, direction: vec3f, softness: f32) -> f32 {
 // Light scattered inside the latex. It follows the view ray through the volume: at every step, light
 // comes from the wall behind and from all around, and fades with all the latex it went through.
 fn scattered(p: vec3f, direction: vec3f) -> vec3f {
-  const STEPS = 9;
+  const STEPS = 6;
   const AHEAD = 0.4;
   var light = vec3f(0.0);
   var travelled = 0.0;
   var before = 0.0;
   for (var i = 1; i <= STEPS; i++) {
-    let t = 2.7 * pow(f32(i) / f32(STEPS), 1.7);
+    let t = 1.5 * pow(f32(i) / f32(STEPS), 1.7);
     let step = t - before;
     let q = p + direction * (before + step * 0.5);
     before = t;
