@@ -14,6 +14,10 @@ struct Uniforms {
 
 // 4D simplex noise by Ian McEwan and Stefan Gustavson (Ashima Arts), MIT.
 // https://github.com/ashima/webgl-noise
+//
+// The original lets each corner reach 0.6, slightly past its simplex, so the noise jumps where
+// two simplices meet and draws thin lines on the surface. At 0.5 it is continuous, and 132
+// instead of 49 brings it back to the same strength.
 
 // The hash only handles integers. The + 0.5 here and in grad4 keeps them away from the edges
 // of floor() and fract(), where GPUs round differently and would tear the surface.
@@ -76,12 +80,12 @@ fn snoise(v: vec4f) -> vec4f {
   for (var k = 0; k < 5; k++) {
     let x = corners[k];
     let g = gradients[k] * taylorInvSqrt(vec4f(dot(gradients[k], gradients[k]))).x;
-    let m = max(0.6 - dot(x, x), 0.0);
+    let m = max(0.5 - dot(x, x), 0.0);
     let m3 = m * m * m;
     let d = dot(g, x);
     result += vec4f(m3 * (m * g.xyz - 8.0 * d * x.xyz), m3 * m * d);
   }
-  return 49.0 * result;
+  return 132.0 * result;
 }
 
 // Slope of the ripples along the surface, fitted to the surrounding vertices.
@@ -136,12 +140,19 @@ const SHININESS = 200.0;
 const AMBIENT = vec3f(16.0, 18.0, 40.0) / 255.0 * 0.7;
 const LIGHT_TOP = vec3f(0.0, 0.928476690885259, 0.371390676354104);
 
+// max(x, 0) with a rounded corner. The hard cut of a plain clamp shows as a thin line where the
+// light stops.
+fn softClamp(x: f32) -> f32 {
+  const K = 0.12;
+  return select(max(x, 0.0), (x + K) * (x + K) / (4.0 * K), abs(x) < K);
+}
+
 fn shade(n: vec3f, v: vec3f, l: vec3f, intensity: f32) -> vec3f {
   let h = normalize(l + v);
   let dotLH = saturate(dot(l, h));
   let fresnel = (1.0 - SPECULAR) * exp2((-5.55473 * dotLH - 6.98316) * dotLH) + SPECULAR;
   let highlight = fresnel * 0.25 * (SHININESS * 0.5 + 1.0) * pow(saturate(dot(n, h)), SHININESS);
-  return (DIFFUSE + highlight) * saturate(dot(n, l)) * intensity;
+  return (DIFFUSE + highlight) * softClamp(dot(n, l)) * intensity;
 }
 
 @fragment
