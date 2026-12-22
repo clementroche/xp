@@ -25,8 +25,8 @@ fn surfaceNormal(p: vec3f) -> vec3f {
 // What the latex is made of. Light fades inside of it, blue and red last the longest: thin parts
 // glow, thick ones are deep.
 const TINT = vec3f(0.036, 0.02, 0.085);
-const GLOW = vec3f(0.8, 0.4, 1.0);
-const ABSORPTION = vec3f(4.2, 9.5, 3.0); // per unit of thickness
+const GLOW = vec3f(0.62, 0.3, 1.0); // what it scatters inside
+const ABSORPTION = vec3f(1.9, 5.6, 1.25); // per unit of thickness, blue and red travel far
 const BLEED = vec3f(0.5, 0.22, 0.6); // how far light wraps past the edge of the shadow
 const REFLECTANCE = 0.04;
 
@@ -143,7 +143,7 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
   if (block == 0 && n.y > 0.5) {
     color *= 1.0 - vec3f(0.42, 0.5, 0.36) * exp(-max(length(p.xz) - 0.66, 0.0) * 3.5);
   }
-  if (shadows && n.y > 0.5) {
+  if (shadows && block == 0 && n.y > 0.5) {
     color *= mix(vec3f(0.62, 0.52, 0.72), vec3f(1.0), castShadow(p + n * 0.02));
   }
 
@@ -214,18 +214,37 @@ fn shadow(origin: vec3f, direction: vec3f, softness: f32) -> f32 {
   return light * light * (3.0 - 2.0 * light);
 }
 
-// How much latex light has to cross to come out here.
-fn thickness(p: vec3f, direction: vec3f) -> f32 {
-  const STEPS = 12;
-  var inside = 0.0;
+// Light scattered inside the latex. It follows the view ray through the volume: at every step, light
+// comes from the wall behind and from all around, and fades with all the latex it went through.
+fn scattered(p: vec3f, direction: vec3f) -> vec3f {
+  const STEPS = 9;
+  const AHEAD = 0.4;
+  var light = vec3f(0.0);
+  var travelled = 0.0;
   var before = 0.0;
   for (var i = 1; i <= STEPS; i++) {
-    let t = 1.3 * pow(f32(i) / f32(STEPS), 1.8);
-    let d = latex(p + direction * t, false);
-    inside += (t - before) * smoothstep(1.0, -1.0, d / max((t - before) * 1.2, 0.02));
+    let t = 2.7 * pow(f32(i) / f32(STEPS), 1.7);
+    let step = t - before;
+    let q = p + direction * (before + step * 0.5);
     before = t;
+    let depth = -latex(q, false);
+    let inside = smoothstep(-1.0, 1.0, depth / max(step * 0.7, 0.02));
+    if (inside <= 0.0) {
+      continue;
+    }
+    travelled += step * inside * 0.5;
+    // distance to the light's side, guessed from the depth a bit further that way
+    let ahead = -latex(q + BACK * AHEAD, false);
+    let closer = saturate((depth - ahead) / AHEAD * 0.5 + 0.5);
+    let crossed = AHEAD * saturate(depth / max(depth - ahead, 1e-3));
+    let path = select(crossed, AHEAD + ahead * mix(4.5, 1.0, closer), ahead > 0.0);
+    let back = exp(-ABSORPTION * (travelled + path));
+    let around = exp(-ABSORPTION * (travelled + max(depth, 0.0) * 1.3));
+    light += (BACK_COLOR * back * 1.45 + SKY * around * 0.1) * inside * step;
+    travelled += step * inside * 0.5;
   }
-  return inside;
+  // and what comes straight through
+  return light * GLOW + BACK_COLOR * GLOW * exp(-ABSORPTION * travelled * 1.6) * 0.45;
 }
 
 fn occlusion(p: vec3f, n: vec3f) -> f32 {
@@ -259,12 +278,7 @@ fn shadeLatex(p: vec3f, n: vec3f, v: vec3f, gloss: f32) -> vec3f {
   let ambient = mix(GROUND, SKY, n.y * 0.5 + 0.5) * pow(vec3f(open), 1.0 - BLEED);
   var color = TINT * (KEY_COLOR * lit * softened + ambient) * 0.9;
 
-  // through the latex: from the wall behind, straight ahead, and from the sides where it is thin
-  let inside = p - n * 0.015;
-  let through = exp(-ABSORPTION * thickness(inside, normalize(BACK - n * 0.3)));
-  let depth = exp(-ABSORPTION * thickness(inside, -v));
-  let around = exp(-ABSORPTION * thickness(inside, normalize(-n + vec3f(0.0, 0.3, 0.0))) * 1.3);
-  color += GLOW * BACK_COLOR * (through * 0.26 + depth * 0.3 + around * 0.22);
+  color += scattered(p - n * 0.01, normalize(refract(-v, n, 1.0 / 1.4)));
 
   // glossy skin
   let r = reflect(-v, n);
@@ -353,7 +367,7 @@ fn findVial(origin: vec3f, direction: vec3f) -> Hit {
 // Text printed on the vial, read from bottom to top. Returns how much ink there is.
 fn ink(p: vec3f) -> f32 {
   let around = atan2(p.x, p.z) * 0.76;
-  let uv = vec2f((p.y + 1.62) / 2.3, around / 0.575 + 0.5);
+  let uv = vec2f((p.y + 1.45) / 1.86, around / 0.8 + 0.5);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || length(p.xz) < 0.7) {
     return 0.0;
   }

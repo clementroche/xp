@@ -1,4 +1,5 @@
 import { Tween, elasticOut } from './tween.js'
+import Lenis from './vendor/lenis.mjs'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
@@ -11,9 +12,9 @@ const ORBIT_SPEED = 3 // higher follows the pointer more tightly
 const BLOB_HEIGHT = 4.75 // above the centre of the vial
 const FLOOR = -1.8 // bottom of the vial, keep in sync with scene.wgsl
 const FULL = 0.72 // where the latex stops
-const LABEL = 'THE LATEX'
+const LABEL = 'LATEX'
 const LABEL_FONT = 'Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Narrow", sans-serif'
-const SCROLL_SPEED = 5 // higher follows the scroll more tightly
+const SCROLL_LERP = 0.08 // lower is smoother
 
 // The volume where ripples travel, keep in sync with scene.wgsl
 const RIPPLES_SIZE = [60, 124, 52]
@@ -41,10 +42,7 @@ const state = {
 const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
 
-function scrollProgress() {
-  const length = document.documentElement.scrollHeight - window.innerHeight
-  return length > 0 ? Math.min(Math.max(window.scrollY / length, 0), 1) : 0
-}
+const lenis = new Lenis({ lerp: SCROLL_LERP })
 
 function onPointerMove(event) {
   pointer.x = (event.clientX / window.innerWidth) * 2 - 1
@@ -142,12 +140,12 @@ const loadText = async (name) => {
 
 // Printed on the vial, white on black. The shader turns it upright.
 function createLabel(device) {
-  const image = new OffscreenCanvas(1024, 256)
+  const image = new OffscreenCanvas(1024, 440)
   const context = image.getContext('2d')
   context.fillRect(0, 0, image.width, image.height)
   context.fillStyle = 'white'
   context.textBaseline = 'alphabetic'
-  context.font = `230px ${LABEL_FONT}`
+  context.font = `400px ${LABEL_FONT}`
   // stretched to fill the label, whichever font is there
   const box = context.measureText(LABEL)
   const [width, height] = [box.width, box.actualBoundingBoxAscent + box.actualBoundingBoxDescent]
@@ -276,7 +274,7 @@ async function init() {
 
   function resize() {
     const area = canvas.clientWidth * canvas.clientHeight
-    const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / area))
+    const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / area)) * quality
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
@@ -288,8 +286,24 @@ async function init() {
   let current = 0
   let time = 0
   let rippleTime = 0
-  let scroll = scrollProgress()
+  let quality = 1
+  let busy = false
+  let durations = []
   let last
+
+  // Fewer pixels when the GPU can't keep up with 60 fps, more when it has time to spare.
+  async function measure() {
+    busy = true
+    const start = performance.now()
+    await device.queue.onSubmittedWorkDone()
+    durations.push(performance.now() - start)
+    busy = false
+    if (durations.length < 24) return
+    const median = durations.sort((a, b) => a - b)[durations.length >> 1]
+    if (median > 14) quality = Math.max(quality * 0.86, 0.5)
+    else if (median < 8) quality = Math.min(quality * 1.1, 1)
+    durations = []
+  }
 
   function frame(now) {
     const delta = Math.min((now - (last ?? now)) / 1000, 0.1)
@@ -299,9 +313,9 @@ async function init() {
     for (const tween of Object.values(state)) tween.update(delta)
     updateOrbit(delta)
     time += delta * state.speed.value
-    scroll += (scrollProgress() - scroll) * (1 - Math.exp(-SCROLL_SPEED * delta))
+    lenis.raf(now)
 
-    const latex = pour(scroll)
+    const latex = pour(lenis.progress)
     const camera = getCamera(latex)
     // prettier-ignore
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
@@ -348,6 +362,7 @@ async function init() {
     render.end()
 
     device.queue.submit([encoder.finish()])
+    if (!busy) measure()
     requestAnimationFrame(frame)
   }
 

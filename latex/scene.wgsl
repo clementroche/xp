@@ -149,7 +149,7 @@ fn blobDistance(p: vec3f) -> f32 {
   }
   let q = p - vec3f(0.0, scene.blob.x, 0.0);
   let radius = length(q);
-  if (radius > size * 1.6 + 0.5) {
+  if (radius > size * 1.6 + 0.2) {
     return radius - size * 1.6; // too far for the noise to matter
   }
   return radius - size * (4.0 + latexNoise(q / max(radius, 1e-4))) / 3.0;
@@ -195,10 +195,14 @@ fn vialInside(p: vec3f) -> f32 {
 fn glassDistance(p: vec3f) -> f32 { return max(vialOutside(p), -vialInside(p)); }
 
 fn poolDistance(p: vec3f, ripple: f32) -> f32 {
+  let q = profile(p);
+  let above = max(p.y - scene.fill - 0.6, q.x - 0.9);
   if (scene.fill <= FLOOR) {
     return FAR;
   }
-  let q = profile(p);
+  if (above > 0.1) {
+    return above + 0.05; // too far for the details to matter
+  }
   // thick latex piles up and coils under the stream before it levels
   let mound = 0.3 * exp(-q.x * q.x * 9.0);
   let coil = 0.035 * sin(atan2(p.z, p.x) + q.x * 26.0 - scene.time * 7.0) * exp(-q.x * 4.0) * smoothstep(0.02, 0.12, q.x);
