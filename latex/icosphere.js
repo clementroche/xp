@@ -50,9 +50,100 @@ export function icosphere(subdivisions) {
   return {
     positions: new Float32Array(vertices.flatMap((v) => [...v, 0])),
     neighbours,
+    stencils: createStencils(vertices, indices, neighbours, counts),
     indices: new Uint32Array(indices),
     count: vertices.length,
   }
+}
+
+// How much each neighbour weighs in the slope (xyz) and in the curvature (w) at a vertex.
+// The triangles are not perfectly regular, and their spacing changes abruptly along the edges of
+// the original icosahedron. Treating all neighbours alike would draw those edges in the ripples.
+function createStencils(vertices, indices, neighbours, counts) {
+  const stencils = new Float32Array(neighbours.length * 4)
+
+  // Slope: fit h = ax + by + cx²/2 + dxy + ey²/2 to the neighbours by least squares, keep a and b.
+  vertices.forEach((v, index) => {
+    const tangent = normalize(Math.abs(v[1]) < 0.9 ? [v[2], 0, -v[0]] : [0, -v[2], v[1]])
+    const bitangent = cross(v, tangent)
+
+    // lengths are divided by the spacing of the mesh, to keep the system well conditioned
+    const spacing = Math.hypot(...vertices[neighbours[index * 6]].map((n, i) => n - v[i]))
+    const rows = []
+    for (let k = 0; k < counts[index]; k++) {
+      const n = vertices[neighbours[index * 6 + k]]
+      const cos = dot(n, v)
+      const scale = Math.acos(Math.min(cos, 1)) / Math.sqrt(1 - cos * cos) / spacing
+      const x = dot(n, tangent) * scale
+      const y = dot(n, bitangent) * scale
+      rows.push([x, y, (x * x) / 2, x * y, (y * y) / 2])
+    }
+
+    const normal = rows[0].map((_, i) => rows[0].map((_, j) => rows.reduce((sum, r) => sum + r[i] * r[j], 0)))
+    const [a, b] = solve(normal, [
+      [1, 0, 0, 0, 0],
+      [0, 1, 0, 0, 0],
+    ])
+    rows.forEach((row, k) => {
+      const dx = dot(row, a) / spacing
+      const dy = dot(row, b) / spacing
+      stencils.set(
+        tangent.map((t, i) => t * dx + bitangent[i] * dy),
+        (index * 6 + k) * 4,
+      )
+    })
+  })
+
+  // Curvature: cotangent Laplacian. A least squares fit would work here too, but neighbours would
+  // not pull on each other equally, and the waves would slowly gain energy until they blow up.
+  const areas = new Float32Array(vertices.length)
+  const slot = (a, b) => {
+    let k = a * 6
+    while (neighbours[k] !== b) k++
+    return k * 4 + 3
+  }
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let j = 0; j < 3; j++) {
+      const [a, b, c] = [0, 1, 2].map((k) => indices[i + ((j + k) % 3)])
+      const ca = vertices[a].map((v, k) => v - vertices[c][k])
+      const cb = vertices[b].map((v, k) => v - vertices[c][k])
+      const cotangent = dot(ca, cb) / Math.hypot(...cross(ca, cb))
+      const ab = vertices[a].map((v, k) => v - vertices[b][k])
+      const area = (cotangent * dot(ab, ab)) / 8
+      stencils[slot(a, b)] += cotangent / 2
+      stencils[slot(b, a)] += cotangent / 2
+      areas[a] += area
+      areas[b] += area
+    }
+  }
+  for (let i = 0; i < neighbours.length; i++) stencils[i * 4 + 3] /= areas[Math.floor(i / 6)]
+
+  return stencils
+}
+
+// Solves matrix * x = b for several b, by Gauss-Jordan elimination.
+function solve(matrix, targets) {
+  const size = matrix.length
+  const m = matrix.map((row, i) => [...row, ...targets.map((target) => target[i])])
+  for (let i = 0; i < size; i++) {
+    let pivot = i
+    for (let j = i + 1; j < size; j++) if (Math.abs(m[j][i]) > Math.abs(m[pivot][i])) pivot = j
+    ;[m[i], m[pivot]] = [m[pivot], m[i]]
+    for (let j = 0; j < size; j++) {
+      if (j === i) continue
+      const factor = m[j][i] / m[i][i]
+      for (let k = i; k < m[i].length; k++) m[j][k] -= factor * m[i][k]
+    }
+  }
+  return targets.map((_, t) => m.map((row, i) => row[size + t] / row[i]))
+}
+
+function dot(a, b) {
+  return a.reduce((sum, v, i) => sum + v * b[i], 0)
+}
+
+function cross(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 function normalize(v) {

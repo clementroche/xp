@@ -3,7 +3,7 @@ import { Tween, elasticOut } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
-const SUBDIVISIONS = 6 // 40,962 vertices, ripple speed depends on it
+const SUBDIVISIONS = 6 // 40,962 vertices, about 0.019 radians apart
 const SAMPLES = 4
 const BACKGROUND = { r: 10 / 255, g: 10 / 255, b: 10 / 255, a: 1 }
 
@@ -17,6 +17,7 @@ const HIT_RADIUS = 1.4 // the pointer hits a plain sphere, not the distorted one
 
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.22
+const RIPPLE_SPEED = 0.0134 // radians per step, unstable when close to the vertex spacing
 const RIPPLE_FORCE = 0.19
 const VISCOSITY = 0.98
 const OUTSIDE = [0, 0, 0]
@@ -151,6 +152,7 @@ async function init() {
   const indexBuffer = createBuffer(sphere.indices, GPUBufferUsage.INDEX)
   const positionBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
   const neighbourBuffer = createBuffer(sphere.neighbours, GPUBufferUsage.STORAGE)
+  const stencilBuffer = createBuffer(sphere.stencils, GPUBufferUsage.STORAGE)
 
   const rippleParams = new Float32Array(8)
   const rippleParamsBuffer = createBuffer(rippleParams, GPUBufferUsage.UNIFORM)
@@ -166,8 +168,15 @@ async function init() {
       entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
     })
 
-  const rippleParamsGroup = bind(ripplesPipeline, 0, rippleParamsBuffer, positionBuffer, neighbourBuffer)
-  const uniformsGroup = bind(blobPipeline, 0, uniformBuffer, positionBuffer, neighbourBuffer)
+  const rippleParamsGroup = bind(
+    ripplesPipeline,
+    0,
+    rippleParamsBuffer,
+    positionBuffer,
+    neighbourBuffer,
+    stencilBuffer,
+  )
+  const uniformsGroup = bind(blobPipeline, 0, uniformBuffer, positionBuffer, neighbourBuffer, stencilBuffer)
   // indexed by which of the two buffers holds the current heights
   const rippleGroups = [0, 1].map((i) => bind(ripplesPipeline, 1, heights[i], heights[1 - i]))
   const heightGroups = [0, 1].map((i) => bind(blobPipeline, 1, heights[i]))
@@ -210,6 +219,7 @@ async function init() {
       ...pointerDirection(camera),
       RIPPLE_RADIUS,
       ...rippleCoefficients(state.viscosity.value),
+      RIPPLE_SPEED ** 2,
     ])
     device.queue.writeBuffer(rippleParamsBuffer, 0, rippleParams)
 
