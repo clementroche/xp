@@ -1,4 +1,4 @@
-// Draws the latex and its vial on a triangle that covers the screen.
+// Draws the latex, its vial and the room on a triangle that covers the screen.
 
 struct Varyings {
   @builtin(position) clip: vec4f,
@@ -24,44 +24,178 @@ fn surfaceNormal(p: vec3f) -> vec3f {
 
 // What the latex is made of. Light fades inside of it, blue and red last the longest: thin parts
 // glow, thick ones are deep.
-const TINT = vec3f(0.08, 0.076, 0.13);
-const GLOW = vec3f(0.75, 0.3, 0.8);
-const ABSORPTION = vec3f(11.0, 21.0, 9.5); // per unit of thickness
-const BLEED = vec3f(0.5, 0.22, 0.36); // how far light wraps past the edge of the shadow
-const REFLECTANCE = 0.06;
+const TINT = vec3f(0.036, 0.02, 0.085);
+const GLOW = vec3f(0.8, 0.4, 1.0);
+const ABSORPTION = vec3f(4.2, 9.5, 3.0); // per unit of thickness
+const BLEED = vec3f(0.5, 0.22, 0.6); // how far light wraps past the edge of the shadow
+const REFLECTANCE = 0.04;
 
-// The studio. Directions in the room, lights don't follow the camera or the pointer.
-const KEY = vec3f(-0.3244, 0.8111, 0.4867); // large softbox, above
-const BACK = vec3f(0.5571, 0.3714, -0.7428); // behind, shines through the latex
-const KEY_COLOR = vec3f(1.0, 0.97, 0.95) * 1.9;
-const BACK_COLOR = vec3f(0.85, 0.8, 1.0) * 2.6;
-const SKY = vec3f(0.12, 0.125, 0.19);
-const GROUND = vec3f(0.028, 0.02, 0.045);
-const BACKGROUND = vec3f(10.0) / 255.0;
-const BACKDROP = vec3f(0.0021); // the same, before tone mapping
+// Lights fixed in the room, they don't follow the camera or the pointer.
+const KEY = vec3f(-0.3244, 0.8111, 0.4867); // panel in the ceiling
+const BACK = vec3f(0.5571, 0.3714, -0.7428); // bounces off the wall behind
+const LAMP = vec3f(1.0, 0.99, 0.97) * 14.0;
+const KEY_COLOR = vec3f(1.0, 0.98, 0.95) * 2.0;
+const BACK_COLOR = vec3f(0.95, 0.97, 1.0) * 1.5;
+const SKY = vec3f(0.8, 0.9, 0.85);
+const GROUND = vec3f(0.34, 0.5, 0.4);
 
-// A rectangular light seen in a direction, its edges softened by the roughness of the surface.
-fn softbox(direction: vec3f, center: vec3f, side: vec3f, size: vec2f, blur: f32) -> f32 {
-  let facing = dot(direction, center);
-  if (facing <= 0.0) {
-    return 0.0;
-  }
-  let p = direction / facing - center;
-  let q = size - abs(vec2f(dot(p, side), dot(p, cross(center, side))));
-  let edge = smoothstep(vec2f(-blur), vec2f(blur), q);
-  return edge.x * edge.y;
+// The labo: glazed white tiles everywhere, one unit large, on walls that fall right between two.
+const ROOM_LOW = vec3f(-10.0, -4.93, -8.0);
+const ROOM_HIGH = vec3f(10.0, 11.07, 18.0);
+const WHITE = vec3f(0.78, 0.97, 0.81) * 0.7; // under tired fluorescent tubes
+const EPOXY = vec3f(0.2, 0.52, 0.29); // poured on the floor
+// A corridor that opens in the back wall, and doesn't seem to end.
+const HALL_LOW = vec3f(-3.0, -4.93, -88.0);
+const HALL_HIGH = vec3f(3.0, 4.07, -8.0);
+const GROUT = 0.018; // half the width of a joint
+const BLOCKS = array<array<vec3f, 2>, 3>(
+  array(vec3f(-2.0, -4.93, -2.0), vec3f(2.0, -1.93, 2.0)), // where the vial stands
+  array(vec3f(-10.0, -4.93, -8.0), vec3f(-6.0, -2.93, 8.0)), // ledge
+  array(vec3f(7.0, -4.93, -8.0), vec3f(10.0, 11.07, -6.0)), // pillar in the corner
+);
+
+// How much of a joint there is, for a coordinate along the tiles seen through a given width.
+fn joint(x: f32, width: f32) -> f32 {
+  let d = abs(fract(x + 0.5) - 0.5);
+  let wide = max(GROUT, width * 0.5);
+  return smoothstep(wide + width * 0.5 + 0.002, wide - width * 0.5 - 0.002, d) * GROUT / wide;
 }
 
-// The room, as mirrored by the latex.
-fn studio(direction: vec3f, blur: f32) -> vec3f {
-  var light = mix(GROUND, SKY, smoothstep(-0.6, 0.9, direction.y));
-  // overhead softbox, tall strip on the left, dimmer one behind on the right
-  light += vec3f(1.0, 0.97, 0.94) * 14.0 * softbox(direction, KEY, normalize(cross(KEY, vec3f(0.0, 0.0, 1.0))), vec2f(0.55, 0.3), blur);
-  const LEFT = vec3f(-0.9285, 0.0, 0.3714);
-  light += vec3f(0.75, 0.8, 1.0) * 3.0 * softbox(direction, LEFT, vec3f(0.3714, 0.0, 0.9285), vec2f(0.12, 1.1), blur);
-  const RIGHT = vec3f(0.8944, 0.0, -0.4472);
-  light += vec3f(1.0, 0.72, 0.85) * 3.5 * softbox(direction, RIGHT, vec3f(0.4472, 0.0, 0.8944), vec2f(0.22, 1.3), blur);
-  return light;
+// Square lamps in the ceiling, where a ray that goes up meets it.
+fn lamps(origin: vec3f, direction: vec3f, blur: f32, hall: bool) -> f32 {
+  if (direction.y < 0.02) {
+    return 0.0;
+  }
+  let t = (select(ROOM_HIGH.y, HALL_HIGH.y, hall) - origin.y) / direction.y;
+  let p = origin.xz + direction.xz * t;
+  let edge = 0.03 + t * blur;
+  var q: vec2f;
+  if (hall) {
+    if (p.y > -8.5 || p.y < HALL_LOW.z || abs(p.x) > 3.0) {
+      return 0.0;
+    }
+    q = 1.0 - vec2f(abs(p.x), abs(fract(p.y / 8.0) * 8.0 - 4.0));
+    if (floor(p.y / 8.0) == -4.0) {
+      return 0.0; // this one is dead
+    }
+  } else {
+    if (abs(p.x) > 8.0 || p.y < -8.0 || p.y > 16.0) {
+      return 0.0;
+    }
+    q = 1.0 - abs(fract(p / 8.0) * 8.0 - 4.0); // one every 8 tiles, 2 tiles large
+  }
+  return smoothstep(-edge, edge, q.x) * smoothstep(-edge, edge, q.y);
+}
+
+fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
+  let inverse = 1.0 / select(direction, vec3f(1e-5), abs(direction) < vec3f(1e-5));
+  let walls = max((ROOM_LOW - origin) * inverse, (ROOM_HIGH - origin) * inverse);
+  var t = min(walls.x, min(walls.y, walls.z));
+  var n = -sign(direction) * step(walls, vec3f(t));
+  var block = -1;
+  var blocks = BLOCKS;
+  for (var i = 0; i < 3; i++) {
+    let a = (blocks[i][0] - origin) * inverse;
+    let b = (blocks[i][1] - origin) * inverse;
+    let near = min(a, b);
+    let far = max(a, b);
+    let enter = max(near.x, max(near.y, near.z));
+    if (enter > 0.0 && enter < t && enter < min(far.x, min(far.y, far.z))) {
+      t = enter;
+      n = -sign(direction) * step(vec3f(enter), near);
+      block = i;
+    }
+  }
+  // through the opening
+  let hole = origin.xy + direction.xy * t;
+  let hall = block < 0 && n.z > 0.5 && abs(hole.x) < HALL_HIGH.x && hole.y < HALL_HIGH.y;
+  if (hall) {
+    let ends = max((HALL_LOW - origin) * inverse, (HALL_HIGH - origin) * inverse);
+    let far = vec3f(ends.xy, (HALL_LOW.z - origin.z) * inverse.z);
+    t = min(far.x, min(far.y, far.z));
+    n = -sign(direction) * step(far, vec3f(t));
+  }
+
+  let p = origin + direction * t;
+  let side = abs(n);
+
+  // each side of the room gets its own share of light, less in the corners
+  var light = 0.8 + 0.25 * n.y + 0.04 * n.z - 0.06 * n.x;
+  if (hall) {
+    // pools of light under each lamp, dimmer and dimmer
+    let tube = (fract(p.z / 8.0) - 0.5) * 8.0;
+    let dead = smoothstep(4.0, 2.0, abs(p.z + 28.0));
+    light *= (0.5 + 0.5 * exp(-tube * tube * 0.12) * (1.0 - dead)) * exp((p.z + 8.0) * 0.032);
+    let corners = 1.0 - 0.4 * exp(-min(p - HALL_LOW, HALL_HIGH + vec3f(0.0, 0.0, 9.0) - p) * 1.1) * (1.0 - side);
+    light *= corners.x * corners.y;
+  } else {
+    let corners = 1.0 - 0.45 * exp(-min(p - ROOM_LOW, ROOM_HIGH - p) * 0.8) * (1.0 - side);
+    light *= corners.x * corners.y * corners.z;
+    light /= 1.0 + dot(p.xz - vec2f(0.0, 2.0), p.xz - vec2f(0.0, 2.0)) * 0.007;
+  }
+  if (block != 0 && !hall) {
+    let away = max(max(abs(p.x), abs(p.z)) - 2.0, 0.0) + max(p.y + 1.93, 0.0);
+    light *= 1.0 - 0.3 * exp(-away * 0.9);
+  }
+  var color = WHITE * light;
+
+  // the vial sits on its block, and light turns violet on its way through
+  if (block == 0 && n.y > 0.5) {
+    color *= 1.0 - vec3f(0.42, 0.5, 0.36) * exp(-max(length(p.xz) - 0.66, 0.0) * 3.5);
+  }
+  if (shadows && n.y > 0.5) {
+    color *= mix(vec3f(0.62, 0.52, 0.72), vec3f(1.0), castShadow(p + n * 0.02));
+  }
+
+  let slanted = max(abs(dot(direction, n)), 0.08);
+  let width = t * max(scene.pixel, blur) / sqrt(slanted) * 1.2;
+  let q = vec3f(p.x, p.y + 0.93, p.z);
+  let joints = vec3f(joint(q.x, width), joint(q.y, width), joint(q.z, width)) * (1.0 - side);
+  var tiled = max(joints.x, max(joints.y, joints.z));
+  let epoxy = n.y > 0.5 && block < 0;
+  if (epoxy) {
+    tiled = 0.0;
+    color *= EPOXY;
+  }
+  if (block < 0 && !hall && n.z > 0.5) {
+    // white frame around the corridor
+    let frame = max(abs(p.x) - HALL_HIGH.x, p.y - HALL_HIGH.y);
+    if (frame < 0.35) {
+      tiled = 0.6 * smoothstep(0.3, 0.34, frame);
+      color *= 1.12;
+    }
+  }
+  color *= mix(vec3f(1.0), vec3f(0.17, 0.14, 0.13), tiled);
+
+  if (n.y < -0.5) {
+    color += LAMP * lamps(origin, direction, blur, hall);
+  } else if (shadows || epoxy) {
+    // glazed: the lamps shine on them, each tile is laid at a slightly different angle
+    let tile = floor(q - n * 0.5);
+    let tilt = fract(sin(vec3f(dot(tile, vec3f(12.7, 31.1, 7.4)), dot(tile, vec3f(26.9, 18.3, 24.6)), dot(tile, vec3f(11.3, 27.2, 15.5)))) * 437.58) - 0.5;
+    let glazed = normalize(n + tilt * select(0.02, 0.0, epoxy) * (1.0 - side));
+    let fresnel = 0.05 + 0.95 * pow(1.0 - abs(dot(direction, glazed)), 5.0);
+    let mirrored = reflect(direction, glazed);
+    color += (LAMP * lamps(p, mirrored, 0.02, hall) + WHITE * select(0.5, light * 0.7, epoxy)) * fresnel * (1.0 - tiled) * 0.8;
+  }
+  return color;
+}
+
+// Shadow of everything that stands or falls above the block.
+fn castShadow(p: vec3f) -> f32 {
+  var light = 1.0;
+  var t = 0.03;
+  for (var i = 0; i < 18 && t < 9.0; i++) {
+    let q = p + KEY * t;
+    let d = min(latex(q, false), min(vialOutside(q), capDistance(q)));
+    light = min(light, 0.5 + 0.5 * d / (0.16 * t + 0.02));
+    if (light <= 0.0) {
+      break;
+    }
+    t += clamp(d, 0.08, 0.9);
+  }
+  light = saturate(light);
+  return light * light * (3.0 - 2.0 * light);
 }
 
 // How much of a wide light gets through, from 0 to 1.
@@ -82,13 +216,13 @@ fn shadow(origin: vec3f, direction: vec3f, softness: f32) -> f32 {
 
 // How much latex light has to cross to come out here.
 fn thickness(p: vec3f, direction: vec3f) -> f32 {
-  const STEPS = 7;
+  const STEPS = 12;
   var inside = 0.0;
   var before = 0.0;
   for (var i = 1; i <= STEPS; i++) {
     let t = 1.3 * pow(f32(i) / f32(STEPS), 1.8);
     let d = latex(p + direction * t, false);
-    inside += (t - before) * smoothstep(1.0, -1.0, d / max((t - before) * 0.7, 0.015));
+    inside += (t - before) * smoothstep(1.0, -1.0, d / max((t - before) * 1.2, 0.02));
     before = t;
   }
   return inside;
@@ -121,22 +255,22 @@ fn shadeLatex(p: vec3f, n: vec3f, v: vec3f, gloss: f32) -> vec3f {
   let keyShadow = shadow(p + n * 0.02, KEY, 0.35);
   // shadows let the longest scattering colours in first
   let softened = pow(vec3f(keyShadow), 1.0 - BLEED);
-  let ambient = mix(GROUND, SKY, n.y * 0.5 + 0.5) * 1.6 * mix(TINT, vec3f(1.0), open * 0.5) * open;
-  var color = TINT * (KEY_COLOR * lit * softened + ambient);
+  // light that comes from everywhere reaches hollows too, once scattered
+  let ambient = mix(GROUND, SKY, n.y * 0.5 + 0.5) * pow(vec3f(open), 1.0 - BLEED);
+  var color = TINT * (KEY_COLOR * lit * softened + ambient) * 0.9;
 
-  // through the latex: from the light behind, and straight ahead for the thin parts
+  // through the latex: from the wall behind, straight ahead, and from the sides where it is thin
   let inside = p - n * 0.015;
   let through = exp(-ABSORPTION * thickness(inside, normalize(BACK - n * 0.3)));
-  let depth = exp(-ABSORPTION * thickness(inside, -v) * 1.4);
-  let halo = pow(saturate(dot(-v, normalize(BACK + n * 0.35)) * 0.5 + 0.5), 2.0);
-  color += GLOW * BACK_COLOR * through * (0.1 + 0.6 * halo) * 0.34;
-  color += GLOW * depth * 0.03;
+  let depth = exp(-ABSORPTION * thickness(inside, -v));
+  let around = exp(-ABSORPTION * thickness(inside, normalize(-n + vec3f(0.0, 0.3, 0.0))) * 1.3);
+  color += GLOW * BACK_COLOR * (through * 0.26 + depth * 0.3 + around * 0.22);
 
   // glossy skin
   let r = reflect(-v, n);
   let fresnel = REFLECTANCE + (1.0 - REFLECTANCE) * pow(1.0 - facing, 5.0);
   let mirrored = mix(0.15, 1.0, shadow(p + n * 0.02, r, 0.12)) * mix(open, 1.0, 0.4) * gloss;
-  return color * (1.0 - fresnel * gloss) + studio(r, 0.07) * fresnel * mirrored;
+  return color * (1.0 - fresnel * gloss) + room(p, r, 0.02, false) * fresnel * mirrored;
 }
 
 // The metal cap, with the rubber stopper under it.
@@ -181,11 +315,11 @@ fn shadeCap(p: vec3f, v: vec3f) -> vec3f {
   let light = mix(GROUND, SKY, n.y * 0.5 + 0.5) + KEY_COLOR * max(dot(n, KEY), 0.0);
   let sheen = pow(1.0 - facing, 5.0);
   if (rubberDistance(p) < metalDistance(p)) {
-    return light * vec3f(0.03, 0.028, 0.035) + studio(reflect(-v, n), 0.5) * mix(0.03, 0.4, sheen);
+    return light * vec3f(0.03, 0.028, 0.035) + room(p, reflect(-v, n), 0.2, false) * mix(0.03, 0.3, sheen);
   }
   // spun aluminium: reflections smeared around the axis
   let brushed = normalize(n + vec3f(0.0, 0.012 * sin(p.y * 420.0), 0.0));
-  return light * 0.16 + studio(reflect(-v, brushed), 0.4) * mix(vec3f(0.5, 0.5, 0.53), vec3f(1.0), sheen);
+  return light * 0.04 + room(p, reflect(-v, brushed), 0.09, false) * mix(vec3f(0.4, 0.4, 0.42), vec3f(0.8), sheen);
 }
 
 // How far a ray goes before it meets the vial or its cap, FAR when it doesn't.
@@ -260,7 +394,7 @@ fn render(start: vec3f) -> vec4f {
     if (vial.coverage < 1.0) {
       // it leaves, or only touches the outline
       if (wall == 0 && vial.coverage > 0.0) {
-        return vec4f(studio(reflect(direction, glassNormal(p)), 0.05) * 0.4, vial.coverage);
+        return vec4f(room(p, reflect(direction, glassNormal(p)), 0.01, false) * 0.5, vial.coverage);
       }
       break;
     }
@@ -275,8 +409,8 @@ fn render(start: vec3f) -> vec4f {
     let fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
     let printed = ink(p) * step(0.0, -dot(direction, vec3f(p.x, 0.0, p.z)));
     let light = mix(GROUND, SKY, n.y * 0.5 + 0.5) * 2.0 + KEY_COLOR * (max(dot(n, KEY), 0.0) + 0.12) * 0.6;
-    color += through * studio(reflect(direction, n), 0.04) * fresnel;
-    color += through * 0.78 * light * printed * (1.0 - fresnel);
+    color += through * room(p, reflect(direction, n), 0.004, false) * fresnel;
+    color += through * 0.55 * light * printed * (1.0 - fresnel);
     through *= (1.0 - fresnel) * (1.0 - printed);
     direction = refract(direction, n, 1.0 / GLASS);
 
@@ -306,7 +440,7 @@ fn render(start: vec3f) -> vec4f {
       origin = p + direction * 0.09;
       continue;
     }
-    color += through * studio(reflect(direction, n), 0.05) * 0.04;
+    color += through * WHITE * 0.03; // the room again, too faint to tell its tiles
     direction = bent;
     origin = p + direction * 0.006;
   }
@@ -319,7 +453,7 @@ fn render(start: vec3f) -> vec4f {
   } else if (end == CAP) {
     color += through * shadeCap(p, -direction);
   } else {
-    color += through * BACKDROP;
+    color += through * room(origin, direction, 0.0, all(through == vec3f(1.0)));
   }
   return vec4f(color, coverage);
 }
@@ -327,8 +461,12 @@ fn render(start: vec3f) -> vec4f {
 @fragment
 fn fragment(in: Varyings) -> @location(0) vec4f {
   let result = render(rayDirection(in.screen));
-  let color = pow(toneMap(result.rgb), vec3f(1.0 / 2.2));
+  var light = result.rgb;
+  if (result.a < 1.0) {
+    light = mix(room(scene.camera, rayDirection(in.screen), 0.0, true), light, saturate(result.a));
+  }
+  let color = pow(toneMap(light), vec3f(1.0 / 2.2));
   // a bit of noise, dark gradients would show steps otherwise
   let grain = fract(52.9829189 * fract(dot(in.clip.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
-  return vec4f(mix(BACKGROUND, color, saturate(result.a)) + grain / 255.0, 1.0);
+  return vec4f(color + grain / 255.0, 1.0);
 }

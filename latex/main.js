@@ -6,6 +6,7 @@ const MAX_PIXELS = 1.8e6 // every pixel follows a ray, sharper than this isn't w
 const FOV = radians(45)
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
+const LOWEST = -1.2 // the camera stays above it
 const ORBIT_SPEED = 3 // higher follows the pointer more tightly
 const BLOB_HEIGHT = 4.75 // above the centre of the vial
 const FLOOR = -1.8 // bottom of the vial, keep in sync with scene.wgsl
@@ -68,8 +69,10 @@ function updateOrbit(delta) {
 // The camera circles the latex, and always looks at it.
 function getCamera({ target, distance: base }) {
   const [sinYaw, cosYaw] = [Math.sin(orbit.yaw), Math.cos(orbit.yaw)]
-  const [sinPitch, cosPitch] = [Math.sin(orbit.pitch), Math.cos(orbit.pitch)]
   const distance = canvas.width < canvas.height ? base * 1.4 : base
+  // never below what the vial stands on
+  const sinPitch = Math.max(Math.sin(orbit.pitch), (LOWEST - target) / distance)
+  const cosPitch = Math.sqrt(1 - sinPitch ** 2)
   const back = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch]
   const tan = Math.tan(FOV / 2)
   return {

@@ -8,4 +8,4 @@ npx serve .
 
 | Date | Experiment |
 | --- | --- |
-| 2026-12-22 | [latex](./latex), a noise-driven latex sphere with pointer ripples, that pours into a glass vial on scroll. WebGPU remake of the one made for Cobo in 2019 |
+| 2026-12-22 | [latex](./latex), a noise-driven latex sphere with pointer ripples, that pours into a glass vial on scroll, in a liminal lab. WebGPU remake of the one made for Cobo in 2019 |
