@@ -110,7 +110,8 @@ fn toneMap(color: vec3f) -> vec3f {
 
 fn shade(p: vec3f, v: vec3f) -> vec3f {
   let n = surfaceNormal(p);
-  let facing = saturate(dot(n, v));
+  // never fully sideways, outlines would sparkle
+  let facing = max(dot(n, v), 0.2);
   let open = occlusion(p, n);
 
   // scattered under the surface: each colour wraps around by its own distance

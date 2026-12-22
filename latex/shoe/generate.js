@@ -7,12 +7,12 @@ import { writeFileSync } from 'node:fs'
 import { shoe } from './shape.js'
 
 // Keep in sync with scene.wgsl
-const SIZE = [128, 64, 56]
-const CELL = 3.5 / 128
-const CENTER = [0, 0.66, 0]
+const SIZE = [144, 72, 56]
+const CELL = 3.7 / 144
+const CENTER = [0, 0.74, 0]
 const RANGE = 0.5 // distances are clamped to it
 
-const POUR = [0.05, 0.45, 0] // where the latex lands, from the centre
+const POUR = [0.05, 0.42, 0] // where the latex lands, from the centre
 const BAND = 0.07 // how far around the surface the latex can flow
 
 const [NX, NY, NZ] = SIZE
@@ -24,7 +24,14 @@ const position = (i) => {
 }
 
 const distances = new Float32Array(COUNT)
-for (let i = 0; i < COUNT; i++) distances[i] = shoe(...position(i).map((v, c) => v + CENTER[c]))
+for (let i = 0; i < COUNT; i++) {
+  const [x, y, z] = position(i).map((v, c) => v + CENTER[c])
+  const d = shoe(x, y, z)
+  // the shape only approximates distances, dividing by the slope makes the skin even
+  const E = 0.002
+  const slope = Math.hypot(shoe(x + E, y, z) - d, shoe(x, y + E, z) - d, shoe(x, y, z + E) - d) / E
+  distances[i] = d / Math.min(Math.max(slope, 0.4), 4)
+}
 
 // smooth random values, to make some paths faster than others and get fingers of latex
 const hash = (x, y) => {

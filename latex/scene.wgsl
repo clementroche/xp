@@ -29,7 +29,7 @@ struct Hit {
 @group(0) @binding(3) var ripples: texture_3d<f32>;
 
 // Keep in sync with shoe/generate.js
-const MOLD_SIZE = vec3f(128.0, 64.0, 56.0) * 3.5 / 128.0;
+const MOLD_SIZE = vec3f(144.0, 72.0, 56.0) * 3.7 / 144.0;
 const MOLD_YAW = vec2f(0.8525, -0.5227); // cos and sin, three-quarter view
 const MOLD_PITCH = vec2f(0.9759, 0.2182);
 const MOLD_SCALE = 1.12;

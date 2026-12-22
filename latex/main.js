@@ -12,7 +12,7 @@ const LANDING = 0.4 // where the stream meets the laces
 const SCROLL_SPEED = 5 // higher follows the scroll more tightly
 
 // Keep in sync with shoe/generate.js
-const MOLD_SIZE = [128, 64, 56]
+const MOLD_SIZE = [144, 72, 56]
 
 // The volume where ripples travel, keep in sync with scene.wgsl
 const RIPPLES_SIZE = [72, 96, 64]
