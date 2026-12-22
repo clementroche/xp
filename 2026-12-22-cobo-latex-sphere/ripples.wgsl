@@ -32,7 +32,9 @@ fn step(@builtin(global_invocation_id) id: vec3u) {
   let next = (neighbours * 0.5 - previous[i]) * params.viscosity;
 
   let uv = (vec2f(id.xy) + 0.5) / f32(GRID);
-  let phase = min(distance(uv, params.pointer) / params.radius, 1.0) * PI;
+  var offset = uv - params.pointer;
+  offset.x -= round(offset.x); // the bump wraps around the sphere too
+  let phase = min(length(offset) / params.radius, 1.0) * PI;
 
   previous[i] = next + (cos(phase) + 1.0) * FORCE;
 }

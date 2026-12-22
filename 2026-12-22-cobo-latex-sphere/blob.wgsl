@@ -20,13 +20,15 @@ const PI = 3.141592653589793;
 // 4D simplex noise by Ian McEwan and Stefan Gustavson (Ashima Arts), MIT.
 // https://github.com/ashima/webgl-noise
 
-fn mod289(x: vec4f) -> vec4f { return x - floor(x / 289.0) * 289.0; }
+// The hash only handles integers. The + 0.5 here and in grad4 keeps them away from the edges
+// of floor() and fract(), where GPUs round differently and would tear the surface.
+fn mod289(x: vec4f) -> vec4f { return x - floor((x + 0.5) / 289.0) * 289.0; }
 fn permute(x: vec4f) -> vec4f { return mod289((x * 34.0 + 1.0) * x); }
 fn taylorInvSqrt(r: vec4f) -> vec4f { return 1.79284291400159 - 0.85373472095314 * r; }
 
 fn grad4(j: f32) -> vec4f {
   let ip = vec3f(1.0 / 294.0, 1.0 / 49.0, 1.0 / 7.0);
-  var p = floor(fract(j * ip) * 7.0) * ip.z - 1.0;
+  var p = floor(fract((j + 0.5) * ip) * 7.0) * ip.z - 1.0;
   let w = 1.5 - dot(abs(p), vec3f(1.0));
   if (w < 0.0) {
     p += select(vec3f(-1.0), vec3f(1.0), p < vec3f(0.0));
@@ -34,7 +36,8 @@ fn grad4(j: f32) -> vec4f {
   return vec4f(p, w);
 }
 
-fn snoise(v: vec4f) -> f32 {
+// Returns the spatial gradient in xyz and the noise value in w.
+fn snoise(v: vec4f) -> vec4f {
   const G = 0.138196601125010504; // (5 - sqrt(5)) / 20
   const F = 0.309016994374947451; // (sqrt(5) - 1) / 4
 
@@ -72,27 +75,18 @@ fn snoise(v: vec4f) -> f32 {
   let p3 = grad4(j1.z);
   let p4 = grad4(j1.w);
 
-  let norm = taylorInvSqrt(vec4f(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
-  let norm4 = taylorInvSqrt(vec4f(dot(p4, p4))).x;
-
-  var m0 = max(0.6 - vec3f(dot(x0, x0), dot(x1, x1), dot(x2, x2)), vec3f(0.0));
-  var m1 = max(0.6 - vec2f(dot(x3, x3), dot(x4, x4)), vec2f(0.0));
-  m0 *= m0;
-  m1 *= m1;
-
-  return 49.0 * (
-    dot(m0 * m0, vec3f(dot(p0, x0) * norm.x, dot(p1, x1) * norm.y, dot(p2, x2) * norm.z))
-    + dot(m1 * m1, vec2f(dot(p3, x3) * norm.w, dot(p4, x4) * norm4)));
-}
-
-// Push a point outwards along its radius.
-fn distort(p: vec3f) -> vec3f {
-  let n = 1.0 + u.amplitude * snoise(vec4f(p * u.frequency, u.time));
-  return p + normalize(p) * n / 3.0;
-}
-
-fn orthogonal(v: vec3f) -> vec3f {
-  return normalize(select(vec3f(0.0, -v.z, v.y), vec3f(-v.y, v.x, 0.0), abs(v.x) > abs(v.z)));
+  let corners = array(x0, x1, x2, x3, x4);
+  let gradients = array(p0, p1, p2, p3, p4);
+  var result = vec4f(0.0);
+  for (var k = 0; k < 5; k++) {
+    let x = corners[k];
+    let g = gradients[k] * taylorInvSqrt(vec4f(dot(gradients[k], gradients[k]))).x;
+    let m = max(0.6 - dot(x, x), 0.0);
+    let m3 = m * m * m;
+    let d = dot(g, x);
+    result += vec4f(m3 * (m * g.xyz - 8.0 * d * x.xyz), m3 * m * d);
+  }
+  return 49.0 * result;
 }
 
 fn cellHeight(x: i32, y: i32) -> f32 {
@@ -125,19 +119,20 @@ struct Varyings {
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
-  let grid = vec2f(vec2u(index % (SEGMENTS + 1), index / (SEGMENTS + 1))) / f32(SEGMENTS);
+  // The last column reuses the first one's coordinates, so the two edges of the uv loop are
+  // bit for bit the same: sin(2 * PI) is not exactly sin(0) on a GPU.
+  let grid = vec2f(vec2u(index % (SEGMENTS + 1) % SEGMENTS, index / (SEGMENTS + 1))) / f32(SEGMENTS);
   let phi = grid.x * 2.0 * PI;
   let theta = grid.y * PI;
   let uv = vec2f(grid.x, 1.0 - grid.y);
   let sphere = vec3f(-cos(phi) * sin(theta), cos(theta), sin(phi) * sin(theta));
 
-  // Noise: displace the point and two close neighbours to rebuild the normal.
-  const EPSILON = 0.01;
-  let tangent = orthogonal(sphere);
-  let bitangent = normalize(cross(sphere, tangent));
-  let p = distort(sphere);
-  let p1 = distort(sphere + tangent * EPSILON);
-  let p2 = distort(sphere + bitangent * EPSILON);
+  // Noise: push the point along its radius, and derive the normal from the noise gradient.
+  let noise = snoise(vec4f(sphere * u.frequency, u.time));
+  let radius = 1.0 + (1.0 + u.amplitude * noise.w) / 3.0;
+  let gradient = noise.xyz * u.frequency * u.amplitude / 3.0;
+  let p = sphere * radius;
+  let noiseNormal = normalize(sphere * radius - (gradient - sphere * dot(gradient, sphere)));
 
   // Ripples: the slope is added in object space rather than tangent space. Not strictly
   // correct, but the constant +z it brings is what gives the 2019 version its soft shading.
@@ -146,7 +141,7 @@ fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
     (ripple(uv - vec2f(cell, 0.0)) - ripple(uv + vec2f(cell, 0.0))) * 0.25,
     (ripple(uv - vec2f(0.0, cell)) - ripple(uv + vec2f(0.0, cell))) * 0.25,
     1.0);
-  let normal = normalize(cross(p1 - p, p2 - p)) + slope;
+  let normal = noiseNormal + slope;
 
   let world = rotateY(p * (1.0 + ripple(uv) * 0.02), u.rotation) + u.position;
   let view = world - vec3f(0.0, 0.0, u.cameraZ);
