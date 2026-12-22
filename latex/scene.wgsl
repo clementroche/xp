@@ -1,6 +1,6 @@
 // Everything made of latex, as one distance field: the blob, the stream leaking out of it, and
-// the coat it leaves on the mold. Shared by the shader that draws it and the one that finds what
-// the pointer touches.
+// what gathered in the vial. Shared by the shader that draws it and the one that finds what the
+// pointer touches.
 
 struct Scene {
   camera: vec3f,
@@ -14,7 +14,9 @@ struct Scene {
   pointer: vec2f,
   blob: vec2f, // height and size
   stream: vec3f, // top, bottom and radius
-  front: f32, // how far the latex spread on the mold
+  fill: f32, // height of the latex in the vial
+  pouring: f32, // how much the latex piles up where it lands
+  cap: f32, // how far the cap is above the vial
 }
 
 struct Hit {
@@ -25,19 +27,14 @@ struct Hit {
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var linear: sampler;
-@group(0) @binding(2) var mold: texture_3d<f32>; // distance, arrival of the latex
+@group(0) @binding(2) var label: texture_2d<f32>;
 @group(0) @binding(3) var ripples: texture_3d<f32>;
 
-// Keep in sync with shoe/generate.js
-const MOLD_SIZE = vec3f(144.0, 72.0, 56.0) * 3.7 / 144.0;
-const MOLD_YAW = vec2f(0.8525, -0.5227); // cos and sin, three-quarter view
-const MOLD_PITCH = vec2f(0.9759, 0.2182);
-const MOLD_SCALE = 1.12;
 // Keep in sync with main.js
-const RIPPLES_CENTER = vec3f(0.0, 1.75, 0.0);
-const RIPPLES_SIZE = vec3f(72.0, 96.0, 64.0) * 0.058;
+const RIPPLES_CENTER = vec3f(0.0, 2.2, 0.0);
+const RIPPLES_SIZE = vec3f(72.0, 148.0, 64.0) * 0.058;
 
-const COAT = 0.05; // thickness of the latex on the mold
+const FLOOR = -1.8; // bottom of the vial, inside
 const FAR = 20.0;
 
 // 4D simplex noise by Ian McEwan and Stefan Gustavson (Ashima Arts), MIT.
@@ -165,43 +162,50 @@ fn streamDistance(p: vec3f) -> f32 {
   if (radius <= 0.0) {
     return FAR;
   }
-  // it sways a little, except where it lands
-  let sway = 0.05 * smoothstep(0.6, 1.6, p.y) * sin(p.y * 2.2 + scene.time * 1.3);
+  // it sways a little, except through the neck of the vial
+  let sway = 0.05 * smoothstep(1.4, 2.4, p.y) * sin(p.y * 2.2 + scene.time * 1.3);
   let y = clamp(p.y, bottom, max(top, bottom));
   let swell = 1.0 + 0.16 * sin(p.y * 5.0 + scene.time * 5.0);
   let column = length(p - vec3f(sway, y, 0.0)) - radius * swell;
   // the drop that leads the way
-  let drop = length((p - vec3f(sway, bottom, 0.0)) * vec3f(1.0, 0.8, 1.0)) - radius * mix(1.7, 0.8, smoothstep(-0.1, 0.4, scene.front));
+  let drop = length((p - vec3f(sway, bottom, 0.0)) * vec3f(1.0, 0.8, 1.0)) - radius * mix(1.7, 0.8, scene.pouring);
   return smin(column, drop, 0.3);
 }
 
-fn coatDistance(p: vec3f, detailed: bool, ripple: f32) -> f32 {
-  if (scene.front <= -0.2) {
+// The vial is a profile turned around the y axis: x is the distance to the axis.
+fn box(p: vec2f, half: vec2f, radius: f32) -> f32 {
+  let q = abs(p) - half + radius;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+fn profile(p: vec3f) -> vec2f { return vec2f(length(p.xz), p.y); }
+
+fn vialOutside(p: vec3f) -> f32 {
+  let q = profile(p);
+  let body = box(q - vec2f(0.0, -0.47), vec2f(0.76, 1.45), 0.2);
+  let neck = box(q - vec2f(0.0, 1.05), vec2f(0.42, 0.35), 0.02);
+  let lip = box(q - vec2f(0.0, 1.33), vec2f(0.53, 0.1), 0.05);
+  return min(smin(body, neck, 0.2), lip);
+}
+fn vialInside(p: vec3f) -> f32 {
+  let q = profile(p);
+  let body = box(q - vec2f(0.0, -0.47), vec2f(0.69, 1.33), 0.16);
+  let neck = box(q - vec2f(0.0, 1.6), vec2f(0.32, 1.0), 0.02);
+  return smin(body, neck, 0.2);
+}
+fn glassDistance(p: vec3f) -> f32 { return max(vialOutside(p), -vialInside(p)); }
+
+fn poolDistance(p: vec3f, ripple: f32) -> f32 {
+  if (scene.fill <= FLOOR) {
     return FAR;
   }
-  var q = p / MOLD_SCALE;
-  q = vec3f(q.x, dot(q.yz, MOLD_PITCH), dot(q.zy, vec2f(MOLD_PITCH.x, -MOLD_PITCH.y)));
-  q = vec3f(dot(q.xz, vec2f(MOLD_YAW.x, -MOLD_YAW.y)), q.y, dot(q.xz, vec2f(MOLD_YAW.y, MOLD_YAW.x)));
-
-  let outside = length(max(abs(q) - MOLD_SIZE * 0.5 + 0.03, vec3f(0.0)));
-  let uvw = clamp(q / MOLD_SIZE + 0.5, vec3f(0.01), vec3f(0.99));
-  var cell: vec4f;
-  if (detailed) {
-    cell = smoothSample(mold, uvw);
-  } else {
-    cell = textureSampleLevel(mold, linear, uvw, 0.0);
-  }
-  var shoe = cell.x + outside;
-  if (detailed) {
-    // the whole skin bends, it would tear if only its outside did
-    shoe -= latexNoise(p) * 0.025 + ripple * 0.6;
-  }
-
-  // only a skin, the mold itself is not there to be seen, with a swollen edge as it advances
-  let ahead = cell.y - scene.front;
-  let edge = exp(-pow((ahead + 0.14) / 0.13, 2.0));
-  let skin = smax(shoe - edge * 0.06, -shoe - COAT - edge * 0.06, 0.05);
-  return smax(skin, ahead, 0.24) * MOLD_SCALE;
+  let q = profile(p);
+  // thick latex piles up and coils under the stream before it levels
+  let mound = 0.3 * exp(-q.x * q.x * 9.0);
+  let coil = 0.035 * sin(atan2(p.z, p.x) + q.x * 26.0 - scene.time * 7.0) * exp(-q.x * 4.0) * smoothstep(0.02, 0.12, q.x);
+  let climb = 0.06 * smoothstep(0.45, 0.72, q.x); // it clings to the glass
+  let wobble = latexNoise(vec3f(p.x, 0.0, p.z) * 1.6) * 0.05;
+  let height = scene.fill + (mound + coil) * scene.pouring + climb + wobble + ripple * 1.5;
+  return smax(vialInside(p), (p.y - height) * 0.75, 0.05);
 }
 
 fn rippleHeight(p: vec3f) -> f32 {
@@ -217,7 +221,7 @@ fn latex(p: vec3f, detailed: bool) -> f32 {
     ripple = rippleHeight(p);
   }
   let falling = smin(blobDistance(p), streamDistance(p), 0.55 * smoothstep(0.0, 0.5, scene.blob.y) + 0.05);
-  return smin(falling - ripple, coatDistance(p, detailed, ripple), 0.22);
+  return smin(falling - ripple * smoothstep(1.4, 2.0, p.y), poolDistance(p, ripple), 0.12);
 }
 
 const RIPPLE_HEIGHT = 0.04;
@@ -225,32 +229,32 @@ const RIPPLE_LIMIT = 0.08;
 
 // Follows a ray until it touches latex. Rays that only graze it cover part of their pixel, which
 // smooths the outline.
-fn trace(direction: vec3f) -> Hit {
+fn trace(origin: vec3f, direction: vec3f, limit: f32) -> Hit {
   // the box that contains everything
-  let low = (vec3f(-2.3, -1.4, -2.3) - scene.camera) / direction;
-  let high = (vec3f(2.3, 5.2, 2.3) - scene.camera) / direction;
+  let low = (vec3f(-2.3, -2.1, -2.3) - origin) / direction;
+  let high = (vec3f(2.3, 7.0, 2.3) - origin) / direction;
   let near = min(low, high);
   let far = max(low, high);
   var t = max(max(near.x, near.y), max(near.z, 0.0));
-  let end = min(far.x, min(far.y, far.z));
+  let end = min(limit, min(far.x, min(far.y, far.z)));
 
   var grazed = Hit(vec3f(0.0), 0.0, 0.0);
   for (var i = 0; i < 160 && t < end; i++) {
-    let d = latex(scene.camera + direction * t, false);
+    let d = latex(origin + direction * t, false);
     let coverage = 0.5 - d / (scene.pixel * t);
     if (coverage > grazed.coverage) {
-      grazed = Hit(scene.camera + direction * t, t, coverage);
+      grazed = Hit(origin + direction * t, t, coverage);
     }
     if (d < 0.004) {
       // close enough, finish on the detailed surface
       var refined = t;
       var gap = d;
       for (var j = 0; j < 5; j++) {
-        gap = latex(scene.camera + direction * refined, true);
+        gap = latex(origin + direction * refined, true);
         refined += clamp(gap, -0.05, 0.05) * 0.8;
       }
       if (gap < 0.006) {
-        return Hit(scene.camera + direction * refined, refined, 1.0);
+        return Hit(origin + direction * refined, refined, 1.0);
       }
       // it only skimmed an edge, keep going
       t += 0.02;

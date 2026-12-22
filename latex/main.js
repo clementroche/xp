@@ -7,17 +7,17 @@ const FOV = radians(45)
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
 const ORBIT_SPEED = 3 // higher follows the pointer more tightly
-const BLOB_HEIGHT = 2.7 // above the centre of the shoe
-const LANDING = 0.4 // where the stream meets the laces
+const BLOB_HEIGHT = 4.75 // above the centre of the vial
+const FLOOR = -1.8 // bottom of the vial, keep in sync with scene.wgsl
+const FULL = 0.72 // where the latex stops
+const LABEL = 'THE LATEX'
+const LABEL_FONT = 'Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Narrow", sans-serif'
 const SCROLL_SPEED = 5 // higher follows the scroll more tightly
 
-// Keep in sync with shoe/generate.js
-const MOLD_SIZE = [144, 72, 56]
-
 // The volume where ripples travel, keep in sync with scene.wgsl
-const RIPPLES_SIZE = [72, 96, 64]
+const RIPPLES_SIZE = [72, 148, 64]
 const RIPPLES_CELL = 0.058
-const RIPPLES_CENTER = [0, 1.75, 0]
+const RIPPLES_CENTER = [0, 2.2, 0]
 
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.29
@@ -66,10 +66,10 @@ function updateOrbit(delta) {
 }
 
 // The camera circles the latex, and always looks at it.
-function getCamera(target) {
+function getCamera({ target, distance: base }) {
   const [sinYaw, cosYaw] = [Math.sin(orbit.yaw), Math.cos(orbit.yaw)]
   const [sinPitch, cosPitch] = [Math.sin(orbit.pitch), Math.cos(orbit.pitch)]
-  const distance = canvas.width < canvas.height ? 10 : 7
+  const distance = canvas.width < canvas.height ? base * 1.4 : base
   const back = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch]
   const tan = Math.tan(FOV / 2)
   return {
@@ -87,31 +87,39 @@ const smoothstep = (a, b, x) => {
 }
 const mix = (a, b, t) => a + (b - a) * t
 
+const ramp = (a, b, x) => Math.min(Math.max((x - a) / (b - a), 0), 1)
+
 // What the latex does along the scroll. Everything follows from the progress, so scrolling back
 // up pours it back into the blob.
-function pour(progress, reach) {
-  // the blob sags, then empties itself
-  const emptied = smoothstep(0.26, 0.77, progress)
-  const size = Math.cbrt(1 - emptied * 0.985) * (1 - smoothstep(0.73, 0.79, progress))
+function pour(progress) {
   const height = BLOB_HEIGHT
 
+  // it fills the vial, up to the shoulder
+  const filling = ramp(0.26, 0.84, progress)
+  const fill = filling > 0 ? mix(FLOOR + 0.02, FULL, filling ** 1.1) : FLOOR
+  const pouring = smoothstep(0.25, 0.3, progress) * (1 - smoothstep(0.82, 0.92, progress))
+
+  // meanwhile the blob empties itself
+  const emptied = smoothstep(0.26, 0.76, progress)
+  const size = Math.cbrt(1 - emptied * 0.985) * (1 - smoothstep(0.72, 0.78, progress))
+
   // the stream falls faster and faster, thins out, and its tail comes last
-  const falling = Math.min(Math.max((progress - 0.06) / 0.18, 0), 1)
-  const bottom = mix(height - 1, LANDING, falling ** 2.4)
-  const cut = Math.min(Math.max((progress - 0.77) / 0.1, 0), 1)
-  const top = mix(height, LANDING - 0.1, cut ** 1.8)
+  const bottom = mix(height - 1, fill, ramp(0.05, 0.25, progress) ** 2.4)
+  const top = mix(height, fill - 0.2, ramp(0.76, 0.86, progress) ** 1.8)
   const radius =
     smoothstep(0.03, 0.12, progress) *
-    mix(0.2, 0.12, smoothstep(0.1, 0.3, progress)) *
-    (1 - smoothstep(0.86, 0.92, progress))
+    mix(0.2, 0.13, smoothstep(0.1, 0.3, progress)) *
+    (1 - smoothstep(0.84, 0.88, progress))
 
-  // it spreads over the mold, from the laces down to the sole
-  const front = mix(-0.2, reach + 0.45, Math.min(Math.max((progress - 0.235) / 0.7, 0), 1) ** 1.15)
+  // then the cap comes down
+  const cap = progress < 0.8 ? 9 : 4 * (1 - ramp(0.82, 0.96, progress)) ** 2
 
-  // and the camera goes down with it
-  const descent = (smoothstep(0.04, 0.24, progress) + smoothstep(0.62, 0.95, progress)) / 2
-  const target = mix(height, 0, descent)
-  return { height, size, top, bottom, radius, front, target }
+  // the camera goes down with the latex, and steps back to see both ends of the stream
+  const down = smoothstep(0.04, 0.26, progress)
+  const closer = smoothstep(0.66, 0.96, progress)
+  const target = mix(mix(height, 2.1, down), -0.15, closer)
+  const distance = mix(mix(7, 11, down), 6.6, closer)
+  return { height, size, top, bottom, radius, fill, pouring, cap, target, distance }
 }
 
 // Viscosity is defined for one step per frame at 60 fps, like in 2019. These coefficients give
@@ -123,45 +131,37 @@ function rippleCoefficients(viscosity) {
   return [carry, damping, force]
 }
 
-const load = async (name) => {
+const loadText = async (name) => {
   const response = await fetch(new URL(name, import.meta.url))
   if (!response.ok) throw new Error(`Could not load ${name}`)
-  return response
+  return response.text()
 }
-const loadText = async (name) => (await load(name)).text()
 
-// The mold as a texture: distance to the shoe, and when the latex gets there.
-function createMold(device, file) {
-  const count = MOLD_SIZE.reduce((a, b) => a * b)
-  const reach = new Float32Array(file, 0, 1)[0]
-  const distances = new Int16Array(file, 4, count)
-  const arrivals = new Uint8Array(file, 4 + count * 2, count)
+// Printed on the vial, white on black. The shader turns it upright.
+function createLabel(device) {
+  const image = new OffscreenCanvas(1024, 256)
+  const context = image.getContext('2d')
+  context.fillRect(0, 0, image.width, image.height)
+  context.fillStyle = 'white'
+  context.textBaseline = 'alphabetic'
+  context.font = `230px ${LABEL_FONT}`
+  // stretched to fill the label, whichever font is there
+  const box = context.measureText(LABEL)
+  const [width, height] = [box.width, box.actualBoundingBoxAscent + box.actualBoundingBoxDescent]
+  context.scale((image.width - 32) / width, (image.height - 32) / height)
+  context.fillText(
+    LABEL,
+    (16 * width) / (image.width - 32),
+    box.actualBoundingBoxAscent + (16 * height) / (image.height - 32),
+  )
 
-  const texels = new Uint16Array(count * 2)
-  for (let i = 0; i < count; i++) {
-    texels[i * 2] = halfFloat((distances[i] / 32767) * 0.5)
-    texels[i * 2 + 1] = halfFloat((arrivals[i] / 255) * reach)
-  }
-
-  const [width, height] = MOLD_SIZE
   const texture = device.createTexture({
-    size: MOLD_SIZE,
-    dimension: '3d',
-    format: 'rg16float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    size: [image.width, image.height],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
   })
-  device.queue.writeTexture({ texture }, texels, { bytesPerRow: width * 4, rowsPerImage: height }, MOLD_SIZE)
-  return { reach, texture }
-}
-
-const float = new Float32Array(1)
-const bits = new Uint32Array(float.buffer)
-// for values between -65504 and 65504, the tiniest ones become 0
-function halfFloat(value) {
-  float[0] = value
-  const sign = (bits[0] >>> 16) & 0x8000
-  const magnitude = ((bits[0] & 0x7fffffff) + 0x1000) >>> 13
-  return magnitude < 0x1c400 ? sign : sign | (magnitude - 0x1c000)
+  device.queue.copyExternalImageToTexture({ source: image }, { texture }, [image.width, image.height])
+  return texture
 }
 
 async function init() {
@@ -173,8 +173,7 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [moldFile, sceneCode, latexCode, pickCode, ripplesCode] = await Promise.all([
-    load('./shoe/shoe.bin').then((response) => response.arrayBuffer()),
+  const [sceneCode, latexCode, pickCode, ripplesCode] = await Promise.all([
     loadText('./scene.wgsl'),
     loadText('./latex.wgsl'),
     loadText('./pick.wgsl'),
@@ -191,7 +190,7 @@ async function init() {
     entries: [
       { binding: 0, visibility: COMPUTE | FRAGMENT, buffer: {} },
       { binding: 1, visibility: COMPUTE | FRAGMENT, sampler: {} },
-      { binding: 2, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
+      { binding: 2, visibility: COMPUTE | FRAGMENT, texture: {} },
       { binding: 3, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
     ],
   })
@@ -231,7 +230,6 @@ async function init() {
     ),
   ])
 
-  const { reach, texture: moldTexture } = createMold(device, moldFile)
   const ripplesTexture = device.createTexture({
     size: RIPPLES_SIZE,
     dimension: '3d',
@@ -241,7 +239,7 @@ async function init() {
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
-  const sceneBuffer = device.createBuffer({ size: 96, usage: UNIFORM | COPY_DST })
+  const sceneBuffer = device.createBuffer({ size: 112, usage: UNIFORM | COPY_DST })
   const paramsBuffer = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST })
   const touchBuffer = device.createBuffer({ size: 16, usage: STORAGE })
   const cells = RIPPLES_SIZE.reduce((a, b) => a * b)
@@ -259,7 +257,7 @@ async function init() {
     sceneLayout,
     sceneBuffer,
     sampler,
-    moldTexture.createView(),
+    createLabel(device).createView(),
     ripplesTexture.createView(),
   )
   const touchGroup = bind(touchLayout, touchBuffer)
@@ -300,8 +298,8 @@ async function init() {
     time += delta * state.speed.value
     scroll += (scrollProgress() - scroll) * (1 - Math.exp(-SCROLL_SPEED * delta))
 
-    const latex = pour(scroll, reach)
-    const camera = getCamera(latex.target)
+    const latex = pour(scroll)
+    const camera = getCamera(latex)
     // prettier-ignore
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...camera.position, time,
@@ -309,7 +307,8 @@ async function init() {
       ...camera.up, state.amplitude.value,
       ...camera.forward, camera.pixel,
       ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), latex.height, latex.size,
-      latex.top, latex.bottom, latex.radius, latex.front,
+      latex.top, latex.bottom, latex.radius, latex.fill,
+      latex.pouring, latex.cap, 0, 0,
     ]))
 
     new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)
