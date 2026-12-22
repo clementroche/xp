@@ -8,4 +8,4 @@ npx serve .
 
 | Date | Experiment |
 | --- | --- |
-| 2026-12-22 | [latex](./latex), a noise-driven latex sphere with pointer ripples, that turns into a sneaker on scroll. WebGPU remake of the one made for Cobo in 2019 |
+| 2026-12-22 | [latex](./latex), a noise-driven latex sphere with pointer ripples, that pours onto an invisible sneaker mold on scroll. WebGPU remake of the one made for Cobo in 2019 |

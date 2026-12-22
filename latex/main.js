@@ -1,33 +1,28 @@
-import { icosphere } from './icosphere.js'
-import { loadShoe } from './shoe/load.js'
 import { Tween, elasticOut } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
-const SUBDIVISIONS = 6 // 40,962 vertices, about 0.019 radians apart
-const SAMPLES = 4
-const BACKGROUND = { r: 10 / 255, g: 10 / 255, b: 10 / 255, a: 1 }
-
 const FOV = radians(45)
-const NEAR = 0.1
-const FAR = 20
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
 const ORBIT_SPEED = 3 // higher follows the pointer more tightly
-const PICK_RADIUS = 0.06
-const BLOB_RADIUS = 4 / 3 // average, noise pushes it both ways
-
-const MORPH_START = 0.05 // part of the scroll where the blob turns into the shoe
-const MORPH_END = 0.9
-const MORPH_SPREAD = 0.7 // how late the last point leaves compared to the first
+const BLOB_HEIGHT = 2.7 // above the centre of the shoe
+const LANDING = 0.4 // where the stream meets the laces
 const SCROLL_SPEED = 5 // higher follows the scroll more tightly
 
+// Keep in sync with shoe/generate.js
+const MOLD_SIZE = [128, 64, 56]
+
+// The volume where ripples travel, keep in sync with scene.wgsl
+const RIPPLES_SIZE = [88, 120, 80]
+const RIPPLES_CELL = 0.046
+const RIPPLES_CENTER = [0, 1.75, 0]
+
 const RIPPLE_STEP = 1 / 120
-const RIPPLE_RADIUS = 0.22
-const RIPPLE_SPEED = 0.0134 // radians per step, unstable when close to the vertex spacing
-const RIPPLE_FORCE = 0.19
+const RIPPLE_RADIUS = 0.29
+const RIPPLE_SPEED = 0.39 // cells per step, unstable above 0.57
+const RIPPLE_FORCE = 0.38
 const VISCOSITY = 0.98
-const OUTSIDE = [0, 0, 0]
 
 const IDLE = { frequency: 0.7, amplitude: 0.7, speed: 1, viscosity: VISCOSITY }
 const PRESSED = { frequency: 2, amplitude: 0.8, speed: 2, viscosity: 0 }
@@ -69,68 +64,53 @@ function updateOrbit(delta) {
   orbit.pitch += (pointer.y * ORBIT_Y - orbit.pitch) * t
 }
 
-// The camera circles the origin, where the blob sits, and always looks at it.
-function getCamera() {
+// The camera circles the latex, and always looks at it.
+function getCamera(target) {
   const [sinYaw, cosYaw] = [Math.sin(orbit.yaw), Math.cos(orbit.yaw)]
   const [sinPitch, cosPitch] = [Math.sin(orbit.pitch), Math.cos(orbit.pitch)]
   const distance = canvas.width < canvas.height ? 10 : 7
-  const right = [cosYaw, 0, -sinYaw]
-  const up = [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch]
   const back = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch]
-  return { right, up, back, distance, position: back.map((v) => v * distance) }
-}
-
-function viewProjection({ right, up, back, distance }) {
-  const f = 1 / Math.tan(FOV / 2)
-  const fx = f / (canvas.width / canvas.height)
-  const depth = FAR / (NEAR - FAR)
-  // prettier-ignore
-  return [
-    fx * right[0], f * up[0], depth * back[0], -back[0],
-    fx * right[1], f * up[1], depth * back[1], -back[1],
-    fx * right[2], f * up[2], depth * back[2], -back[2],
-    0, 0, depth * (NEAR - distance), distance,
-  ]
+  const tan = Math.tan(FOV / 2)
+  return {
+    position: [back[0] * distance, back[1] * distance + target, back[2] * distance],
+    right: [cosYaw, 0, -sinYaw].map((v) => (v * tan * canvas.width) / canvas.height),
+    up: [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch].map((v) => v * tan),
+    forward: back.map((v) => -v),
+    pixel: (2 * tan) / canvas.height,
+  }
 }
 
 const smoothstep = (a, b, x) => {
   const t = Math.min(Math.max((x - a) / (b - a), 0), 1)
   return t * t * (3 - 2 * t)
 }
+const mix = (a, b, t) => a + (b - a) * t
 
-// The point of the sphere that currently lies under the pointer, whatever the shape is. Looks
-// for the vertices closest to the camera along the pointer's ray, and averages them.
-function pickDirection({ right, up, back, position }, sphere, shoe, morph) {
-  if (!pointer.active) return OUTSIDE
+// What the latex does along the scroll. Everything follows from the progress, so scrolling back
+// up pours it back into the blob.
+function pour(progress, reach) {
+  // the blob sags, then empties itself
+  const emptied = smoothstep(0.26, 0.77, progress)
+  const size = Math.cbrt(1 - emptied * 0.985) * (1 - smoothstep(0.73, 0.79, progress))
+  const height = BLOB_HEIGHT
 
-  const tan = Math.tan(FOV / 2)
-  const dx = pointer.x * tan * (canvas.width / canvas.height)
-  const dy = pointer.y * tan
-  const length = Math.hypot(dx, dy, 1)
-  const [rx, ry, rz] = back.map((v, i) => (right[i] * dx + up[i] * dy - v) / length)
+  // the stream falls faster and faster, thins out, and its tail comes last
+  const falling = Math.min(Math.max((progress - 0.06) / 0.18, 0), 1)
+  const bottom = mix(height - 1, LANDING, falling ** 2.4)
+  const cut = Math.min(Math.max((progress - 0.77) / 0.1, 0), 1)
+  const top = mix(height, LANDING - 0.1, cut ** 1.8)
+  const radius =
+    smoothstep(0.03, 0.12, progress) *
+    mix(0.2, 0.12, smoothstep(0.1, 0.3, progress)) *
+    (1 - smoothstep(0.86, 0.92, progress))
 
-  const hits = []
-  let nearest = Infinity
-  for (let i = 0; i < sphere.positions.length; i += 4) {
-    const t = smoothstep(shoe.positions[i + 3], shoe.positions[i + 3] + 1, morph)
-    const blob = (1 - t) * BLOB_RADIUS
-    const x = sphere.positions[i] * blob + shoe.positions[i] * t - position[0]
-    const y = sphere.positions[i + 1] * blob + shoe.positions[i + 1] * t - position[1]
-    const z = sphere.positions[i + 2] * blob + shoe.positions[i + 2] * t - position[2]
-    const depth = x * rx + y * ry + z * rz
-    const weight = 1 - (x * x + y * y + z * z - depth * depth) / PICK_RADIUS ** 2
-    if (weight <= 0) continue
-    hits.push([i, depth, weight])
-    nearest = Math.min(nearest, depth)
-  }
+  // it spreads over the mold, from the laces down to the sole
+  const front = mix(-0.2, reach + 0.45, Math.min(Math.max((progress - 0.235) / 0.7, 0), 1) ** 1.15)
 
-  const sum = [0, 0, 0]
-  for (const [i, depth, weight] of hits) {
-    if (depth > nearest + PICK_RADIUS * 2) continue
-    for (let c = 0; c < 3; c++) sum[c] += sphere.positions[i + c] * weight
-  }
-  const norm = Math.hypot(...sum)
-  return norm > 0 ? sum.map((v) => v / norm) : OUTSIDE
+  // and the camera goes down with it
+  const descent = (smoothstep(0.04, 0.24, progress) + smoothstep(0.62, 0.95, progress)) / 2
+  const target = mix(height, 0, descent)
+  return { height, size, top, bottom, radius, front, target }
 }
 
 // Viscosity is defined for one step per frame at 60 fps, like in 2019. These coefficients give
@@ -142,9 +122,45 @@ function rippleCoefficients(viscosity) {
   return [carry, damping, force]
 }
 
-async function loadShader(device, name) {
+const load = async (name) => {
   const response = await fetch(new URL(name, import.meta.url))
-  return device.createShaderModule({ label: name, code: await response.text() })
+  if (!response.ok) throw new Error(`Could not load ${name}`)
+  return response
+}
+const loadText = async (name) => (await load(name)).text()
+
+// The mold as a texture: distance to the shoe, and when the latex gets there.
+function createMold(device, file) {
+  const count = MOLD_SIZE.reduce((a, b) => a * b)
+  const reach = new Float32Array(file, 0, 1)[0]
+  const distances = new Int16Array(file, 4, count)
+  const arrivals = new Uint8Array(file, 4 + count * 2, count)
+
+  const texels = new Uint16Array(count * 2)
+  for (let i = 0; i < count; i++) {
+    texels[i * 2] = halfFloat((distances[i] / 32767) * 0.5)
+    texels[i * 2 + 1] = halfFloat((arrivals[i] / 255) * reach)
+  }
+
+  const [width, height] = MOLD_SIZE
+  const texture = device.createTexture({
+    size: MOLD_SIZE,
+    dimension: '3d',
+    format: 'rg16float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  })
+  device.queue.writeTexture({ texture }, texels, { bytesPerRow: width * 4, rowsPerImage: height }, MOLD_SIZE)
+  return { reach, texture }
+}
+
+const float = new Float32Array(1)
+const bits = new Uint32Array(float.buffer)
+// for values between -65504 and 65504, the tiniest ones become 0
+function halfFloat(value) {
+  float[0] = value
+  const sign = (bits[0] >>> 16) & 0x8000
+  const magnitude = ((bits[0] & 0x7fffffff) + 0x1000) >>> 13
+  return magnitude < 0x1c400 ? sign : sign | (magnitude - 0x1c000)
 }
 
 async function init() {
@@ -156,112 +172,114 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const sphere = icosphere(SUBDIVISIONS)
-  const [shoe, ripplesModule, shapeModule, blobModule] = await Promise.all([
-    loadShoe(sphere, MORPH_SPREAD),
-    loadShader(device, './ripples.wgsl'),
-    loadShader(device, './shape.wgsl'),
-    loadShader(device, './blob.wgsl'),
+  const [moldFile, sceneCode, latexCode, pickCode, ripplesCode] = await Promise.all([
+    load('./shoe/shoe.bin').then((response) => response.arrayBuffer()),
+    loadText('./scene.wgsl'),
+    loadText('./latex.wgsl'),
+    loadText('./pick.wgsl'),
+    loadText('./ripples.wgsl'),
   ])
+  const createModule = (label, code) => device.createShaderModule({ label, code })
+  const latexModule = createModule('latex', sceneCode + latexCode)
+  const pickModule = createModule('pick', sceneCode + pickCode)
+  const ripplesModule = createModule('ripples', ripplesCode)
 
-  const [ripplesPipeline, shapePipeline, blobPipeline] = await Promise.all([
-    device.createComputePipelineAsync({
-      layout: 'auto',
-      compute: { module: ripplesModule },
-    }),
-    device.createComputePipelineAsync({
-      layout: 'auto',
-      compute: { module: shapeModule },
-    }),
+  // The scene and the ripples are shared by several pipelines
+  const { COMPUTE, FRAGMENT } = GPUShaderStage
+  const sceneLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: COMPUTE | FRAGMENT, buffer: {} },
+      { binding: 1, visibility: COMPUTE | FRAGMENT, sampler: {} },
+      { binding: 2, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
+      { binding: 3, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
+    ],
+  })
+  const touchLayout = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } }],
+  })
+  const paramsLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: {} },
+      { binding: 1, visibility: COMPUTE, buffer: { type: 'read-only-storage' } },
+    ],
+  })
+  const heightsLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 1, visibility: COMPUTE, buffer: { type: 'storage' } },
+      { binding: 2, visibility: COMPUTE, storageTexture: { format: 'rgba16float', viewDimension: '3d' } },
+    ],
+  })
+  const layout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
+
+  const [latexPipeline, pickPipeline, stepPipeline, copyPipeline] = await Promise.all([
     device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: blobModule },
-      fragment: { module: blobModule, targets: [{ format }] },
-      primitive: { topology: 'triangle-list', cullMode: 'back' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-      multisample: { count: SAMPLES },
+      layout: layout(sceneLayout),
+      vertex: { module: latexModule },
+      fragment: { module: latexModule, targets: [{ format }] },
     }),
+    device.createComputePipelineAsync({
+      layout: layout(sceneLayout, touchLayout),
+      compute: { module: pickModule },
+    }),
+    ...['step', 'copy'].map((entryPoint) =>
+      device.createComputePipelineAsync({
+        layout: layout(paramsLayout, heightsLayout),
+        compute: { module: ripplesModule, entryPoint },
+      }),
+    ),
   ])
 
-  const createBuffer = (data, usage) => {
-    const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
-    device.queue.writeBuffer(buffer, 0, data)
-    return buffer
-  }
+  const { reach, texture: moldTexture } = createMold(device, moldFile)
+  const ripplesTexture = device.createTexture({
+    size: RIPPLES_SIZE,
+    dimension: '3d',
+    format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  })
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
-  const indexBuffer = createBuffer(sphere.indices, GPUBufferUsage.INDEX)
-  const positionBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
-  const neighbourBuffer = createBuffer(sphere.neighbours, GPUBufferUsage.STORAGE)
-  const stencilBuffer = createBuffer(sphere.stencils, GPUBufferUsage.STORAGE)
+  const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
+  const sceneBuffer = device.createBuffer({ size: 96, usage: UNIFORM | COPY_DST })
+  const paramsBuffer = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST })
+  const touchBuffer = device.createBuffer({ size: 16, usage: STORAGE })
+  const cells = RIPPLES_SIZE.reduce((a, b) => a * b)
+  const heights = [0, 1].map(() => device.createBuffer({ size: cells * 4, usage: STORAGE }))
 
-  const shoeBuffer = createBuffer(shoe.positions, GPUBufferUsage.STORAGE)
-  const shoeNormalBuffer = createBuffer(shoe.normals, GPUBufferUsage.STORAGE)
-  const surfaceBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
-
-  const shapeParams = new Float32Array(4)
-  const shapeParamsBuffer = createBuffer(shapeParams, GPUBufferUsage.UNIFORM)
-
-  const rippleParams = new Float32Array(8)
-  const rippleParamsBuffer = createBuffer(rippleParams, GPUBufferUsage.UNIFORM)
-
-  const uniforms = new Float32Array(20)
-  const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
-
-  const heights = [0, 1].map(() => createBuffer(new Float32Array(sphere.count), GPUBufferUsage.STORAGE))
-
-  const bind = (pipeline, group, ...buffers) =>
+  const bind = (layout, ...resources) =>
     device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(group),
-      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+      layout,
+      entries: resources.map((resource, binding) => ({
+        binding,
+        resource: resource instanceof GPUBuffer ? { buffer: resource } : resource,
+      })),
     })
-
-  const rippleParamsGroup = bind(
-    ripplesPipeline,
-    0,
-    rippleParamsBuffer,
-    positionBuffer,
-    neighbourBuffer,
-    stencilBuffer,
+  const sceneGroup = bind(
+    sceneLayout,
+    sceneBuffer,
+    sampler,
+    moldTexture.createView(),
+    ripplesTexture.createView(),
   )
-  const shapeGroup = bind(
-    shapePipeline,
-    0,
-    shapeParamsBuffer,
-    positionBuffer,
-    shoeBuffer,
-    shoeNormalBuffer,
-    surfaceBuffer,
-  )
-  const uniformsGroup = bind(
-    blobPipeline,
-    0,
-    uniformBuffer,
-    positionBuffer,
-    neighbourBuffer,
-    stencilBuffer,
-    surfaceBuffer,
-  )
+  const touchGroup = bind(touchLayout, touchBuffer)
+  const paramsGroup = bind(paramsLayout, paramsBuffer, touchBuffer)
   // indexed by which of the two buffers holds the current heights
-  const rippleGroups = [0, 1].map((i) => bind(ripplesPipeline, 1, heights[i], heights[1 - i]))
-  const heightGroups = [0, 1].map((i) => bind(shapePipeline, 1, heights[i]))
+  const heightGroups = [0, 1].map((i) =>
+    bind(heightsLayout, heights[i], heights[1 - i], ripplesTexture.createView()),
+  )
 
-  let colorTexture
-  let depthTexture
+  const params = new ArrayBuffer(48)
+  new Uint32Array(params).set(RIPPLES_SIZE)
+  new Float32Array(params).set([RIPPLES_CELL, ...RIPPLES_CENTER, RIPPLE_RADIUS], 3)
 
   function resize() {
     const ratio = Math.min(window.devicePixelRatio, 2)
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
-    if (colorTexture && canvas.width === width && canvas.height === height) return
-
+    if (canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
-    colorTexture?.destroy()
-    depthTexture?.destroy()
-    const target = { size: [width, height], sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
-    colorTexture = device.createTexture({ ...target, format })
-    depthTexture = device.createTexture({ ...target, format: 'depth24plus' })
   }
 
   let current = 0
@@ -277,63 +295,52 @@ async function init() {
     resize()
     for (const tween of Object.values(state)) tween.update(delta)
     updateOrbit(delta)
-    const camera = getCamera()
     time += delta * state.speed.value
     scroll += (scrollProgress() - scroll) * (1 - Math.exp(-SCROLL_SPEED * delta))
-    const morph = smoothstep(MORPH_START, MORPH_END, scroll) * (1 + MORPH_SPREAD)
 
-    rippleParams.set([
-      ...pickDirection(camera, sphere, shoe, morph),
-      RIPPLE_RADIUS,
-      ...rippleCoefficients(state.viscosity.value),
-      RIPPLE_SPEED ** 2,
-    ])
-    device.queue.writeBuffer(rippleParamsBuffer, 0, rippleParams)
+    const latex = pour(scroll, reach)
+    const camera = getCamera(latex.target)
+    // prettier-ignore
+    device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
+      ...camera.position, time,
+      ...camera.right, state.frequency.value,
+      ...camera.up, state.amplitude.value,
+      ...camera.forward, camera.pixel,
+      ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), latex.height, latex.size,
+      latex.top, latex.bottom, latex.radius, latex.front,
+    ]))
 
-    shapeParams.set([time, state.frequency.value, state.amplitude.value, morph])
-    device.queue.writeBuffer(shapeParamsBuffer, 0, shapeParams)
-
-    uniforms.set([...viewProjection(camera), ...camera.position])
-    device.queue.writeBuffer(uniformBuffer, 0, uniforms)
+    new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)
+    device.queue.writeBuffer(paramsBuffer, 0, params)
 
     const encoder = device.createCommandEncoder()
+    const compute = encoder.beginComputePass()
+    compute.setPipeline(pickPipeline)
+    compute.setBindGroup(0, sceneGroup)
+    compute.setBindGroup(1, touchGroup)
+    compute.dispatchWorkgroups(1)
 
     // Fixed steps, so ripples travel at the same speed on any display.
-    const compute = encoder.beginComputePass()
-    compute.setPipeline(ripplesPipeline)
-    compute.setBindGroup(0, rippleParamsGroup)
+    const groups = RIPPLES_SIZE.map((size) => Math.ceil(size / 4))
+    compute.setPipeline(stepPipeline)
+    compute.setBindGroup(0, paramsGroup)
     for (rippleTime += delta; rippleTime >= RIPPLE_STEP; rippleTime -= RIPPLE_STEP) {
-      compute.setBindGroup(1, rippleGroups[current])
-      compute.dispatchWorkgroups(Math.ceil(sphere.count / 64))
+      compute.setBindGroup(1, heightGroups[current])
+      compute.dispatchWorkgroups(...groups)
       current = 1 - current
     }
-    compute.setPipeline(shapePipeline)
-    compute.setBindGroup(0, shapeGroup)
+    compute.setPipeline(copyPipeline)
     compute.setBindGroup(1, heightGroups[current])
-    compute.dispatchWorkgroups(Math.ceil(sphere.count / 64))
+    compute.dispatchWorkgroups(...groups)
     compute.end()
 
+    const view = context.getCurrentTexture().createView()
     const render = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: colorTexture.createView(),
-          resolveTarget: context.getCurrentTexture().createView(),
-          clearValue: BACKGROUND,
-          loadOp: 'clear',
-          storeOp: 'discard',
-        },
-      ],
-      depthStencilAttachment: {
-        view: depthTexture.createView(),
-        depthClearValue: 1,
-        depthLoadOp: 'clear',
-        depthStoreOp: 'discard',
-      },
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
     })
-    render.setPipeline(blobPipeline)
-    render.setBindGroup(0, uniformsGroup)
-    render.setIndexBuffer(indexBuffer, 'uint32')
-    render.drawIndexed(sphere.indices.length)
+    render.setPipeline(latexPipeline)
+    render.setBindGroup(0, sceneGroup)
+    render.draw(3)
     render.end()
 
     device.queue.submit([encoder.finish()])
