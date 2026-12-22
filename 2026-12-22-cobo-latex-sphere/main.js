@@ -160,7 +160,7 @@ async function init() {
   })
 
   const heights = [0, 1].map(() =>
-    device.createBuffer({ size: GRID * GRID * 4, usage: GPUBufferUsage.STORAGE })
+    device.createBuffer({ size: GRID * GRID * 4, usage: GPUBufferUsage.STORAGE }),
   )
 
   const bind = (pipeline, group, ...buffers) =>
