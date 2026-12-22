@@ -1,40 +1,43 @@
-// Damped wave equation on a wrapped grid, one height per cell.
-// next = (sum of neighbours / 2 - previous) * viscosity, plus a cosine bump under the pointer.
-// `previous` is only ever read at the cell being written, so it doubles as the output:
+// Damped wave equation running directly on the vertices of the sphere, one height per vertex.
+// Every vertex is about as far from its neighbours as any other, so ripples spread evenly in
+// all directions, which they can't do on a uv grid.
+// `previous` is only ever read at the vertex being written, so it doubles as the output:
 // two buffers, swapped after each step.
 
-override GRID: u32;
-
 struct Params {
-  pointer: vec2f, // uv on the sphere, far outside 0..1 when the pointer misses it
-  radius: f32,
-  viscosity: f32,
+  pointer: vec3f, // direction from the centre of the sphere, zero when the pointer misses it
+  radius: f32,    // of the bump, in radians
+  carry: f32,
+  damping: f32,
+  force: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> positions: array<vec4f>;
+@group(0) @binding(2) var<storage, read> neighbours: array<array<u32, 6>>;
 @group(1) @binding(0) var<storage, read> current: array<f32>;
 @group(1) @binding(1) var<storage, read_write> previous: array<f32>;
 
 const PI = 3.141592653589793;
-const FORCE = 0.28;
 
-fn height(x: u32, y: u32) -> f32 {
-  return current[(y % GRID) * GRID + x % GRID];
-}
-
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(64)
 fn step(@builtin(global_invocation_id) id: vec3u) {
-  let x = id.x;
-  let y = id.y;
-  let i = y * GRID + x;
+  let i = id.x;
+  if (i >= arrayLength(&current)) {
+    return;
+  }
 
-  let neighbours = height(x + 1, y) + height(x + GRID - 1, y) + height(x, y + 1) + height(x, y + GRID - 1);
-  let next = (neighbours * 0.5 - previous[i]) * params.viscosity;
+  // 12 vertices only have 5 neighbours, their last slot points back to themselves
+  let ring = neighbours[i];
+  let count = select(6u, 5u, ring[5] == i);
+  var sum = 0.0;
+  for (var k = 0u; k < count; k++) {
+    sum += current[ring[k]];
+  }
+  let next = 2.0 * sum / f32(count) * params.carry - previous[i] * params.damping;
 
-  let uv = (vec2f(id.xy) + 0.5) / f32(GRID);
-  var offset = uv - params.pointer;
-  offset.x -= round(offset.x); // the bump wraps around the sphere too
-  let phase = min(length(offset) / params.radius, 1.0) * PI;
+  // chord length is close enough to the angle at this size, and precise near zero
+  let phase = min(distance(positions[i].xyz, params.pointer) / params.radius, 1.0) * PI;
 
-  previous[i] = next + (cos(phase) + 1.0) * FORCE;
+  previous[i] = next + (cos(phase) + 1.0) * params.force;
 }

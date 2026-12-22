@@ -1,21 +1,16 @@
-override GRID: u32;     // ripple simulation resolution
-override SEGMENTS: u32; // sphere resolution
-
 struct Uniforms {
-  projection: mat4x4f,
-  position: vec3f,
-  rotation: f32,
-  lightBottom: vec3f, // direction, normalized
-  cameraZ: f32,
+  viewProjection: mat4x4f,
+  camera: vec3f,
   time: f32,
+  lightBottom: vec3f, // direction, normalized
   frequency: f32,
   amplitude: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> positions: array<vec4f>;
+@group(0) @binding(2) var<storage, read> neighbours: array<array<u32, 6>>;
 @group(1) @binding(0) var<storage, read> heights: array<f32>;
-
-const PI = 3.141592653589793;
 
 // 4D simplex noise by Ian McEwan and Stefan Gustavson (Ashima Arts), MIT.
 // https://github.com/ashima/webgl-noise
@@ -89,26 +84,16 @@ fn snoise(v: vec4f) -> vec4f {
   return 49.0 * result;
 }
 
-fn cellHeight(x: i32, y: i32) -> f32 {
-  let n = i32(GRID);
-  return heights[u32(clamp(y, 0, n - 1) * n + (x + n) % n)];
-}
-
-// Bilinear, wrapping around the sphere and clamping at the poles.
-fn ripple(uv: vec2f) -> f32 {
-  let p = uv * f32(GRID) - 0.5;
-  let i = vec2i(floor(p));
-  let f = fract(p);
-  return mix(
-    mix(cellHeight(i.x, i.y), cellHeight(i.x + 1, i.y), f.x),
-    mix(cellHeight(i.x, i.y + 1), cellHeight(i.x + 1, i.y + 1), f.x),
-    f.y);
-}
-
-fn rotateY(p: vec3f, angle: f32) -> vec3f {
-  let c = cos(angle);
-  let s = sin(angle);
-  return vec3f(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
+// Slope of the ripples along the surface, fitted to the surrounding vertices.
+fn rippleGradient(index: u32) -> vec3f {
+  let ring = neighbours[index];
+  let count = select(6u, 5u, ring[5] == index);
+  var sum = vec3f(0.0);
+  for (var k = 0u; k < count; k++) {
+    let edge = positions[ring[k]].xyz - positions[index].xyz;
+    sum += edge * (heights[ring[k]] - heights[index]) / dot(edge, edge);
+  }
+  return sum * 2.0 / f32(count);
 }
 
 struct Varyings {
@@ -119,13 +104,7 @@ struct Varyings {
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
-  // The last column reuses the first one's coordinates, so the two edges of the uv loop are
-  // bit for bit the same: sin(2 * PI) is not exactly sin(0) on a GPU.
-  let grid = vec2f(vec2u(index % (SEGMENTS + 1) % SEGMENTS, index / (SEGMENTS + 1))) / f32(SEGMENTS);
-  let phi = grid.x * 2.0 * PI;
-  let theta = grid.y * PI;
-  let uv = vec2f(grid.x, 1.0 - grid.y);
-  let sphere = vec3f(-cos(phi) * sin(theta), cos(theta), sin(phi) * sin(theta));
+  let sphere = positions[index].xyz;
 
   // Noise: push the point along its radius, and derive the normal from the noise gradient.
   let noise = snoise(vec4f(sphere * u.frequency, u.time));
@@ -134,22 +113,17 @@ fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
   let p = sphere * radius;
   let noiseNormal = normalize(sphere * radius - (gradient - sphere * dot(gradient, sphere)));
 
-  // Ripples: the slope is added in object space rather than tangent space. Not strictly
-  // correct, but the constant +z it brings is what gives the 2019 version its soft shading.
-  let cell = 1.0 / f32(GRID);
-  let slope = vec3f(
-    (ripple(uv - vec2f(cell, 0.0)) - ripple(uv + vec2f(cell, 0.0))) * 0.25,
-    (ripple(uv - vec2f(0.0, cell)) - ripple(uv + vec2f(0.0, cell))) * 0.25,
-    1.0);
-  let normal = noiseNormal + slope;
+  // Ripples: tilt the normal by the slope they really add to the surface. The constant +z isn't
+  // physical, it is what gives the 2019 version its soft shading.
+  const RIPPLE_HEIGHT = 0.02;
+  let normal = noiseNormal - rippleGradient(index) * RIPPLE_HEIGHT + vec3f(0.0, 0.0, 1.0);
 
-  let world = rotateY(p * (1.0 + ripple(uv) * 0.02), u.rotation) + u.position;
-  let view = world - vec3f(0.0, 0.0, u.cameraZ);
+  let world = p * (1.0 + heights[index] * RIPPLE_HEIGHT);
 
   var out: Varyings;
-  out.clip = u.projection * vec4f(view, 1.0);
-  out.view = -view;
-  out.normal = normalize(rotateY(normal, u.rotation));
+  out.clip = u.viewProjection * vec4f(world, 1.0);
+  out.view = u.camera - world;
+  out.normal = normalize(normal);
   return out;
 }
 

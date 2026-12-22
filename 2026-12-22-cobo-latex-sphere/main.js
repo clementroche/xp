@@ -1,30 +1,32 @@
+import { icosphere } from './icosphere.js'
 import { Tween, elasticOut } from './tween.js'
 
-const GRID = 128 // ripple simulation, ripple speed and size depend on it
-const SEGMENTS = 256 // sphere mesh
+const radians = (degrees) => (degrees * Math.PI) / 180
+
+const SUBDIVISIONS = 6 // 40,962 vertices, ripple speed depends on it
 const SAMPLES = 4
 const BACKGROUND = { r: 10 / 255, g: 10 / 255, b: 10 / 255, a: 1 }
 
-const FOV = (45 * Math.PI) / 180
+const FOV = radians(45)
 const NEAR = 0.1
 const FAR = 20
+const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
+const ORBIT_Y = radians(30)
+const ORBIT_SPEED = 3 // higher follows the pointer more tightly
 const HIT_RADIUS = 1.4 // the pointer hits a plain sphere, not the distorted one
 
-const RIPPLE_STEP = 1 / 60
-const RIPPLE_RADIUS = 20 / 512
+const RIPPLE_STEP = 1 / 120
+const RIPPLE_RADIUS = 0.22
+const RIPPLE_FORCE = 0.19
 const VISCOSITY = 0.98
-const OUTSIDE = [-100, -100]
+const OUTSIDE = [0, 0, 0]
 
 const IDLE = { frequency: 0.7, amplitude: 0.7, speed: 1, viscosity: VISCOSITY }
 const PRESSED = { frequency: 2, amplitude: 0.8, speed: 2, viscosity: 0 }
 
-const radians = (degrees) => (degrees * Math.PI) / 180
+const orbit = { yaw: 0, pitch: 0 }
 
 const state = {
-  x: new Tween(0),
-  y: new Tween(0),
-  z: new Tween(0),
-  rotation: new Tween(radians(-45)),
   lightX: new Tween(0),
   lightY: new Tween(-500),
   frequency: new Tween(IDLE.frequency),
@@ -43,10 +45,6 @@ function onPointerMove(event) {
 
   state.lightX.to(1000 * x - 600, 0.75)
   state.lightY.to(1000 * y - 100, 0.75)
-  state.rotation.to(radians(25 * x - 45) / 2, 0.25)
-  state.x.to(x / 2, 1)
-  state.y.to(y / 2, 1)
-  state.z.to(-y, 1)
 }
 
 function press(target) {
@@ -56,54 +54,62 @@ function press(target) {
   state.viscosity.to(target.viscosity, 0.5)
 }
 
-function cameraZ() {
-  return canvas.width < canvas.height ? 10 : 7
+// Ease towards the pointer's side of the blob, at the same pace on any display.
+function updateOrbit(delta) {
+  const t = 1 - Math.exp(-ORBIT_SPEED * delta)
+  orbit.yaw += (pointer.x * ORBIT_X - orbit.yaw) * t
+  orbit.pitch += (pointer.y * ORBIT_Y - orbit.pitch) * t
 }
 
-// Where the pointer touches the sphere, in the uv space of the ripple grid.
-function pointerUV() {
+// The camera circles the origin, where the blob sits, and always looks at it.
+function getCamera() {
+  const [sinYaw, cosYaw] = [Math.sin(orbit.yaw), Math.cos(orbit.yaw)]
+  const [sinPitch, cosPitch] = [Math.sin(orbit.pitch), Math.cos(orbit.pitch)]
+  const distance = canvas.width < canvas.height ? 10 : 7
+  const right = [cosYaw, 0, -sinYaw]
+  const up = [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch]
+  const back = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch]
+  return { right, up, back, distance, position: back.map((v) => v * distance) }
+}
+
+function viewProjection({ right, up, back, distance }) {
+  const f = 1 / Math.tan(FOV / 2)
+  const fx = f / (canvas.width / canvas.height)
+  const depth = FAR / (NEAR - FAR)
+  // prettier-ignore
+  return [
+    fx * right[0], f * up[0], depth * back[0], -back[0],
+    fx * right[1], f * up[1], depth * back[1], -back[1],
+    fx * right[2], f * up[2], depth * back[2], -back[2],
+    0, 0, depth * (NEAR - distance), distance,
+  ]
+}
+
+// Where the pointer touches the sphere, as a direction from its centre.
+function pointerDirection({ right, up, back, distance, position }) {
   if (!pointer.active) return OUTSIDE
 
   const tan = Math.tan(FOV / 2)
   const dx = pointer.x * tan * (canvas.width / canvas.height)
   const dy = pointer.y * tan
   const length = Math.hypot(dx, dy, 1)
-  const direction = [dx / length, dy / length, -1 / length]
-  const origin = [-state.x.value, -state.y.value, cameraZ() - state.z.value]
+  const ray = back.map((v, i) => (right[i] * dx + up[i] * dy - v) / length)
 
-  const b = origin[0] * direction[0] + origin[1] * direction[1] + origin[2] * direction[2]
-  const c = origin[0] ** 2 + origin[1] ** 2 + origin[2] ** 2 - HIT_RADIUS ** 2
-  const discriminant = b * b - c
+  const b = -distance / length
+  const discriminant = b * b - distance ** 2 + HIT_RADIUS ** 2
   if (discriminant < 0) return OUTSIDE
 
   const t = -b - Math.sqrt(discriminant)
-  const [wx, wy, wz] = origin.map((o, i) => (o + direction[i] * t) / HIT_RADIUS)
-
-  // back to object space
-  const cos = Math.cos(state.rotation.value)
-  const sin = Math.sin(state.rotation.value)
-  const x = cos * wx - sin * wz
-  const z = sin * wx + cos * wz
-
-  const u = Math.atan2(z, -x) / (2 * Math.PI)
-  const v = 1 - Math.acos(Math.min(Math.max(wy, -1), 1)) / Math.PI
-  return [u < 0 ? u + 1 : u, v]
+  return position.map((v, i) => (v + ray[i] * t) / HIT_RADIUS)
 }
 
-function sphereIndices() {
-  const indices = new Uint32Array(SEGMENTS * SEGMENTS * 6)
-  let i = 0
-  for (let y = 0; y < SEGMENTS; y++) {
-    for (let x = 0; x < SEGMENTS; x++) {
-      const b = y * (SEGMENTS + 1) + x
-      const a = b + 1
-      const c = b + SEGMENTS + 1
-      const d = c + 1
-      indices.set([a, b, d, b, c, d], i)
-      i += 6
-    }
-  }
-  return indices
+// Viscosity is defined for one step per frame at 60 fps, like in 2019. These coefficients give
+// the same wave when that frame is split in two steps.
+function rippleCoefficients(viscosity) {
+  const damping = Math.sqrt(viscosity)
+  const carry = Math.sqrt((damping * (1 + damping)) / 2)
+  const force = (RIPPLE_FORCE * (1 - 2 * carry + damping)) / (1 - viscosity)
+  return [carry, damping, force]
 }
 
 async function loadShader(device, name) {
@@ -128,11 +134,11 @@ async function init() {
   const [ripplesPipeline, blobPipeline] = await Promise.all([
     device.createComputePipelineAsync({
       layout: 'auto',
-      compute: { module: ripplesModule, constants: { GRID } },
+      compute: { module: ripplesModule },
     }),
     device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: { module: blobModule, constants: { GRID, SEGMENTS } },
+      vertex: { module: blobModule },
       fragment: { module: blobModule, targets: [{ format }] },
       primitive: { topology: 'triangle-list', cullMode: 'back' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
@@ -140,28 +146,24 @@ async function init() {
     }),
   ])
 
-  const indices = sphereIndices()
-  const indexBuffer = device.createBuffer({
-    size: indices.byteLength,
-    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-  })
-  device.queue.writeBuffer(indexBuffer, 0, indices)
+  const createBuffer = (data, usage) => {
+    const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
+    device.queue.writeBuffer(buffer, 0, data)
+    return buffer
+  }
 
-  const rippleParams = new Float32Array(4)
-  const rippleParamsBuffer = device.createBuffer({
-    size: rippleParams.byteLength,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-  })
+  const sphere = icosphere(SUBDIVISIONS)
+  const indexBuffer = createBuffer(sphere.indices, GPUBufferUsage.INDEX)
+  const positionBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
+  const neighbourBuffer = createBuffer(sphere.neighbours, GPUBufferUsage.STORAGE)
+
+  const rippleParams = new Float32Array(8)
+  const rippleParamsBuffer = createBuffer(rippleParams, GPUBufferUsage.UNIFORM)
 
   const uniforms = new Float32Array(28)
-  const uniformBuffer = device.createBuffer({
-    size: uniforms.byteLength,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-  })
+  const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
 
-  const heights = [0, 1].map(() =>
-    device.createBuffer({ size: GRID * GRID * 4, usage: GPUBufferUsage.STORAGE }),
-  )
+  const heights = [0, 1].map(() => createBuffer(new Float32Array(sphere.count), GPUBufferUsage.STORAGE))
 
   const bind = (pipeline, group, ...buffers) =>
     device.createBindGroup({
@@ -169,8 +171,8 @@ async function init() {
       entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
     })
 
-  const rippleParamsGroup = bind(ripplesPipeline, 0, rippleParamsBuffer)
-  const uniformsGroup = bind(blobPipeline, 0, uniformBuffer)
+  const rippleParamsGroup = bind(ripplesPipeline, 0, rippleParamsBuffer, positionBuffer, neighbourBuffer)
+  const uniformsGroup = bind(blobPipeline, 0, uniformBuffer, positionBuffer, neighbourBuffer)
   // indexed by which of the two buffers holds the current heights
   const rippleGroups = [0, 1].map((i) => bind(ripplesPipeline, 1, heights[i], heights[1 - i]))
   const heightGroups = [0, 1].map((i) => bind(blobPipeline, 1, heights[i]))
@@ -205,23 +207,25 @@ async function init() {
 
     resize()
     for (const tween of Object.values(state)) tween.update(delta)
+    updateOrbit(delta)
+    const camera = getCamera()
     time += delta * state.speed.value
 
-    rippleParams.set([...pointerUV(), RIPPLE_RADIUS, state.viscosity.value])
+    rippleParams.set([
+      ...pointerDirection(camera),
+      RIPPLE_RADIUS,
+      ...rippleCoefficients(state.viscosity.value),
+    ])
     device.queue.writeBuffer(rippleParamsBuffer, 0, rippleParams)
 
-    const f = 1 / Math.tan(FOV / 2)
-    const aspect = canvas.width / canvas.height
     const lightLength = Math.hypot(state.lightX.value, state.lightY.value, 400)
     // prettier-ignore
     uniforms.set([
-      f / aspect, 0, 0, 0,
-      0, f, 0, 0,
-      0, 0, FAR / (NEAR - FAR), -1,
-      0, 0, (NEAR * FAR) / (NEAR - FAR), 0,
-      state.x.value, state.y.value, state.z.value, state.rotation.value,
-      state.lightX.value / lightLength, state.lightY.value / lightLength, 400 / lightLength, cameraZ(),
-      time, state.frequency.value, state.amplitude.value, 0,
+      ...viewProjection(camera),
+      ...camera.position, time,
+      state.lightX.value / lightLength, state.lightY.value / lightLength, 400 / lightLength,
+      state.frequency.value,
+      state.amplitude.value,
     ])
     device.queue.writeBuffer(uniformBuffer, 0, uniforms)
 
@@ -233,7 +237,7 @@ async function init() {
     compute.setBindGroup(0, rippleParamsGroup)
     for (rippleTime += delta; rippleTime >= RIPPLE_STEP; rippleTime -= RIPPLE_STEP) {
       compute.setBindGroup(1, rippleGroups[current])
-      compute.dispatchWorkgroups(GRID / 8, GRID / 8)
+      compute.dispatchWorkgroups(Math.ceil(sphere.count / 64))
       current = 1 - current
     }
     compute.end()
@@ -259,7 +263,7 @@ async function init() {
     render.setBindGroup(0, uniformsGroup)
     render.setBindGroup(1, heightGroups[current])
     render.setIndexBuffer(indexBuffer, 'uint32')
-    render.drawIndexed(indices.length)
+    render.drawIndexed(sphere.indices.length)
     render.end()
 
     device.queue.submit([encoder.finish()])
