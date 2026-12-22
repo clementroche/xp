@@ -50,19 +50,19 @@ export function icosphere(subdivisions) {
   return {
     positions: new Float32Array(vertices.flatMap((v) => [...v, 0])),
     neighbours,
-    stencils: createStencils(vertices, neighbours, counts),
+    stencils: createStencils(vertices, indices, neighbours, counts),
     indices: new Uint32Array(indices),
     count: vertices.length,
   }
 }
 
+// How much each neighbour weighs in the slope (xyz) and in the curvature (w) at a vertex.
 // The triangles are not perfectly regular, and their spacing changes abruptly along the edges of
-// the original icosahedron. Treating all neighbours alike makes those edges show up as lines in
-// the ripples. So for each vertex, fit h = ax + by + cx²/2 + dxy + ey²/2 to its neighbours by
-// least squares, and keep how much each one weighs in the slope (xyz) and the curvature (w).
-function createStencils(vertices, neighbours, counts) {
+// the original icosahedron. Treating all neighbours alike would draw those edges in the ripples.
+function createStencils(vertices, indices, neighbours, counts) {
   const stencils = new Float32Array(neighbours.length * 4)
 
+  // Slope: fit h = ax + by + cx²/2 + dxy + ey²/2 to the neighbours by least squares, keep a and b.
   vertices.forEach((v, index) => {
     const tangent = normalize(Math.abs(v[1]) < 0.9 ? [v[2], 0, -v[0]] : [0, -v[2], v[1]])
     const bitangent = cross(v, tangent)
@@ -80,18 +80,43 @@ function createStencils(vertices, neighbours, counts) {
     }
 
     const normal = rows[0].map((_, i) => rows[0].map((_, j) => rows.reduce((sum, r) => sum + r[i] * r[j], 0)))
-    const [a, b, c] = solve(normal, [
+    const [a, b] = solve(normal, [
       [1, 0, 0, 0, 0],
       [0, 1, 0, 0, 0],
-      [0, 0, 1, 0, 1],
     ])
     rows.forEach((row, k) => {
       const dx = dot(row, a) / spacing
       const dy = dot(row, b) / spacing
-      const curvature = dot(row, c) / spacing ** 2
-      stencils.set([...tangent.map((t, i) => t * dx + bitangent[i] * dy), curvature], (index * 6 + k) * 4)
+      stencils.set(
+        tangent.map((t, i) => t * dx + bitangent[i] * dy),
+        (index * 6 + k) * 4,
+      )
     })
   })
+
+  // Curvature: cotangent Laplacian. A least squares fit would work here too, but neighbours would
+  // not pull on each other equally, and the waves would slowly gain energy until they blow up.
+  const areas = new Float32Array(vertices.length)
+  const slot = (a, b) => {
+    let k = a * 6
+    while (neighbours[k] !== b) k++
+    return k * 4 + 3
+  }
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let j = 0; j < 3; j++) {
+      const [a, b, c] = [0, 1, 2].map((k) => indices[i + ((j + k) % 3)])
+      const ca = vertices[a].map((v, k) => v - vertices[c][k])
+      const cb = vertices[b].map((v, k) => v - vertices[c][k])
+      const cotangent = dot(ca, cb) / Math.hypot(...cross(ca, cb))
+      const ab = vertices[a].map((v, k) => v - vertices[b][k])
+      const area = (cotangent * dot(ab, ab)) / 8
+      stencils[slot(a, b)] += cotangent / 2
+      stencils[slot(b, a)] += cotangent / 2
+      areas[a] += area
+      areas[b] += area
+    }
+  }
+  for (let i = 0; i < neighbours.length; i++) stencils[i * 4 + 3] /= areas[Math.floor(i / 6)]
 
   return stencils
 }
