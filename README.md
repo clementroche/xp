@@ -6,7 +6,7 @@ One experiment a day. Each lives in its own folder and runs without a build step
 npx serve .
 ```
 
-`main` is published at https://daily-xp-nine.vercel.app. A new experiment needs a line in `index.html`, the home page, and one in this table.
+`main` is published at https://daily-xp-gamma.vercel.app. A new experiment needs a line in `index.html`, the home page, and one in this table.
 
 | Date | Experiment |
 | --- | --- |
