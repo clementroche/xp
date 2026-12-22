@@ -27,8 +27,6 @@ const PRESSED = { frequency: 2, amplitude: 0.8, speed: 2, viscosity: 0 }
 const orbit = { yaw: 0, pitch: 0 }
 
 const state = {
-  lightX: new Tween(0),
-  lightY: new Tween(-500),
   frequency: new Tween(IDLE.frequency),
   amplitude: new Tween(IDLE.amplitude),
   speed: new Tween(IDLE.speed),
@@ -39,12 +37,9 @@ const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
 
 function onPointerMove(event) {
-  const x = (pointer.x = (event.clientX / window.innerWidth) * 2 - 1)
-  const y = (pointer.y = 1 - (event.clientY / window.innerHeight) * 2)
+  pointer.x = (event.clientX / window.innerWidth) * 2 - 1
+  pointer.y = 1 - (event.clientY / window.innerHeight) * 2
   pointer.active = true
-
-  state.lightX.to(1000 * x - 600, 0.75)
-  state.lightY.to(1000 * y - 100, 0.75)
 }
 
 function press(target) {
@@ -160,7 +155,7 @@ async function init() {
   const rippleParams = new Float32Array(8)
   const rippleParamsBuffer = createBuffer(rippleParams, GPUBufferUsage.UNIFORM)
 
-  const uniforms = new Float32Array(28)
+  const uniforms = new Float32Array(24)
   const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
 
   const heights = [0, 1].map(() => createBuffer(new Float32Array(sphere.count), GPUBufferUsage.STORAGE))
@@ -218,12 +213,10 @@ async function init() {
     ])
     device.queue.writeBuffer(rippleParamsBuffer, 0, rippleParams)
 
-    const lightLength = Math.hypot(state.lightX.value, state.lightY.value, 400)
     // prettier-ignore
     uniforms.set([
       ...viewProjection(camera),
       ...camera.position, time,
-      state.lightX.value / lightLength, state.lightY.value / lightLength, 400 / lightLength,
       state.frequency.value,
       state.amplitude.value,
     ])
