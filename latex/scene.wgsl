@@ -149,7 +149,7 @@ fn blobDistance(p: vec3f) -> f32 {
   }
   let q = p - vec3f(0.0, scene.blob.x, 0.0);
   let radius = length(q);
-  if (radius > size * 1.6 + 0.2) {
+  if (radius > size * 1.6 + 0.5) { // further than it blends with the stream
     return radius - size * 1.6; // too far for the noise to matter
   }
   return radius - size * (4.0 + latexNoise(q / max(radius, 1e-4))) / 3.0;
