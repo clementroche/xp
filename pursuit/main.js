@@ -1,4 +1,4 @@
-import { CUES, KickDetector, Sound, renderTrack } from './sound.js'
+import { CUES, KickDetector, Sound } from './sound.js'
 import { FLOATS_PER_VERTEX, loadStatue } from './statue.js'
 import { Tween } from './tween.js'
 
@@ -52,7 +52,7 @@ const detector = new KickDetector({ threshold: 100, decay: 1 })
 let sound
 let cues = CUES
 let rehearsal // the promise of a track, from the first click on
-let ownTrack // rendered while the visitor looks at the statue
+let ownTrack // loads while the visitor looks at the statue
 
 function moveCamera({ position, target }, duration) {
   position.forEach((v, i) => camera.position[i].to(v, duration, easeOutQuart))
@@ -74,7 +74,9 @@ async function toggle() {
   if (!rehearsal) {
     sound = new Sound(volume.valueAsNumber)
     moveCamera(LARGE, 3)
-    rehearsal = ownTrack.then((track) => sound.setTrack(track))
+    rehearsal = ownTrack
+      .then((data) => sound.context.decodeAudioData(data))
+      .then((track) => sound.setTrack(track))
     await rehearsal
     state.started = true
     state.time = 0
@@ -487,7 +489,7 @@ async function init() {
     if (sound) sound.volume = volume.valueAsNumber
   })
 
-  ownTrack = renderTrack()
+  ownTrack = fetch(new URL('./track.mp3', import.meta.url)).then((response) => response.arrayBuffer())
   document.body.classList.add('ready')
   requestAnimationFrame(frame)
 }
