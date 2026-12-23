@@ -24,7 +24,8 @@ fn surfaceNormal(p: vec3f) -> vec3f {
 
 // What the substance is made of: a clear, thick liquid. It drinks blue first, then red, so thin
 // parts are yellow and thick ones green, and it glows a bit as if fluorescent.
-const LIQUID = 1.4; // refractive index
+const LIQUID = 1.22; // refractive index, higher ones shred the room
+const SPIKY_LIQUID = 1.07; // while pressed: many small bumps, each one a lens
 const ABSORPTION = vec3f(0.52, 0.04, 4.2); // per unit of thickness
 const GLOW = vec3f(0.08, 0.2, 0.002);
 
@@ -229,6 +230,17 @@ fn crossLiquid(p: vec3f, direction: vec3f) -> f32 {
   return t;
 }
 
+// Where the surface faces, without its small bumps: light leaving through them would scatter
+// into noise.
+fn smoothNormal(p: vec3f) -> vec3f {
+  const E = vec2f(0.14, 0.0);
+  return normalize(vec3f(
+    liquid(p + E.xyy, false) - liquid(p - E.xyy, false),
+    liquid(p + E.yxy, false) - liquid(p - E.yxy, false),
+    liquid(p + E.yyx, false) - liquid(p - E.yyx, false),
+  ));
+}
+
 // Light that enters the liquid bends, loses its colours on the way and shows the room behind.
 // Without gloss where it touches the glass: there is no air in between to reflect anything.
 fn shadeLiquid(start: vec3f, normal: vec3f, incoming: vec3f, gloss: f32) -> vec3f {
@@ -236,28 +248,24 @@ fn shadeLiquid(start: vec3f, normal: vec3f, incoming: vec3f, gloss: f32) -> vec3
   let fresnel = (0.03 + 0.97 * pow(1.0 - facing, 5.0)) * gloss;
   let mirrored = room(start, reflect(incoming, normal), 0.01, false) * fresnel;
 
-  var p = start;
-  var direction = refract(incoming, normal, select(GLASS, 1.0, gloss > 0.0) / LIQUID);
-  var travelled = 0.0;
-  for (var bounce = 0; bounce < 3; bounce++) {
-    let t = crossLiquid(p, direction);
-    p += direction * t;
-    travelled += t;
-    let n = -surfaceNormal(p);
-    let bent = refract(direction, n, LIQUID);
-    if (dot(bent, bent) > 0.5) {
-      direction = bent;
-      break;
-    }
-    // trapped, it bounces inside
-    direction = reflect(direction, n);
+  let index = mix(LIQUID, SPIKY_LIQUID, saturate((scene.frequency - 0.7) / 1.3));
+  var direction = refract(incoming, normal, select(GLASS, 1.0, gloss > 0.0) / index);
+  if (dot(direction, direction) < 0.5) {
+    direction = incoming; // too slanted to leave the glass
+  }
+  let travelled = crossLiquid(start, direction);
+  let p = start + direction * travelled;
+  let bent = refract(direction, -smoothNormal(p), index);
+  if (dot(bent, bent) > 0.5) {
+    direction = bent; // otherwise it should bounce inside, which only adds noise
   }
 
   let clear = exp(-ABSORPTION * (travelled + 0.18)); // even a thin thread has some colour
   let glow = GLOW * (1.0 - exp(-travelled * 0.9)) * (0.75 + 0.35 * direction.y);
   // the lamps are focused by the liquid, on the side that faces away from them
   let focused = pow(max(dot(direction, KEY), 0.0), 6.0) + pow(max(dot(direction, BACK), 0.0), 6.0);
-  let haze = 0.004 + 0.045 * smoothstep(0.3, 2.0, travelled); // thick parts are a bit cloudy
+  // the more it bends, the more of the room a pixel covers
+  let haze = 0.004 + 0.045 * smoothstep(0.3, 2.0, travelled) + 0.25 * (1.0 - dot(direction, incoming));
   let behind = room(p, direction, haze, false) * 1.15 + KEY_COLOR * focused * 0.35;
   return mirrored + (behind * clear + glow) * (1.0 - fresnel);
 }
