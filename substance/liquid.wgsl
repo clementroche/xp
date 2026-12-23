@@ -47,8 +47,7 @@ const EPOXY = vec3f(0.2, 0.52, 0.29); // poured on the floor
 const HALL_LOW = vec3f(-3.0, -4.93, -88.0);
 const HALL_HIGH = vec3f(3.0, 4.07, -8.0);
 const GROUT = 0.018; // half the width of a joint
-const BLOCKS = array<array<vec3f, 2>, 3>(
-  array(vec3f(-2.0, -4.93, -2.0), vec3f(2.0, -1.93, 2.0)), // where the vial stands
+const BLOCKS = array<array<vec3f, 2>, 2>(
   array(vec3f(-10.0, -4.93, -8.0), vec3f(-6.0, -2.93, 8.0)), // ledge
   array(vec3f(7.0, -4.93, -8.0), vec3f(10.0, 11.07, -6.0)), // pillar in the corner
 );
@@ -90,6 +89,180 @@ fn lamps(origin: vec3f, direction: vec3f, blur: f32, hall: bool) -> f32 {
   return smoothstep(-edge, edge, q.x) * smoothstep(-edge, edge, q.y) * power;
 }
 
+// Pools of light under each lamp of the corridor, dimmer and dimmer.
+fn hallLight(p: vec3f, side: vec3f) -> f32 {
+  let tube = (fract(p.z / 8.0) - 0.5) * 8.0;
+  let dead = smoothstep(4.0, 2.0, abs(p.z + 28.0));
+  let broken = smoothstep(9.0, 0.0, abs(p.z + 12.0)) * (1.0 - scene.lamp);
+  let pools = (1.0 - broken * 0.75) * (0.5 + 0.5 * exp(-tube * tube * 0.12) * (1.0 - dead));
+  let away = max(min(p - HALL_LOW, HALL_HIGH + vec3f(0.0, 0.0, 9.0) - p), vec3f(0.0));
+  let corners = 1.0 - 0.4 * exp(-away * 1.1) * (1.0 - side);
+  return pools * exp(min(p.z + 8.0, 0.0) * 0.032) * corners.x * corners.y;
+}
+
+// Light in the room, there is no corner to darken where the doorway is.
+fn roomLight(p: vec3f, side: vec3f, doorway: f32) -> f32 {
+  let away = max(min(p - ROOM_LOW, ROOM_HIGH - p), vec3f(0.0));
+  let corners = 1.0 - 0.45 * exp(-away * 0.8) * (1.0 - side);
+  let center = p.xz - vec2f(0.0, 2.0);
+  return corners.x * corners.y * mix(corners.z, 1.0, doorway) / (1.0 + dot(center, center) * 0.007);
+}
+
+// The table: a long steel tray with a rolled rim, on tubular legs. The vial stands on it.
+const TABLE_LOW = vec3f(-2.2, -2.12, -5.4);
+const TABLE_HIGH = vec3f(2.2, -1.93, 3.0);
+const RIM = 0.14; // radius of the tube around the tray
+const LEG = 0.11;
+
+struct Steel {
+  distance: f32, // FAR when the ray misses it
+  normal: vec3f,
+}
+
+// Ray and capsule, by Inigo Quilez (MIT). Returns FAR when it misses.
+fn hitTube(origin: vec3f, direction: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 {
+  let ba = b - a;
+  let oa = origin - a;
+  let baba = dot(ba, ba);
+  let bard = dot(ba, direction);
+  let baoa = dot(ba, oa);
+  let k2 = max(baba - bard * bard, 1e-5);
+  let k1 = baba * dot(direction, oa) - baoa * bard;
+  let k0 = baba * dot(oa, oa) - baoa * baoa - radius * radius * baba;
+  let h = k1 * k1 - k2 * k0;
+  if (h < 0.0) {
+    return FAR;
+  }
+  let t = (-k1 - sqrt(h)) / k2;
+  let y = baoa + t * bard;
+  if (y > 0.0 && y < baba) {
+    return select(FAR, t, t > 0.0);
+  }
+  let end = select(origin - b, oa, y <= 0.0);
+  let along = dot(direction, end);
+  let g = along * along - dot(end, end) + radius * radius;
+  if (g < 0.0) {
+    return FAR;
+  }
+  let u = -along - sqrt(g);
+  return select(FAR, u, u > 0.0);
+}
+
+fn hitTable(origin: vec3f, direction: vec3f, inverse: vec3f) -> Steel {
+  var steel = Steel(FAR, vec3f(0.0));
+  // a box around everything first, most rays miss it
+  let a = (vec3f(TABLE_LOW.x - RIM, ROOM_LOW.y, TABLE_LOW.z - RIM) - origin) * inverse;
+  let b = (vec3f(TABLE_HIGH.x, TABLE_HIGH.y + 0.1, TABLE_HIGH.z) + RIM - origin) * inverse;
+  let near = min(a, b);
+  let far = max(a, b);
+  if (max(near.x, max(near.y, near.z)) > min(far.x, min(far.y, far.z)) || min(far.x, min(far.y, far.z)) < 0.0) {
+    return steel;
+  }
+
+  // the tray
+  let c = (TABLE_LOW - origin) * inverse;
+  let d = (TABLE_HIGH - origin) * inverse;
+  let enters = min(c, d);
+  let leaves = max(c, d);
+  let enter = max(enters.x, max(enters.y, enters.z));
+  if (enter > 0.0 && enter < min(leaves.x, min(leaves.y, leaves.z))) {
+    steel.distance = enter;
+    steel.normal = -sign(direction) * step(vec3f(enter), enters);
+    if (steel.normal.y > 0.5) {
+      // it curves up towards the rim
+      let p = origin.xz + direction.xz * enter;
+      let slope = smoothstep(vec2f(0.42), vec2f(0.1), TABLE_HIGH.xz - p) - smoothstep(vec2f(0.42), vec2f(0.1), p - TABLE_LOW.xz);
+      steel.normal = normalize(vec3f(-slope.x, 1.0, -slope.y));
+    }
+  }
+
+  // the rim, then the legs
+  let y = TABLE_HIGH.y + 0.06;
+  for (var i = 0; i < 8; i++) {
+    let x = select(TABLE_LOW.x, TABLE_HIGH.x, (i & 1) == 1);
+    let z = select(TABLE_LOW.z, TABLE_HIGH.z, (i & 2) == 2);
+    var start = vec3f(x, y, z);
+    var end = vec3f(-x, y, z);
+    var radius = RIM;
+    if (i >= 4) {
+      start = vec3f(x * 0.8, TABLE_LOW.y, z - sign(z) * 0.7);
+      end = vec3f(start.x, ROOM_LOW.y - 0.2, start.z);
+      radius = LEG;
+    } else if (i == 1 || i == 2) {
+      end = vec3f(x, y, -z + TABLE_LOW.z + TABLE_HIGH.z);
+    }
+    let t = hitTube(origin, direction, start, end, radius);
+    if (t < steel.distance) {
+      let p = origin + direction * t;
+      let axis = end - start;
+      steel.distance = t;
+      steel.normal = (p - start - axis * saturate(dot(p - start, axis) / dot(axis, axis))) / radius;
+    }
+  }
+  return steel;
+}
+
+// What steel mirrors: the room again, simpler and blurred by how the metal was brushed.
+fn mirroredRoom(p: vec3f, direction: vec3f, blur: f32) -> vec3f {
+  let inverse = 1.0 / select(direction, vec3f(1e-5), abs(direction) < vec3f(1e-5));
+  let walls = max((ROOM_LOW - p) * inverse, (ROOM_HIGH - p) * inverse);
+  let t = min(walls.x, min(walls.y, walls.z));
+  let q = p + direction * t;
+  // corners of the room are blurred too: near them, walls mix
+  var side = exp((t - walls) / (blur * t * 4.0 + 0.01));
+  side /= side.x + side.y + side.z;
+  let n = -sign(direction) * side;
+  var color = WHITE * (0.8 + 0.25 * n.y + 0.04 * n.z - 0.06 * n.x) * roomLight(q, side, 0.0);
+  color *= mix(vec3f(1.0), EPOXY, max(n.y, 0.0));
+  if (n.z > 0.0) {
+    // the corridor is darker
+    let edge = 0.1 + blur * t;
+    let opening = smoothstep(edge, -edge, max(abs(q.x) - HALL_HIGH.x, q.y - HALL_HIGH.y));
+    color *= 1.0 - 0.6 * opening * n.z;
+  }
+  // brushed metal stretches the lamps
+  return color + LAMP * 0.55 * lamps(p, direction, blur, false);
+}
+
+fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bool) -> vec3f {
+  let flat = smoothstep(0.98, 1.0, normal.y);
+  // brushed along the table, worn in places. Too fine to draw from far away.
+  let fine = smoothstep(0.02, 0.004, width);
+  let grain = fract(sin(floor(p.x * 90.0) * 12.9898 + floor(p.z * 1.5 + sin(floor(p.x * 90.0) * 7.1) * 3.0) * 4.1414) * 43758.5453) - 0.5;
+  let worn = 0.5 + 0.25 * sin(p.x * 2.3 + sin(p.z * 1.7) * 1.4) + 0.25 * sin(p.z * 2.9 + sin(p.x * 3.1) * 1.2);
+  let n = normalize(normal + vec3f(grain * 0.035 * fine, 0.0, 0.012 * (worn - 0.5)) * flat);
+  let r = reflect(direction, n);
+  let blur = 0.09 + 0.1 * worn;
+
+  let grazing = pow(1.0 - saturate(-dot(direction, n)), 5.0);
+  let metal = mix(vec3f(0.6, 0.62, 0.61), vec3f(0.92), grazing) * (1.0 + grain * 0.1 * fine * flat);
+  var color = mirroredRoom(p, r, blur);
+  // the inner side of the rim faces the tray, not the floor
+  let inside = all(abs(p.xz - (TABLE_LOW.xz + TABLE_HIGH.xz) * 0.5) < (TABLE_HIGH.xz - TABLE_LOW.xz) * 0.5);
+  if (inside && p.y > TABLE_LOW.y) {
+    color = mix(color, WHITE * 0.45, smoothstep(0.1, -0.1, r.y));
+  }
+
+  // the vial stands on its own reflection
+  let along = max(-dot(p.xz, r.xz) / max(dot(r.xz, r.xz), 1e-4), 0.0);
+  let nearest = p + r * along;
+  let soft = 0.03 + along * blur * 1.6;
+  let vial = smoothstep(0.76 + soft, 0.76 - soft, length(nearest.xz)) * smoothstep(0.98 + soft, 0.98 - soft, nearest.y) * flat;
+  let filled = smoothstep(soft, -soft, nearest.y - scene.fill);
+  color = mix(color, mix(color * 0.75, vec3f(0.24, 0.5, 0.02), filled), vial * 0.85);
+
+  color = color * metal + WHITE * 0.05 * max(normal.y, 0.0);
+  if (flat > 0.0) {
+    let contact = exp(-max(length(p.xz) - 0.66, 0.0) * 5.0);
+    color *= 1.0 - vec3f(0.42, 0.25, 0.6) * contact * flat;
+    if (shadows) {
+      // light turns green on its way through
+      color *= mix(vec3f(0.66, 0.88, 0.3), vec3f(1.0), mix(1.0, castShadow(p + vec3f(0.0, 0.02, 0.0)), flat));
+    }
+  }
+  return color * mix(0.88, 1.0, scene.lamp);
+}
+
 fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
   let inverse = 1.0 / select(direction, vec3f(1e-5), abs(direction) < vec3f(1e-5));
   let walls = max((ROOM_LOW - origin) * inverse, (ROOM_HIGH - origin) * inverse);
@@ -97,7 +270,7 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
   var n = -sign(direction) * step(walls, vec3f(t));
   var block = -1;
   var blocks = BLOCKS;
-  for (var i = 0; i < 3; i++) {
+  for (var i = 0; i < 2; i++) {
     let a = (blocks[i][0] - origin) * inverse;
     let b = (blocks[i][1] - origin) * inverse;
     let near = min(a, b);
@@ -119,38 +292,33 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
     n = -sign(direction) * step(far, vec3f(t));
   }
 
+  let steel = hitTable(origin, direction, inverse);
+  if (steel.distance < min(t, FAR)) {
+    let width = steel.distance * max(scene.pixel, blur);
+    return shadeSteel(origin + direction * steel.distance, steel.normal, direction, width, shadows);
+  }
+
   let p = origin + direction * t;
   let side = abs(n);
 
   // each side of the room gets its own share of light, less in the corners
   var light = 0.8 + 0.25 * n.y + 0.04 * n.z - 0.06 * n.x;
-  if (hall) {
-    // pools of light under each lamp, dimmer and dimmer
-    let tube = (fract(p.z / 8.0) - 0.5) * 8.0;
-    let dead = smoothstep(4.0, 2.0, abs(p.z + 28.0));
-    let broken = smoothstep(9.0, 0.0, abs(p.z + 12.0)) * (1.0 - scene.lamp);
-    light *= (1.0 - broken * 0.75) * (0.5 + 0.5 * exp(-tube * tube * 0.12) * (1.0 - dead)) * exp((p.z + 8.0) * 0.032);
-    let corners = 1.0 - 0.4 * exp(-min(p - HALL_LOW, HALL_HIGH + vec3f(0.0, 0.0, 9.0) - p) * 1.1) * (1.0 - side);
-    light *= corners.x * corners.y;
+  if (n.y > 0.5 && block < 0) {
+    // the floor runs through the doorway: light from both sides mixes there, and spills around it
+    let doorway = smoothstep(5.0, 3.0, abs(p.x));
+    light *= mix(roomLight(p, side, doorway), hallLight(p, side), smoothstep(-3.0, -13.0, p.z) * doorway);
+  } else if (hall) {
+    light *= hallLight(p, side);
   } else {
-    let corners = 1.0 - 0.45 * exp(-min(p - ROOM_LOW, ROOM_HIGH - p) * 0.8) * (1.0 - side);
-    light *= corners.x * corners.y * corners.z;
-    light /= 1.0 + dot(p.xz - vec2f(0.0, 2.0), p.xz - vec2f(0.0, 2.0)) * 0.007;
+    light *= roomLight(p, side, 0.0);
   }
-  if (block != 0 && !hall) {
-    let away = max(max(abs(p.x), abs(p.z)) - 2.0, 0.0) + max(p.y + 1.93, 0.0);
-    light *= 1.0 - 0.3 * exp(-away * 0.9);
+  if (!hall) {
+    // less light under the table
+    let out = max(max(TABLE_LOW - p, p - TABLE_HIGH), vec3f(0.0));
+    light *= 1.0 - 0.45 * exp(-length(out.xz) * 0.9) * smoothstep(TABLE_HIGH.y, TABLE_LOW.y - 0.6, p.y);
   }
   // the whole room dips a little with the broken lamp
   var color = WHITE * light * mix(0.88, 1.0, scene.lamp);
-
-  // the vial sits on its block, and light turns green on its way through
-  if (block == 0 && n.y > 0.5) {
-    color *= 1.0 - vec3f(0.42, 0.2, 0.62) * exp(-max(length(p.xz) - 0.66, 0.0) * 3.5);
-  }
-  if (shadows && block == 0 && n.y > 0.5) {
-    color *= mix(vec3f(0.6, 0.86, 0.22), vec3f(1.0), castShadow(p + n * 0.02));
-  }
 
   let slanted = max(abs(dot(direction, n)), 0.08);
   let width = t * max(scene.pixel, blur) / sqrt(slanted) * 1.2;
@@ -181,7 +349,10 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
     let glazed = normalize(n + tilt * select(0.02, 0.0, epoxy) * (1.0 - side));
     let fresnel = 0.05 + 0.95 * pow(1.0 - abs(dot(direction, glazed)), 5.0);
     let mirrored = reflect(direction, glazed);
-    color += (LAMP * lamps(p, mirrored, 0.02, hall) + WHITE * select(0.5, light * 0.7, epoxy)) * fresnel * (1.0 - tiled) * 0.8;
+    // seen from the room, the floor also mirrors the lamps of the corridor through the doorway
+    let crossing = p + mirrored * ((ROOM_LOW.z - p.z) / min(mirrored.z, -1e-4));
+    let beyond = mirrored.z < 0.0 && abs(crossing.x) < HALL_HIGH.x && crossing.y < HALL_HIGH.y;
+    color += (LAMP * lamps(p, mirrored, 0.02, hall || beyond) + WHITE * select(0.5, light * 0.7, epoxy)) * fresnel * (1.0 - tiled) * 0.8;
   }
   return color;
 }
