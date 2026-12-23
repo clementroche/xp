@@ -179,9 +179,16 @@ fn hitTable(origin: vec3f, direction: vec3f, inverse: vec3f) -> Steel {
     }
   }
 
+  // seen from above the tray, the legs are hidden, and so is the rim where the ray lands inside
+  let above = origin.y > TABLE_HIGH.y && all(origin.xz > TABLE_LOW.xz + RIM) && all(origin.xz < TABLE_HIGH.xz - RIM);
+  let landing = origin.xz + direction.xz * steel.distance;
+  if (above && steel.distance < FAR && all(landing > TABLE_LOW.xz + RIM) && all(landing < TABLE_HIGH.xz - RIM)) {
+    return steel;
+  }
+
   // the rim, then the legs
   let y = TABLE_HIGH.y + 0.04;
-  for (var i = 0; i < 8; i++) {
+  for (var i = 0; i < select(8, 4, above); i++) {
     let x = select(TABLE_LOW.x, TABLE_HIGH.x, (i & 1) == 1);
     let z = select(TABLE_LOW.z, TABLE_HIGH.z, (i & 2) == 2);
     var start = vec3f(x, y, z);
@@ -367,9 +374,20 @@ fn room(start: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
 
 // Shadow of everything that stands or falls above the block.
 fn castShadow(p: vec3f) -> f32 {
+  // everything stands around a vertical axis: only march where the ray comes close to it
+  let reach = max(0.8, scene.blob.y * 1.6 + 0.5) + 1.5;
+  let speed = dot(KEY.xz, KEY.xz);
+  let nearest = -dot(p.xz, KEY.xz) / speed;
+  let aside = p.xz + KEY.xz * nearest;
+  let half = (reach * reach - dot(aside, aside)) / speed;
+  if (half < 0.0) {
+    return 1.0;
+  }
+  let end = min(nearest + sqrt(half), 9.0);
+
   var light = 1.0;
-  var t = 0.03;
-  for (var i = 0; i < 18 && t < 9.0; i++) {
+  var t = max(nearest - sqrt(half), 0.03);
+  for (var i = 0; i < 18 && t < end; i++) {
     let q = p + KEY * t;
     let d = min(liquid(q, false), min(vialOutside(q), capDistance(q)));
     light = min(light, 0.5 + 0.5 * d / (0.16 * t + 0.02));
