@@ -41,6 +41,7 @@ const GROUND = vec3f(0.34, 0.5, 0.4);
 // The labo: glazed white tiles everywhere, one unit large, on walls that fall right between two.
 // It has its own scale, a tile is about 17 cm and the vial has to look like it fits in a hand.
 const SCALE = 4.0; // of the room, next to the vial
+const APERTURE = 0.008; // blur of what is far away, next to the height of the screen
 const STAND = vec3f(0.0, -1.93, 0.0); // where the vial touches the table, the same on both scales
 const ROOM_LOW = vec3f(-10.0, -6.93, -8.0);
 const ROOM_HIGH = vec3f(10.0, 9.07, 18.0);
@@ -116,6 +117,9 @@ const TABLE_LOW = vec3f(-2.2, -2.12, -5.4);
 const TABLE_HIGH = vec3f(2.2, -1.93, 3.0);
 const RIM = 0.1; // radius of the tube around the tray
 const LEG = 0.11;
+
+// How far the last ray given to room() went.
+var<private> roomDistance: f32;
 
 struct Steel {
   distance: f32, // FAR when the ray misses it
@@ -307,12 +311,14 @@ fn room(start: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
 
   let steel = hitTable(origin, direction, inverse);
   if (steel.distance < min(t, FAR)) {
+    roomDistance = steel.distance * SCALE;
     let width = steel.distance * max(scene.pixel, blur);
     // a blurred ray, from the brushed cap, doesn't see how round the rim is: it would sparkle
     let normal = normalize(mix(steel.normal, vec3f(0.0, 1.0, 0.0), smoothstep(0.02, 0.08, blur)));
     return shadeSteel(origin + direction * steel.distance, normal, direction, width, shadows);
   }
 
+  roomDistance = t * SCALE;
   let p = origin + direction * t;
   let side = abs(n);
 
@@ -398,12 +404,6 @@ fn castShadow(p: vec3f) -> f32 {
   }
   light = saturate(light);
   return light * light * (3.0 - 2.0 * light);
-}
-
-fn toneMap(color: vec3f) -> vec3f {
-  // ACES, fitted by Krzysztof Narkowicz
-  let x = color * 0.8;
-  return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
 
 // How far light goes inside the liquid before it reaches a surface again.
@@ -647,20 +647,22 @@ fn render(start: vec3f) -> vec4f {
   } else if (end == CAP) {
     color += through * shadeCap(p, -direction);
   } else {
-    color += through * room(origin, direction, 0.0, all(through == vec3f(1.0)));
+    color += through * room(origin, direction, 0.008, false); // out of focus, behind the glass
   }
   return vec4f(color, coverage);
 }
 
 @fragment
 fn fragment(in: Varyings) -> @location(0) vec4f {
-  let result = render(rayDirection(in.screen));
+  let direction = rayDirection(in.screen);
+  let result = render(direction);
+  let coverage = saturate(result.a);
   var light = result.rgb;
-  if (result.a < 1.0) {
-    light = mix(room(scene.camera, rayDirection(in.screen), 0.0, true), light, saturate(result.a));
+  var blur = 0.0; // the liquid and the vial are always in focus
+  if (coverage < 1.0) {
+    light = mix(room(scene.camera, direction, 0.0, true), light, coverage);
+    let depth = roomDistance * dot(direction, scene.forward);
+    blur = min(APERTURE * abs(1.0 - scene.focus / depth), APERTURE * 1.5) * (1.0 - coverage);
   }
-  let color = pow(toneMap(light), vec3f(1.0 / 2.2));
-  // a bit of noise, dark gradients would show steps otherwise
-  let grain = fract(52.9829189 * fract(dot(in.clip.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
-  return vec4f(color + grain / 255.0, 1.0);
+  return vec4f(light, blur); // lens.wgsl takes it from there
 }

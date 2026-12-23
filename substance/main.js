@@ -106,6 +106,7 @@ function getCamera({ target, distance: base }) {
     up: [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch].map((v) => v * tan),
     forward: back.map((v) => -v),
     pixel: (2 * tan) / canvas.height,
+    focus: distance,
   }
 }
 
@@ -201,14 +202,16 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [sceneCode, liquidCode, pickCode, ripplesCode] = await Promise.all([
+  const [sceneCode, liquidCode, lensCode, pickCode, ripplesCode] = await Promise.all([
     loadText('./scene.wgsl'),
     loadText('./liquid.wgsl'),
+    loadText('./lens.wgsl'),
     loadText('./pick.wgsl'),
     loadText('./ripples.wgsl'),
   ])
   const createModule = (label, code) => device.createShaderModule({ label, code })
   const liquidModule = createModule('liquid', sceneCode + liquidCode)
+  const lensModule = createModule('lens', lensCode)
   const pickModule = createModule('pick', sceneCode + pickCode)
   const ripplesModule = createModule('ripples', ripplesCode)
 
@@ -220,6 +223,12 @@ async function init() {
       { binding: 1, visibility: COMPUTE | FRAGMENT, sampler: {} },
       { binding: 2, visibility: COMPUTE | FRAGMENT, texture: {} },
       { binding: 3, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
+    ],
+  })
+  const lensLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, texture: {} },
+      { binding: 1, visibility: FRAGMENT, sampler: {} },
     ],
   })
   const touchLayout = device.createBindGroupLayout({
@@ -240,11 +249,16 @@ async function init() {
   })
   const layout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
 
-  const [liquidPipeline, pickPipeline, stepPipeline, copyPipeline] = await Promise.all([
+  const [liquidPipeline, lensPipeline, pickPipeline, stepPipeline, copyPipeline] = await Promise.all([
     device.createRenderPipelineAsync({
       layout: layout(sceneLayout),
       vertex: { module: liquidModule },
-      fragment: { module: liquidModule, targets: [{ format }] },
+      fragment: { module: liquidModule, targets: [{ format: 'rgba16float' }] },
+    }),
+    device.createRenderPipelineAsync({
+      layout: layout(lensLayout),
+      vertex: { module: lensModule },
+      fragment: { module: lensModule, targets: [{ format }] },
     }),
     device.createComputePipelineAsync({
       layout: layout(sceneLayout, touchLayout),
@@ -299,15 +313,26 @@ async function init() {
   new Uint32Array(params).set(RIPPLES_SIZE)
   new Float32Array(params).set([RIPPLES_CELL, ...RIPPLES_CENTER, RIPPLE_RADIUS], 3)
 
+  // what the lens looks at, as large as the canvas
+  let picture
+  let lensGroup
+
   function resize() {
     const area = canvas.clientWidth * canvas.clientHeight
     const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / area)) * quality
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
-    if (canvas.width === width && canvas.height === height) return
+    if (picture && canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
+    picture?.destroy()
+    picture = device.createTexture({
+      size: [width, height],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    })
+    lensGroup = bind(lensLayout, picture.createView(), sampler)
   }
 
   let current = 0
@@ -352,7 +377,7 @@ async function init() {
       ...camera.forward, camera.pixel,
       ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), liquid.height, liquid.size,
       liquid.top, liquid.bottom, liquid.radius, liquid.fill,
-      liquid.pouring, liquid.cap, brokenLamp(now / 1000), 0,
+      liquid.pouring, liquid.cap, brokenLamp(now / 1000), camera.focus,
     ]))
 
     new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)
@@ -379,14 +404,17 @@ async function init() {
     compute.dispatchWorkgroups(...groups)
     compute.end()
 
-    const view = context.getCurrentTexture().createView()
-    const render = encoder.beginRenderPass({
-      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
-    })
-    render.setPipeline(liquidPipeline)
-    render.setBindGroup(0, sceneGroup)
-    render.draw(3)
-    render.end()
+    const draw = (texture, pipeline, group) => {
+      const render = encoder.beginRenderPass({
+        colorAttachments: [{ view: texture.createView(), loadOp: 'clear', storeOp: 'store' }],
+      })
+      render.setPipeline(pipeline)
+      render.setBindGroup(0, group)
+      render.draw(3)
+      render.end()
+    }
+    draw(picture, liquidPipeline, sceneGroup)
+    draw(context.getCurrentTexture(), lensPipeline, lensGroup)
 
     device.queue.submit([encoder.finish()])
     if (!busy) measure()

@@ -18,6 +18,7 @@ struct Scene {
   pouring: f32, // how much the liquid piles up where it lands
   cap: f32, // how far the cap is above the vial
   lamp: f32, // power of the broken lamp
+  focus: f32, // distance at which the lens is sharp
 }
 
 struct Hit {
