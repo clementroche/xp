@@ -443,27 +443,6 @@ fn castShadow(p: vec3f) -> f32 {
   return light * light * (3.0 - 2.0 * light);
 }
 
-// How far light goes inside the liquid before it reaches a surface again.
-fn crossLiquid(p: vec3f, direction: vec3f) -> f32 {
-  var t = 0.03;
-  var entered = false;
-  for (var i = 0; i < 30; i++) {
-    let d = liquid(p + direction * t, false);
-    if (d < -0.003) {
-      entered = true;
-      t += max(-d * 0.85, 0.012);
-    } else if (entered) {
-      return t - max(d, 0.0);
-    } else if (t < 0.25) {
-      // ripples lift the surface, which isn't accounted for here: go through them first
-      t += max(d, 0.012);
-    } else {
-      return 0.03; // it only skims the edge
-    }
-  }
-  return t;
-}
-
 // Where the surface faces, without its small bumps: light leaving through them would scatter
 // into noise.
 fn smoothNormal(p: vec3f) -> vec3f {
@@ -473,6 +452,62 @@ fn smoothNormal(p: vec3f) -> vec3f {
     liquid(p + E.yxy, false) - liquid(p - E.yxy, false),
     liquid(p + E.yyx, false) - liquid(p - E.yyx, false),
   ));
+}
+
+struct Crossing {
+  travelled: f32, // inside the liquid, all together
+  position: vec3f, // where it leaves for good
+  normal: vec3f,
+}
+
+// Follows light inside the liquid until it leaves for good. It often leaves a spike to enter
+// another one, or the blob itself: all of them count, or each spike in front would be cut out.
+fn crossLiquid(p: vec3f, direction: vec3f) -> Crossing {
+  var crossing = Crossing(0.0, p, -direction);
+  var t = 0.03;
+  var entry = 0.0; // of the part it goes through
+  var exit = 0.0; // of the one before
+  var inside = true;
+  var entered = false;
+  for (var i = 0; i < 44; i++) {
+    let d = liquid(p + direction * t, false);
+    if (d < -0.003) {
+      if (!inside) {
+        inside = true;
+        entry = t;
+      }
+      entered = true;
+      t += max(-d * 0.85, 0.012);
+      continue;
+    }
+    // ripples lift the surface, which isn't accounted for here: go through them first
+    if (inside && (entered || t > 0.25)) {
+      inside = false;
+      if (entered) {
+        let end = t - max(d, 0.0);
+        let part = max(end - entry, 0.0);
+        let q = p + direction * end;
+        // nothing jumps when a part appears, nor when two of them join
+        let weight = select(part / max(part + entry - exit, 1e-4), 1.0, crossing.travelled == 0.0);
+        crossing.position = mix(crossing.position, q, weight);
+        crossing.normal = mix(crossing.normal, smoothNormal(q), weight);
+        crossing.travelled += part;
+        exit = end;
+        entered = false;
+      }
+    }
+    if (!inside && d > 0.6) {
+      break; // out of reach of the spikes
+    }
+    t += max(d * 0.8, 0.014);
+  }
+  if (inside && entered) {
+    crossing.travelled += t - entry;
+    crossing.position = p + direction * t;
+  }
+  crossing.travelled = max(crossing.travelled, 0.03); // when it only skims the edge
+  crossing.normal = normalize(crossing.normal);
+  return crossing;
 }
 
 // Light that enters the liquid bends, loses its colours on the way and shows the room behind.
@@ -488,18 +523,21 @@ fn shadeLiquid(start: vec3f, normal: vec3f, incoming: vec3f, gloss: f32) -> vec3
   if (dot(direction, direction) < 0.5) {
     direction = incoming; // too slanted to leave the glass
   }
-  let travelled = crossLiquid(start, direction);
-  let p = start + direction * travelled;
-  let bent = refract(direction, -smoothNormal(p), index);
-  if (dot(bent, bent) > 0.5) {
-    direction = bent; // otherwise it should bounce inside, which only adds noise
-  }
+  let crossing = crossLiquid(start, direction);
+  let travelled = crossing.travelled;
+  let p = crossing.position;
+  let bent = refract(direction, -crossing.normal, index);
+  // past some angle it should bounce inside, which only adds noise: let it go straight instead,
+  // little by little or there would be an edge
+  direction = normalize(mix(direction, bent, smoothstep(0.0, 0.5, dot(bent, crossing.normal))));
 
   let clear = exp(-ABSORPTION * (travelled + 0.18)); // even a thin thread has some colour
   var glow = GLOW * (1.0 - exp(-travelled * 0.9)) * (0.75 + 0.35 * direction.y) * (1.0 - scene.dark);
   // in the dark it is the light: paler in the middle, where there is more of it
   let thick = 1.0 - exp(-travelled * 0.8);
-  glow += scene.glow * thick * (0.12 + 0.88 * facing * facing) * (NEON * 0.85 + vec3f(0.14, 0.2, 0.1) * thick * facing) + scene.glow * NEON * 0.08;
+  // edges are dim, unless there is more of it right behind them
+  let lit = mix(0.12 + 0.88 * facing * facing, 1.0, 0.4 * thick * thick);
+  glow += scene.glow * thick * lit * (NEON * 0.85 + vec3f(0.14, 0.2, 0.1) * thick * facing) + scene.glow * NEON * 0.08;
   // the lamps are focused by the liquid, on the side that faces away from them
   let focused = pow(max(dot(direction, KEY), 0.0), 6.0) + pow(max(dot(direction, BACK), 0.0), 6.0);
   // the more it bends, the more of the room a pixel covers
