@@ -1,3 +1,4 @@
+import { createSound } from './sound.js'
 import { Tween, elasticOut } from './tween.js'
 import Lenis from './vendor/lenis.mjs'
 
@@ -47,6 +48,7 @@ const state = {
 
 const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
+const soundButton = document.querySelector('button')
 
 // Power of the broken lamp: it stutters, dies, struggles to restart, then holds until the next time.
 // Never more than three flashes a second. [seconds, power], loops every LAMP_LOOP seconds.
@@ -110,6 +112,33 @@ function pointsAtVial({ position, right, up, forward }) {
   const t = -(position[0] * ray[0] + position[2] * ray[2]) / (ray[0] ** 2 + ray[2] ** 2)
   const [x, y, z] = position.map((v, i) => v + ray[i] * t)
   return t > 0 && Math.hypot(x, z) < VIAL_RADIUS && y > VIAL_BOTTOM && y < VIAL_TOP
+}
+
+let audio // { context, sound }, once the page is allowed to play something
+let muted = false
+
+// Browsers keep a page silent until someone clicks or presses a key, so this waits for it.
+function startSound() {
+  if (muted) return
+  if (!audio) {
+    const context = new AudioContext()
+    audio = { context, sound: createSound(context) }
+    context.onstatechange = updateSoundButton
+  }
+  audio.sound.setVolume(true)
+  if (!document.hidden) audio.context.resume()
+}
+
+function updateSoundButton() {
+  const on = !muted && audio?.context.state === 'running'
+  soundButton.textContent = `Sound ${on ? 'on' : 'off'}`
+}
+
+function toggleSound() {
+  muted = !muted && audio?.context.state === 'running'
+  if (muted) audio.sound.setVolume(false)
+  else startSound()
+  updateSoundButton()
 }
 
 // Ease towards the pointer's side of the blob, at the same pace on any display.
@@ -397,6 +426,10 @@ async function init() {
 
     const liquid = pour(lenis.progress)
     const camera = getCamera(liquid)
+    const lamp = brokenLamp(now / 1000)
+    if (audio?.context.state === 'running') {
+      audio.sound.update(lamp, state.dark.target === 1, Math.sin(orbit.yaw))
+    }
     // prettier-ignore
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...camera.position, time,
@@ -405,7 +438,7 @@ async function init() {
       ...camera.forward, camera.pixel,
       ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), liquid.height, liquid.size,
       liquid.top, liquid.bottom, liquid.radius, liquid.fill,
-      liquid.pouring, liquid.cap, brokenLamp(now / 1000), camera.focus,
+      liquid.pouring, liquid.cap, lamp, camera.focus,
       state.dark.value, state.glow.value * pulse(now / 1000), 0, 0,
     ]))
 
@@ -449,6 +482,17 @@ async function init() {
     if (!busy) measure()
     requestAnimationFrame(frame)
   }
+
+  soundButton.addEventListener('click', toggleSound)
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) {
+    // the button takes care of itself, and doesn't disturb the liquid
+    soundButton.addEventListener(type, (event) => event.stopPropagation())
+    window.addEventListener(type, startSound)
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) audio?.context.suspend()
+    else audio?.context.resume()
+  })
 
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerdown', (event) => {

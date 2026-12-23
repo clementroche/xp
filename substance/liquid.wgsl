@@ -28,7 +28,8 @@ const LIQUID = 1.15; // refractive index, higher ones shred the room
 const SPIKY_LIQUID = 1.07; // while pressed: many small bumps, each one a lens
 const ABSORPTION = vec3f(0.52, 0.04, 4.2); // per unit of thickness
 const GLOW = vec3f(0.08, 0.2, 0.002);
-const NEON = vec3f(0.3, 1.0, 0.03); // once the lights are off
+const NEON = vec3f(0.2, 1.0, 0.1); // once the lights are off
+const BLACKLIGHT = vec3f(0.02, 0.035, 0.14); // what excites it, barely visible on the rest
 
 // Lights fixed in the room, they don't follow the camera or the pointer.
 const KEY = vec3f(-0.3244, 0.8111, 0.4867); // panel in the ceiling
@@ -108,8 +109,8 @@ fn neonLight(p: vec3f, n: vec3f) -> vec3f {
   let vial = vec3f(0.0, clamp(p.y, FLOOR, max(scene.fill, FLOOR)), 0.0) - p;
   let near = vec2f(dot(blob, blob), dot(vial, vial));
   let facing = 0.5 + 0.5 * vec2f(dot(n, blob), dot(n, vial)) / sqrt(near + 1e-4);
-  let power = vec2f(scene.blob.y * scene.blob.y * 2.2, saturate((scene.fill - FLOOR) * 0.5) * 1.6);
-  let light = power * facing * facing / (0.7 + near * 0.12);
+  let power = vec2f(scene.blob.y * scene.blob.y, saturate((scene.fill - FLOOR) * 0.5) * 0.7);
+  let light = power * facing * facing / (0.7 + near * near * 0.12 + near * 0.3);
   return NEON * scene.glow * (light.x + light.y);
 }
 
@@ -121,8 +122,8 @@ fn neonHalo(direction: vec3f) -> vec3f {
   let across = -dot(origin.xz, direction.xz) / max(dot(direction.xz, direction.xz), 1e-4);
   let vial = vec3f(0.0, clamp(origin.y + direction.y * across, FLOOR, max(scene.fill, FLOOR)), 0.0) - origin;
   let toVial = length(vial - direction * dot(vial, direction));
-  let light = scene.blob.y * exp(-max(toBlob - scene.blob.y, 0.0) * 1.1) + saturate((scene.fill - FLOOR) * 0.5) * exp(-max(toVial - 0.65, 0.0) * 1.4);
-  return NEON * scene.glow * light * 0.16;
+  let light = scene.blob.y * exp(-max(toBlob - scene.blob.y, 0.0) * 2.2) + saturate((scene.fill - FLOOR) * 0.5) * exp(-max(toVial - 0.65, 0.0) * 2.6);
+  return NEON * scene.glow * light * 0.035;
 }
 
 // Pools of light under each lamp of the corridor, dimmer and dimmer. They melt together when what is
@@ -268,7 +269,7 @@ fn mirroredRoom(p: vec3f, direction: vec3f, blur: f32) -> vec3f {
     color *= 1.0 - 0.6 * opening * n.z;
   }
   // brushed metal stretches the lamps
-  return color * (1.0 - scene.dark) + LAMP * 0.55 * lamps(p, direction, blur, false);
+  return color * mix(vec3f(1.0), BLACKLIGHT, scene.dark) + LAMP * 0.55 * lamps(p, direction, blur, false);
 }
 
 fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bool) -> vec3f {
@@ -288,7 +289,7 @@ fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bo
   // the inner side of the rim faces the tray, not the floor
   let inside = all(abs(p.xz - (TABLE_LOW.xz + TABLE_HIGH.xz) * 0.5) < (TABLE_HIGH.xz - TABLE_LOW.xz) * 0.5);
   if (inside && p.y > TABLE_LOW.y) {
-    color = mix(color, WHITE * 0.45 * (1.0 - scene.dark), smoothstep(0.1, -0.1, r.y));
+    color = mix(color, WHITE * 0.45 * mix(vec3f(1.0), BLACKLIGHT, scene.dark), smoothstep(0.1, -0.1, r.y));
   }
 
   // the vial stands on its own reflection
@@ -298,7 +299,7 @@ fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bo
   let soft = 0.03 + along * blur * 1.6;
   let vial = smoothstep(0.76 + soft, 0.76 - soft, length(nearest.xz)) * smoothstep(0.98 + soft, 0.98 - soft, nearest.y) * flat;
   let filled = smoothstep(soft, -soft, nearest.y - scene.fill);
-  color = mix(color, mix(color * 0.75, vec3f(0.24, 0.5, 0.02) * (1.0 - scene.dark) + NEON * scene.glow, filled), vial * 0.85);
+  color = mix(color, mix(color * 0.75, vec3f(0.24, 0.5, 0.02) * (1.0 - scene.dark) + NEON * scene.glow * 0.8 * exp(-along * 0.7), filled), vial * 0.85);
 
   color = color * metal + WHITE * 0.05 * max(normal.y, 0.0) * (1.0 - scene.dark) + 0.3 * neonLight(q, n);
   if (flat > 0.0) {
@@ -373,8 +374,9 @@ fn room(start: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
     light *= 1.0 - 0.45 * exp(-length(out.xz) * 0.9) * smoothstep(TABLE_HIGH.y, TABLE_LOW.y - 0.6, p.y);
   }
   // the whole room dips a little with the broken lamp
+  let ambient = light * mix(vec3f(mix(0.88, 1.0, scene.lamp)), BLACKLIGHT * 0.25, scene.dark);
   light *= 1.0 - scene.dark;
-  var color = WHITE * (light * mix(0.88, 1.0, scene.lamp) + neonLight((p - STAND) * SCALE + STAND, n));
+  var color = WHITE * (ambient + neonLight((p - STAND) * SCALE + STAND, n));
 
   let slanted = max(abs(dot(direction, n)), 0.08);
   let width = t * max(scene.pixel, blur) / sqrt(slanted) * 1.2;
@@ -497,7 +499,7 @@ fn shadeLiquid(start: vec3f, normal: vec3f, incoming: vec3f, gloss: f32) -> vec3
   var glow = GLOW * (1.0 - exp(-travelled * 0.9)) * (0.75 + 0.35 * direction.y) * (1.0 - scene.dark);
   // in the dark it is the light: paler in the middle, where there is more of it
   let thick = 1.0 - exp(-travelled * 0.8);
-  glow += scene.glow * thick * (0.12 + 0.88 * facing * facing) * (NEON * 1.1 + vec3f(0.3, 0.25, 0.08) * thick * facing) + scene.glow * NEON * 0.12;
+  glow += scene.glow * thick * (0.12 + 0.88 * facing * facing) * (NEON * 0.85 + vec3f(0.14, 0.2, 0.1) * thick * facing) + scene.glow * NEON * 0.08;
   // the lamps are focused by the liquid, on the side that faces away from them
   let focused = pow(max(dot(direction, KEY), 0.0), 6.0) + pow(max(dot(direction, BACK), 0.0), 6.0);
   // the more it bends, the more of the room a pixel covers
@@ -547,14 +549,15 @@ fn glassNormal(p: vec3f) -> vec3f {
 fn shadeCap(p: vec3f, v: vec3f) -> vec3f {
   let n = capNormal(p);
   let facing = max(dot(n, v), 0.2);
-  let light = (mix(GROUND, SKY, n.y * 0.5 + 0.5) + KEY_COLOR * max(dot(n, KEY), 0.0)) * (1.0 - scene.dark) + 3.0 * neonLight(p, n);
+  let violet = BLACKLIGHT * (0.25 + 5.0 * pow(max(dot(n, normalize(vec3f(-0.8, 0.4, 0.3))), 0.0), 5.0));
+  let light = mix(mix(GROUND, SKY, n.y * 0.5 + 0.5) + KEY_COLOR * max(dot(n, KEY), 0.0), violet, scene.dark) + 3.0 * neonLight(p, n);
   let sheen = pow(1.0 - facing, 5.0);
   if (rubberDistance(p) < metalDistance(p)) {
     return light * vec3f(0.03, 0.028, 0.035) + room(p, reflect(-v, n), 0.2, false) * mix(0.03, 0.3, sheen);
   }
   // spun aluminium: reflections smeared around the axis
   let brushed = normalize(n + vec3f(0.0, 0.012 * sin(p.y * 420.0), 0.0));
-  return light * mix(0.04, 0.16, scene.dark) + room(p, reflect(-v, brushed), 0.09, false) * mix(vec3f(0.4, 0.4, 0.42), vec3f(0.8), sheen);
+  return light * mix(0.04, 0.3, scene.dark) + room(p, reflect(-v, brushed), 0.09, false) * mix(vec3f(0.4, 0.4, 0.42), vec3f(0.8), sheen);
 }
 
 // How far a ray goes before it meets the vial or its cap, FAR when it doesn't.
@@ -646,6 +649,7 @@ fn render(start: vec3f) -> vec4f {
     let light = (mix(GROUND, SKY, n.y * 0.5 + 0.5) * 2.0 + KEY_COLOR * (max(dot(n, KEY), 0.0) + 0.12) * 0.6) * (1.0 - scene.dark);
     color += through * room(p, reflect(direction, n), 0.004, false) * fresnel;
     color += through * 0.012 * light * printed * (1.0 - fresnel);
+    color += through * fresnel * (BLACKLIGHT * scene.dark + 0.3 * neonLight(p, n));
     through *= (1.0 - fresnel) * (1.0 - printed);
     direction = refract(direction, n, 1.0 / GLASS);
 
