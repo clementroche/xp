@@ -39,17 +39,20 @@ const SKY = vec3f(0.8, 0.9, 0.85);
 const GROUND = vec3f(0.34, 0.5, 0.4);
 
 // The labo: glazed white tiles everywhere, one unit large, on walls that fall right between two.
-const ROOM_LOW = vec3f(-10.0, -4.93, -8.0);
-const ROOM_HIGH = vec3f(10.0, 11.07, 18.0);
+// It has its own scale, a tile is about 17 cm and the vial has to look like it fits in a hand.
+const SCALE = 4.0; // of the room, next to the vial
+const STAND = vec3f(0.0, -1.93, 0.0); // where the vial touches the table, the same on both scales
+const ROOM_LOW = vec3f(-10.0, -6.93, -8.0);
+const ROOM_HIGH = vec3f(10.0, 9.07, 18.0);
 const WHITE = vec3f(0.78, 0.97, 0.81) * 0.7; // under tired fluorescent tubes
 const EPOXY = vec3f(0.2, 0.52, 0.29); // poured on the floor
 // A corridor that opens in the back wall, and doesn't seem to end.
-const HALL_LOW = vec3f(-3.0, -4.93, -88.0);
-const HALL_HIGH = vec3f(3.0, 4.07, -8.0);
+const HALL_LOW = vec3f(-3.0, -6.93, -88.0);
+const HALL_HIGH = vec3f(3.0, 5.07, -8.0);
 const GROUT = 0.018; // half the width of a joint
 const BLOCKS = array<array<vec3f, 2>, 2>(
-  array(vec3f(-10.0, -4.93, -8.0), vec3f(-6.0, -2.93, 8.0)), // ledge
-  array(vec3f(7.0, -4.93, -8.0), vec3f(10.0, 11.07, -6.0)), // pillar in the corner
+  array(vec3f(-10.0, -6.93, -8.0), vec3f(-6.0, -3.93, 8.0)), // ledge
+  array(vec3f(7.0, -6.93, -8.0), vec3f(10.0, 9.07, -6.0)), // pillar in the corner
 );
 
 // How much of a joint there is, for a coordinate along the tiles seen through a given width.
@@ -111,7 +114,7 @@ fn roomLight(p: vec3f, side: vec3f, doorway: f32) -> f32 {
 // The table: a long steel tray with a rolled rim, on tubular legs. The vial stands on it.
 const TABLE_LOW = vec3f(-2.2, -2.12, -5.4);
 const TABLE_HIGH = vec3f(2.2, -1.93, 3.0);
-const RIM = 0.14; // radius of the tube around the tray
+const RIM = 0.1; // radius of the tube around the tray
 const LEG = 0.11;
 
 struct Steel {
@@ -177,7 +180,7 @@ fn hitTable(origin: vec3f, direction: vec3f, inverse: vec3f) -> Steel {
   }
 
   // the rim, then the legs
-  let y = TABLE_HIGH.y + 0.06;
+  let y = TABLE_HIGH.y + 0.04;
   for (var i = 0; i < 8; i++) {
     let x = select(TABLE_LOW.x, TABLE_HIGH.x, (i & 1) == 1);
     let z = select(TABLE_LOW.z, TABLE_HIGH.z, (i & 2) == 2);
@@ -208,11 +211,11 @@ fn mirroredRoom(p: vec3f, direction: vec3f, blur: f32) -> vec3f {
   let walls = max((ROOM_LOW - p) * inverse, (ROOM_HIGH - p) * inverse);
   let t = min(walls.x, min(walls.y, walls.z));
   let q = p + direction * t;
-  // corners of the room are blurred too: near them, walls mix
-  var side = exp((t - walls) / (blur * t * 4.0 + 0.01));
+  // walls melt into each other, sharp corners would make the tray look like a deep box
+  var side = exp((t - walls) / (blur * t * 14.0 + 0.01));
   side /= side.x + side.y + side.z;
   let n = -sign(direction) * side;
-  var color = WHITE * (0.8 + 0.25 * n.y + 0.04 * n.z - 0.06 * n.x) * roomLight(q, side, 0.0);
+  var color = WHITE * (0.8 + 0.25 * n.y + 0.04 * n.z - 0.06 * n.x) * (0.55 + 0.35 * smoothstep(ROOM_LOW.y, ROOM_HIGH.y, q.y));
   color *= mix(vec3f(1.0), EPOXY, max(n.y, 0.0));
   if (n.z > 0.0) {
     // the corridor is darker
@@ -227,15 +230,16 @@ fn mirroredRoom(p: vec3f, direction: vec3f, blur: f32) -> vec3f {
 fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bool) -> vec3f {
   let flat = smoothstep(0.98, 1.0, normal.y);
   // brushed along the table, worn in places. Too fine to draw from far away.
-  let fine = smoothstep(0.02, 0.004, width);
-  let grain = fract(sin(floor(p.x * 90.0) * 12.9898 + floor(p.z * 1.5 + sin(floor(p.x * 90.0) * 7.1) * 3.0) * 4.1414) * 43758.5453) - 0.5;
+  let fine = smoothstep(0.005, 0.001, width);
+  let line = floor(p.x * 360.0);
+  let grain = fract(sin(line * 12.9898 + floor(p.z * 4.0 + sin(line * 7.1) * 3.0) * 4.1414) * 43758.5453) - 0.5;
   let worn = 0.5 + 0.25 * sin(p.x * 2.3 + sin(p.z * 1.7) * 1.4) + 0.25 * sin(p.z * 2.9 + sin(p.x * 3.1) * 1.2);
   let n = normalize(normal + vec3f(grain * 0.035 * fine, 0.0, 0.012 * (worn - 0.5)) * flat);
   let r = reflect(direction, n);
   let blur = 0.09 + 0.1 * worn;
 
   let grazing = pow(1.0 - saturate(-dot(direction, n)), 5.0);
-  let metal = mix(vec3f(0.6, 0.62, 0.61), vec3f(0.92), grazing) * (1.0 + grain * 0.1 * fine * flat);
+  let metal = mix(vec3f(0.5, 0.49, 0.5), vec3f(0.92), grazing) * (1.0 + (grain * 0.22 * fine + 0.12 * (worn - 0.5)) * flat);
   var color = mirroredRoom(p, r, blur);
   // the inner side of the rim faces the tray, not the floor
   let inside = all(abs(p.xz - (TABLE_LOW.xz + TABLE_HIGH.xz) * 0.5) < (TABLE_HIGH.xz - TABLE_LOW.xz) * 0.5);
@@ -244,8 +248,9 @@ fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bo
   }
 
   // the vial stands on its own reflection
-  let along = max(-dot(p.xz, r.xz) / max(dot(r.xz, r.xz), 1e-4), 0.0);
-  let nearest = p + r * along;
+  let q = (p - STAND) * SCALE + STAND;
+  let along = max(-dot(q.xz, r.xz) / max(dot(r.xz, r.xz), 1e-4), 0.0);
+  let nearest = q + r * along;
   let soft = 0.03 + along * blur * 1.6;
   let vial = smoothstep(0.76 + soft, 0.76 - soft, length(nearest.xz)) * smoothstep(0.98 + soft, 0.98 - soft, nearest.y) * flat;
   let filled = smoothstep(soft, -soft, nearest.y - scene.fill);
@@ -253,17 +258,18 @@ fn shadeSteel(p: vec3f, normal: vec3f, direction: vec3f, width: f32, shadows: bo
 
   color = color * metal + WHITE * 0.05 * max(normal.y, 0.0);
   if (flat > 0.0) {
-    let contact = exp(-max(length(p.xz) - 0.66, 0.0) * 5.0);
+    let contact = exp(-max(length(q.xz) - 0.66, 0.0) * 5.0);
     color *= 1.0 - vec3f(0.42, 0.25, 0.6) * contact * flat;
     if (shadows) {
       // light turns green on its way through
-      color *= mix(vec3f(0.66, 0.88, 0.3), vec3f(1.0), mix(1.0, castShadow(p + vec3f(0.0, 0.02, 0.0)), flat));
+      color *= mix(vec3f(0.66, 0.88, 0.3), vec3f(1.0), mix(1.0, castShadow(q + vec3f(0.0, 0.02, 0.0)), flat));
     }
   }
   return color * mix(0.88, 1.0, scene.lamp);
 }
 
-fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
+fn room(start: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
+  let origin = (start - STAND) / SCALE + STAND;
   let inverse = 1.0 / select(direction, vec3f(1e-5), abs(direction) < vec3f(1e-5));
   let walls = max((ROOM_LOW - origin) * inverse, (ROOM_HIGH - origin) * inverse);
   var t = min(walls.x, min(walls.y, walls.z));
@@ -295,7 +301,9 @@ fn room(origin: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
   let steel = hitTable(origin, direction, inverse);
   if (steel.distance < min(t, FAR)) {
     let width = steel.distance * max(scene.pixel, blur);
-    return shadeSteel(origin + direction * steel.distance, steel.normal, direction, width, shadows);
+    // a blurred ray, from the brushed cap, doesn't see how round the rim is: it would sparkle
+    let normal = normalize(mix(steel.normal, vec3f(0.0, 1.0, 0.0), smoothstep(0.02, 0.08, blur)));
+    return shadeSteel(origin + direction * steel.distance, normal, direction, width, shadows);
   }
 
   let p = origin + direction * t;
