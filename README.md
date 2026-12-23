@@ -12,3 +12,4 @@ npx serve .
 | --- | --- |
 | 2026-12-22 | [latex](./latex), a noise-driven blob of natural latex with pointer ripples. WebGPU remake of the one made for Cobo in 2019 |
 | 2026-12-23 | [substance](./substance), a thick green liquid that pours into a glass vial on scroll, in a liminal lab |
+| 2026-12-24 | [pursuit](./pursuit), a gold statue that flashes on the beat, then shatters. WebGPU port of the [three.js pen](https://codepen.io/ClementRoche/pen/oJWGGQ) made for Gesaffelstein's Pursuit. Plays its own track, drop an audio file on the page to use another |
