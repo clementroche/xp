@@ -19,6 +19,8 @@ struct Scene {
   cap: f32, // how far the cap is above the vial
   lamp: f32, // power of the broken lamp
   focus: f32, // distance at which the lens is sharp
+  dark: f32, // 1 when the lights are off
+  glow: f32, // light the liquid gives off by itself, in the dark
 }
 
 struct Hit {

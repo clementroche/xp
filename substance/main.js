@@ -12,6 +12,10 @@ const ORBIT_SPEED = 3 // higher follows the pointer more tightly
 const BLOB_HEIGHT = 4.75 // above the centre of the vial
 const FLOOR = -1.8 // bottom of the vial, keep in sync with scene.wgsl
 const FULL = 0.72 // where the liquid stops
+// The vial and its cap, for the pointer
+const VIAL_RADIUS = 0.8
+const VIAL_BOTTOM = -1.95
+const VIAL_TOP = 1.75
 const LABEL = 'ACTIVATOR'
 const LABEL_FONT = 'Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Narrow", sans-serif'
 const SCROLL_LERP = 0.08 // lower is smoother
@@ -37,6 +41,8 @@ const state = {
   amplitude: new Tween(IDLE.amplitude),
   speed: new Tween(IDLE.speed),
   viscosity: new Tween(IDLE.viscosity),
+  dark: new Tween(0),
+  glow: new Tween(0),
 }
 
 const pointer = { x: 0, y: 0, active: false }
@@ -82,6 +88,28 @@ function press(target) {
   state.frequency.to(target.frequency, 0.5)
   state.speed.to(target.speed, 0.5)
   state.viscosity.to(target.viscosity, 0.5)
+}
+
+// Easter egg: once the vial is closed, clicking it turns the lights off. The liquid takes over.
+function toggleLights() {
+  const off = state.dark.target === 0
+  state.dark.to(off ? 1 : 0, off ? 0.15 : 0.6)
+  state.glow.to(off ? 1 : 0, off ? 2.5 : 0.6)
+}
+
+// Like something unstable, but too slow and too faint to flash.
+function pulse(seconds) {
+  if (reducedMotion.matches) return 1
+  return 1 + 0.06 * Math.sin(seconds * 2.1) + 0.03 * Math.sin(seconds * 5.3)
+}
+
+// Whether a ray from the camera through the pointer meets the vial.
+function pointsAtVial({ position, right, up, forward }) {
+  const ray = forward.map((v, i) => v + right[i] * pointer.x + up[i] * pointer.y)
+  // where it comes closest to the axis of the vial
+  const t = -(position[0] * ray[0] + position[2] * ray[2]) / (ray[0] ** 2 + ray[2] ** 2)
+  const [x, y, z] = position.map((v, i) => v + ray[i] * t)
+  return t > 0 && Math.hypot(x, z) < VIAL_RADIUS && y > VIAL_BOTTOM && y < VIAL_TOP
 }
 
 // Ease towards the pointer's side of the blob, at the same pace on any display.
@@ -281,7 +309,7 @@ async function init() {
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
-  const sceneBuffer = device.createBuffer({ size: 112, usage: UNIFORM | COPY_DST })
+  const sceneBuffer = device.createBuffer({ size: 128, usage: UNIFORM | COPY_DST })
   const paramsBuffer = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST })
   const touchBuffer = device.createBuffer({ size: 16, usage: STORAGE })
   const cells = RIPPLES_SIZE.reduce((a, b) => a * b)
@@ -378,6 +406,7 @@ async function init() {
       ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), liquid.height, liquid.size,
       liquid.top, liquid.bottom, liquid.radius, liquid.fill,
       liquid.pouring, liquid.cap, brokenLamp(now / 1000), camera.focus,
+      state.dark.value, state.glow.value * pulse(now / 1000), 0, 0,
     ]))
 
     new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)
@@ -425,6 +454,11 @@ async function init() {
   window.addEventListener('pointerdown', (event) => {
     onPointerMove(event)
     press(PRESSED)
+  })
+  canvas.addEventListener('click', (event) => {
+    onPointerMove(event)
+    const liquid = pour(lenis.progress)
+    if (liquid.cap < 0.05 && pointsAtVial(getCamera(liquid))) toggleLights()
   })
   window.addEventListener('pointerup', () => press(IDLE))
   window.addEventListener('pointercancel', () => press(IDLE))
