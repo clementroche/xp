@@ -527,9 +527,9 @@ fn shadeLiquid(start: vec3f, normal: vec3f, incoming: vec3f, gloss: f32) -> vec3
   let travelled = crossing.travelled;
   let p = crossing.position;
   let bent = refract(direction, -crossing.normal, index);
-  if (dot(bent, bent) > 0.5) {
-    direction = bent; // otherwise it should bounce inside, which only adds noise
-  }
+  // past some angle it should bounce inside, which only adds noise: let it go straight instead,
+  // little by little or there would be an edge
+  direction = normalize(mix(direction, bent, smoothstep(0.0, 0.5, dot(bent, crossing.normal))));
 
   let clear = exp(-ABSORPTION * (travelled + 0.18)); // even a thin thread has some colour
   var glow = GLOW * (1.0 - exp(-travelled * 0.9)) * (0.75 + 0.35 * direction.y) * (1.0 - scene.dark);
