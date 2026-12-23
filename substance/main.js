@@ -12,7 +12,7 @@ const ORBIT_SPEED = 3 // higher follows the pointer more tightly
 const BLOB_HEIGHT = 4.75 // above the centre of the vial
 const FLOOR = -1.8 // bottom of the vial, keep in sync with scene.wgsl
 const FULL = 0.72 // where the liquid stops
-const LABEL = 'SUBSTANCE'
+const LABEL = 'ACTIVATOR'
 const LABEL_FONT = 'Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Narrow", sans-serif'
 const SCROLL_LERP = 0.08 // lower is smoother
 
