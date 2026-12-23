@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>substance</title>
+    <style>
+      html {
+        background: #b9c9bd;
+        color: #222;
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+        scrollbar-width: none;
+      }
+
+      html.lenis,
+      html.lenis body {
+        height: auto;
+      }
+
+      body {
+        margin: 0;
+      }
+
+      /* the length of the scroll, from the blob to the closed vial */
+      main {
+        height: 400vh;
+      }
+
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: pan-y;
+        user-select: none;
+      }
+
+      p {
+        display: none;
+        margin: 0;
+        padding: 24px;
+      }
+
+      .unsupported main,
+      .unsupported canvas {
+        display: none;
+      }
+
+      .unsupported p {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <canvas></canvas>
+    <p>This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

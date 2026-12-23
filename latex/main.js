@@ -1,26 +1,24 @@
-import { icosphere } from './icosphere.js'
 import { Tween, elasticOut } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
-const SUBDIVISIONS = 6 // 40,962 vertices, about 0.019 radians apart
-const SAMPLES = 4
-const BACKGROUND = { r: 10 / 255, g: 10 / 255, b: 10 / 255, a: 1 }
-
+const MAX_PIXELS = 1.8e6 // every pixel follows a ray, sharper than this isn't worth it
 const FOV = radians(45)
-const NEAR = 0.1
-const FAR = 20
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
+const DISTANCE = 7
 const ORBIT_SPEED = 3 // higher follows the pointer more tightly
-const HIT_RADIUS = 1.4 // the pointer hits a plain sphere, not the distorted one
+
+// The volume where ripples travel, keep in sync with scene.wgsl
+const RIPPLES_SIZE = [56, 56, 56]
+const RIPPLES_CELL = 0.07
+const RIPPLES_CENTER = [0, 0, 0]
 
 const RIPPLE_STEP = 1 / 120
-const RIPPLE_RADIUS = 0.22
-const RIPPLE_SPEED = 0.0134 // radians per step, unstable when close to the vertex spacing
-const RIPPLE_FORCE = 0.19
+const RIPPLE_RADIUS = 0.29
+const RIPPLE_SPEED = 0.257 // cells per step, unstable above 0.57
+const RIPPLE_FORCE = 0.28
 const VISCOSITY = 0.98
-const OUTSIDE = [0, 0, 0]
 
 const IDLE = { frequency: 0.7, amplitude: 0.7, speed: 1, viscosity: VISCOSITY }
 const PRESSED = { frequency: 2, amplitude: 0.8, speed: 2, viscosity: 0 }
@@ -57,46 +55,20 @@ function updateOrbit(delta) {
   orbit.pitch += (pointer.y * ORBIT_Y - orbit.pitch) * t
 }
 
-// The camera circles the origin, where the blob sits, and always looks at it.
+// The camera circles the blob, and always looks at it.
 function getCamera() {
   const [sinYaw, cosYaw] = [Math.sin(orbit.yaw), Math.cos(orbit.yaw)]
   const [sinPitch, cosPitch] = [Math.sin(orbit.pitch), Math.cos(orbit.pitch)]
-  const distance = canvas.width < canvas.height ? 10 : 7
-  const right = [cosYaw, 0, -sinYaw]
-  const up = [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch]
+  const distance = canvas.width < canvas.height ? DISTANCE * 1.4 : DISTANCE
   const back = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch]
-  return { right, up, back, distance, position: back.map((v) => v * distance) }
-}
-
-function viewProjection({ right, up, back, distance }) {
-  const f = 1 / Math.tan(FOV / 2)
-  const fx = f / (canvas.width / canvas.height)
-  const depth = FAR / (NEAR - FAR)
-  // prettier-ignore
-  return [
-    fx * right[0], f * up[0], depth * back[0], -back[0],
-    fx * right[1], f * up[1], depth * back[1], -back[1],
-    fx * right[2], f * up[2], depth * back[2], -back[2],
-    0, 0, depth * (NEAR - distance), distance,
-  ]
-}
-
-// Where the pointer touches the sphere, as a direction from its centre.
-function pointerDirection({ right, up, back, distance, position }) {
-  if (!pointer.active) return OUTSIDE
-
   const tan = Math.tan(FOV / 2)
-  const dx = pointer.x * tan * (canvas.width / canvas.height)
-  const dy = pointer.y * tan
-  const length = Math.hypot(dx, dy, 1)
-  const ray = back.map((v, i) => (right[i] * dx + up[i] * dy - v) / length)
-
-  const b = -distance / length
-  const discriminant = b * b - distance ** 2 + HIT_RADIUS ** 2
-  if (discriminant < 0) return OUTSIDE
-
-  const t = -b - Math.sqrt(discriminant)
-  return position.map((v, i) => (v + ray[i] * t) / HIT_RADIUS)
+  return {
+    position: back.map((v) => v * distance),
+    right: [cosYaw, 0, -sinYaw].map((v) => (v * tan * canvas.width) / canvas.height),
+    up: [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch].map((v) => v * tan),
+    forward: back.map((v) => -v),
+    pixel: (2 * tan) / canvas.height,
+  }
 }
 
 // Viscosity is defined for one step per frame at 60 fps, like in 2019. These coefficients give
@@ -108,9 +80,10 @@ function rippleCoefficients(viscosity) {
   return [carry, damping, force]
 }
 
-async function loadShader(device, name) {
+const loadText = async (name) => {
   const response = await fetch(new URL(name, import.meta.url))
-  return device.createShaderModule({ label: name, code: await response.text() })
+  if (!response.ok) throw new Error(`Could not load ${name}`)
+  return response.text()
 }
 
 async function init() {
@@ -122,88 +95,129 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [ripplesModule, blobModule] = await Promise.all([
-    loadShader(device, './ripples.wgsl'),
-    loadShader(device, './blob.wgsl'),
+  const [sceneCode, latexCode, pickCode, ripplesCode] = await Promise.all([
+    loadText('./scene.wgsl'),
+    loadText('./latex.wgsl'),
+    loadText('./pick.wgsl'),
+    loadText('./ripples.wgsl'),
   ])
+  const createModule = (label, code) => device.createShaderModule({ label, code })
+  const latexModule = createModule('latex', sceneCode + latexCode)
+  const pickModule = createModule('pick', sceneCode + pickCode)
+  const ripplesModule = createModule('ripples', ripplesCode)
 
-  const [ripplesPipeline, blobPipeline] = await Promise.all([
-    device.createComputePipelineAsync({
-      layout: 'auto',
-      compute: { module: ripplesModule },
-    }),
+  // The scene and the ripples are shared by several pipelines
+  const { COMPUTE, FRAGMENT } = GPUShaderStage
+  const sceneLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: COMPUTE | FRAGMENT, buffer: {} },
+      { binding: 1, visibility: COMPUTE | FRAGMENT, sampler: {} },
+      { binding: 2, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
+    ],
+  })
+  const touchLayout = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } }],
+  })
+  const paramsLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: {} },
+      { binding: 1, visibility: COMPUTE, buffer: { type: 'read-only-storage' } },
+    ],
+  })
+  const heightsLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 1, visibility: COMPUTE, buffer: { type: 'storage' } },
+      { binding: 2, visibility: COMPUTE, storageTexture: { format: 'rgba16float', viewDimension: '3d' } },
+    ],
+  })
+  const layout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
+
+  const [latexPipeline, pickPipeline, stepPipeline, copyPipeline] = await Promise.all([
     device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: blobModule },
-      fragment: { module: blobModule, targets: [{ format }] },
-      primitive: { topology: 'triangle-list', cullMode: 'back' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-      multisample: { count: SAMPLES },
+      layout: layout(sceneLayout),
+      vertex: { module: latexModule },
+      fragment: { module: latexModule, targets: [{ format }] },
     }),
+    device.createComputePipelineAsync({
+      layout: layout(sceneLayout, touchLayout),
+      compute: { module: pickModule },
+    }),
+    ...['step', 'copy'].map((entryPoint) =>
+      device.createComputePipelineAsync({
+        layout: layout(paramsLayout, heightsLayout),
+        compute: { module: ripplesModule, entryPoint },
+      }),
+    ),
   ])
 
-  const createBuffer = (data, usage) => {
-    const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
-    device.queue.writeBuffer(buffer, 0, data)
-    return buffer
-  }
+  const ripplesTexture = device.createTexture({
+    size: RIPPLES_SIZE,
+    dimension: '3d',
+    format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  })
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
-  const sphere = icosphere(SUBDIVISIONS)
-  const indexBuffer = createBuffer(sphere.indices, GPUBufferUsage.INDEX)
-  const positionBuffer = createBuffer(sphere.positions, GPUBufferUsage.STORAGE)
-  const neighbourBuffer = createBuffer(sphere.neighbours, GPUBufferUsage.STORAGE)
-  const stencilBuffer = createBuffer(sphere.stencils, GPUBufferUsage.STORAGE)
+  const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
+  const sceneBuffer = device.createBuffer({ size: 80, usage: UNIFORM | COPY_DST })
+  const paramsBuffer = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST })
+  const touchBuffer = device.createBuffer({ size: 16, usage: STORAGE })
+  const cells = RIPPLES_SIZE.reduce((a, b) => a * b)
+  const heights = [0, 1].map(() => device.createBuffer({ size: cells * 4, usage: STORAGE }))
 
-  const rippleParams = new Float32Array(8)
-  const rippleParamsBuffer = createBuffer(rippleParams, GPUBufferUsage.UNIFORM)
-
-  const uniforms = new Float32Array(24)
-  const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
-
-  const heights = [0, 1].map(() => createBuffer(new Float32Array(sphere.count), GPUBufferUsage.STORAGE))
-
-  const bind = (pipeline, group, ...buffers) =>
+  const bind = (layout, ...resources) =>
     device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(group),
-      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+      layout,
+      entries: resources.map((resource, binding) => ({
+        binding,
+        resource: resource instanceof GPUBuffer ? { buffer: resource } : resource,
+      })),
     })
-
-  const rippleParamsGroup = bind(
-    ripplesPipeline,
-    0,
-    rippleParamsBuffer,
-    positionBuffer,
-    neighbourBuffer,
-    stencilBuffer,
-  )
-  const uniformsGroup = bind(blobPipeline, 0, uniformBuffer, positionBuffer, neighbourBuffer, stencilBuffer)
+  const sceneGroup = bind(sceneLayout, sceneBuffer, sampler, ripplesTexture.createView())
+  const touchGroup = bind(touchLayout, touchBuffer)
+  const paramsGroup = bind(paramsLayout, paramsBuffer, touchBuffer)
   // indexed by which of the two buffers holds the current heights
-  const rippleGroups = [0, 1].map((i) => bind(ripplesPipeline, 1, heights[i], heights[1 - i]))
-  const heightGroups = [0, 1].map((i) => bind(blobPipeline, 1, heights[i]))
+  const heightGroups = [0, 1].map((i) =>
+    bind(heightsLayout, heights[i], heights[1 - i], ripplesTexture.createView()),
+  )
 
-  let colorTexture
-  let depthTexture
+  const params = new ArrayBuffer(48)
+  new Uint32Array(params).set(RIPPLES_SIZE)
+  new Float32Array(params).set([RIPPLES_CELL, ...RIPPLES_CENTER, RIPPLE_RADIUS], 3)
 
   function resize() {
-    const ratio = Math.min(window.devicePixelRatio, 2)
+    const area = canvas.clientWidth * canvas.clientHeight
+    const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / area)) * quality
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
-    if (colorTexture && canvas.width === width && canvas.height === height) return
-
+    if (canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
-    colorTexture?.destroy()
-    depthTexture?.destroy()
-    const target = { size: [width, height], sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
-    colorTexture = device.createTexture({ ...target, format })
-    depthTexture = device.createTexture({ ...target, format: 'depth24plus' })
   }
 
   let current = 0
   let time = 0
   let rippleTime = 0
+  let quality = 1
+  let busy = false
+  let durations = []
   let last
+
+  // Fewer pixels when the GPU can't keep up with 60 fps, more when it has time to spare.
+  async function measure() {
+    busy = true
+    const start = performance.now()
+    await device.queue.onSubmittedWorkDone()
+    durations.push(performance.now() - start)
+    busy = false
+    if (durations.length < 24) return
+    const median = durations.sort((a, b) => a - b)[durations.length >> 1]
+    if (median > 14) quality = Math.max(quality * 0.86, 0.5)
+    else if (median < 8) quality = Math.min(quality * 1.1, 1)
+    durations = []
+  }
 
   function frame(now) {
     const delta = Math.min((now - (last ?? now)) / 1000, 0.1)
@@ -212,64 +226,53 @@ async function init() {
     resize()
     for (const tween of Object.values(state)) tween.update(delta)
     updateOrbit(delta)
-    const camera = getCamera()
     time += delta * state.speed.value
 
-    rippleParams.set([
-      ...pointerDirection(camera),
-      RIPPLE_RADIUS,
-      ...rippleCoefficients(state.viscosity.value),
-      RIPPLE_SPEED ** 2,
-    ])
-    device.queue.writeBuffer(rippleParamsBuffer, 0, rippleParams)
-
+    const camera = getCamera()
     // prettier-ignore
-    uniforms.set([
-      ...viewProjection(camera),
+    device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...camera.position, time,
-      state.frequency.value,
-      state.amplitude.value,
-    ])
-    device.queue.writeBuffer(uniformBuffer, 0, uniforms)
+      ...camera.right, state.frequency.value,
+      ...camera.up, state.amplitude.value,
+      ...camera.forward, camera.pixel,
+      ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), 0, 0,
+    ]))
+
+    new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)
+    device.queue.writeBuffer(paramsBuffer, 0, params)
 
     const encoder = device.createCommandEncoder()
+    const compute = encoder.beginComputePass()
+    compute.setPipeline(pickPipeline)
+    compute.setBindGroup(0, sceneGroup)
+    compute.setBindGroup(1, touchGroup)
+    compute.dispatchWorkgroups(1)
 
     // Fixed steps, so ripples travel at the same speed on any display.
-    const compute = encoder.beginComputePass()
-    compute.setPipeline(ripplesPipeline)
-    compute.setBindGroup(0, rippleParamsGroup)
+    const groups = RIPPLES_SIZE.map((size) => Math.ceil(size / 4))
+    compute.setPipeline(stepPipeline)
+    compute.setBindGroup(0, paramsGroup)
     for (rippleTime += delta; rippleTime >= RIPPLE_STEP; rippleTime -= RIPPLE_STEP) {
-      compute.setBindGroup(1, rippleGroups[current])
-      compute.dispatchWorkgroups(Math.ceil(sphere.count / 64))
+      compute.setBindGroup(1, heightGroups[current])
+      compute.dispatchWorkgroups(...groups)
       current = 1 - current
     }
+    compute.setPipeline(copyPipeline)
+    compute.setBindGroup(1, heightGroups[current])
+    compute.dispatchWorkgroups(...groups)
     compute.end()
 
+    const view = context.getCurrentTexture().createView()
     const render = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: colorTexture.createView(),
-          resolveTarget: context.getCurrentTexture().createView(),
-          clearValue: BACKGROUND,
-          loadOp: 'clear',
-          storeOp: 'discard',
-        },
-      ],
-      depthStencilAttachment: {
-        view: depthTexture.createView(),
-        depthClearValue: 1,
-        depthLoadOp: 'clear',
-        depthStoreOp: 'discard',
-      },
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
     })
-    render.setPipeline(blobPipeline)
-    render.setBindGroup(0, uniformsGroup)
-    render.setBindGroup(1, heightGroups[current])
-    render.setIndexBuffer(indexBuffer, 'uint32')
-    render.drawIndexed(sphere.indices.length)
+    render.setPipeline(latexPipeline)
+    render.setBindGroup(0, sceneGroup)
+    render.draw(3)
     render.end()
 
     device.queue.submit([encoder.finish()])
+    if (!busy) measure()
     requestAnimationFrame(frame)
   }
 
