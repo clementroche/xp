@@ -37,7 +37,7 @@ const KEY_COLOR = vec3f(1.0, 0.97, 0.95) * 1.9;
 const BACK_COLOR = vec3f(1.0, 0.98, 0.94) * 1.8;
 const SKY = vec3f(0.24, 0.245, 0.25);
 const GROUND = vec3f(0.07, 0.066, 0.06);
-const BACKDROP = vec3f(0.0021); // same as the page, before tone mapping
+const BACKGROUND = vec3f(10.0) / 255.0; // same as the page and as Cobo
 
 // A rectangular light seen in a direction, its edges softened by the roughness of the surface.
 fn softbox(direction: vec3f, center: vec3f, side: vec3f, size: vec2f, blur: f32) -> f32 {
@@ -168,12 +168,12 @@ fn shadeLatex(p: vec3f, n: vec3f, v: vec3f) -> vec3f {
 fn fragment(in: Varyings) -> @location(0) vec4f {
   let direction = rayDirection(in.screen);
   let hit = trace(scene.camera, direction, FAR);
-  var light = BACKDROP;
+  // the background is a colour, not a light: tone mapping would darken it
+  var color = BACKGROUND;
   if (hit.coverage > 0.0) {
     let shaded = shadeLatex(hit.position, surfaceNormal(hit.position), -direction);
-    light = mix(BACKDROP, shaded, saturate(hit.coverage));
+    color = mix(BACKGROUND, pow(toneMap(shaded), vec3f(1.0 / 2.2)), saturate(hit.coverage));
   }
-  let color = pow(toneMap(light), vec3f(1.0 / 2.2));
   // a bit of noise, dark gradients would show steps otherwise
   let grain = fract(52.9829189 * fract(dot(in.clip.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
   return vec4f(color + grain / 255.0, 1.0);
