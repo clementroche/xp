@@ -211,12 +211,20 @@ fn toneMap(color: vec3f) -> vec3f {
 // How far light goes inside the liquid before it reaches a surface again.
 fn crossLiquid(p: vec3f, direction: vec3f) -> f32 {
   var t = 0.03;
-  for (var i = 0; i < 26; i++) {
+  var entered = false;
+  for (var i = 0; i < 30; i++) {
     let d = liquid(p + direction * t, false);
-    if (d > -0.003) {
-      return max(t - max(d, 0.0), 0.0);
+    if (d < -0.003) {
+      entered = true;
+      t += max(-d * 0.85, 0.012);
+    } else if (entered) {
+      return t - max(d, 0.0);
+    } else if (t < 0.25) {
+      // ripples lift the surface, which isn't accounted for here: go through them first
+      t += max(d, 0.012);
+    } else {
+      return 0.03; // it only skims the edge
     }
-    t += max(-d * 0.85, 0.012);
   }
   return t;
 }
