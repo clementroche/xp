@@ -125,12 +125,13 @@ fn neonHalo(direction: vec3f) -> vec3f {
   return NEON * scene.glow * light * 0.16;
 }
 
-// Pools of light under each lamp of the corridor, dimmer and dimmer.
-fn hallLight(p: vec3f, side: vec3f) -> f32 {
+// Pools of light under each lamp of the corridor, dimmer and dimmer. They melt together when what is
+// seen of it at once, the spread, gets larger than them.
+fn hallLight(p: vec3f, side: vec3f, spread: f32) -> f32 {
   let tube = (fract(p.z / 8.0) - 0.5) * 8.0;
   let dead = smoothstep(4.0, 2.0, abs(p.z + 28.0));
   let broken = smoothstep(9.0, 0.0, abs(p.z + 12.0)) * (1.0 - scene.lamp);
-  let pools = (1.0 - broken * 0.75) * (0.5 + 0.5 * exp(-tube * tube * 0.12) * (1.0 - dead));
+  let pools = (1.0 - broken * 0.75) * (0.5 + 0.5 * mix(exp(-tube * tube * 0.12), 0.61, smoothstep(0.7, 3.0, spread)) * (1.0 - dead));
   let away = max(min(p - HALL_LOW, HALL_HIGH + vec3f(0.0, 0.0, 9.0) - p), vec3f(0.0));
   let corners = 1.0 - 0.4 * exp(-away * 1.1) * (1.0 - side);
   return pools * exp(min(p.z + 8.0, 0.0) * 0.032) * corners.x * corners.y;
@@ -353,15 +354,16 @@ fn room(start: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
   roomDistance = t * SCALE;
   let p = origin + direction * t;
   let side = abs(n);
+  let spread = t * max(scene.pixel, blur) / max(abs(dot(direction, n)), 0.02);
 
   // each side of the room gets its own share of light, less in the corners
   var light = 0.8 + 0.25 * n.y + 0.04 * n.z - 0.06 * n.x;
   if (n.y > 0.5 && block < 0) {
     // the floor runs through the doorway: light from both sides mixes there, and spills around it
     let doorway = smoothstep(5.0, 3.0, abs(p.x));
-    light *= mix(roomLight(p, side, doorway), hallLight(p, side), smoothstep(-3.0, -13.0, p.z) * doorway);
+    light *= mix(roomLight(p, side, doorway), hallLight(p, side, spread), smoothstep(-3.0, -13.0, p.z) * doorway);
   } else if (hall) {
-    light *= hallLight(p, side);
+    light *= hallLight(p, side, spread);
   } else {
     light *= roomLight(p, side, 0.0);
   }
@@ -406,7 +408,7 @@ fn room(start: vec3f, direction: vec3f, blur: f32, shadows: bool) -> vec3f {
     // seen from the room, the floor also mirrors the lamps of the corridor through the doorway
     let crossing = p + mirrored * ((ROOM_LOW.z - p.z) / min(mirrored.z, -1e-4));
     let beyond = mirrored.z < 0.0 && abs(crossing.x) < HALL_HIGH.x && crossing.y < HALL_HIGH.y;
-    color += (LAMP * lamps(p, mirrored, 0.02, hall || beyond) + WHITE * select(0.5 * (1.0 - scene.dark), light * 0.7, epoxy)) * fresnel * (1.0 - tiled) * 0.8;
+    color += (LAMP * lamps(p, mirrored, max(0.02, blur), hall || beyond) + WHITE * select(0.5 * (1.0 - scene.dark), light * 0.7, epoxy)) * fresnel * (1.0 - tiled) * 0.8;
   }
   return color;
 }
