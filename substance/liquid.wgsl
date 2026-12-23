@@ -646,6 +646,8 @@ fn render(start: vec3f) -> vec4f {
     color += through * shadeLiquid(p, n, direction, gloss);
   } else if (end == CAP) {
     color += through * shadeCap(p, -direction);
+  } else if (all(through == vec3f(1.0))) {
+    return vec4f(0.0); // nothing on the way, only the room
   } else {
     color += through * room(origin, direction, 0.008, false); // out of focus, behind the glass
   }
