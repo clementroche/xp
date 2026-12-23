@@ -5,35 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>latex</title>
     <style>
-      html {
-        background: #b9c9bd;
-        color: #222;
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #0a0a0a;
+        color: #dcdce1;
         font:
           16px/1.4 system-ui,
           sans-serif;
-        scrollbar-width: none;
-      }
-
-      html.lenis,
-      html.lenis body {
-        height: auto;
-      }
-
-      body {
-        margin: 0;
-      }
-
-      /* the length of the scroll, from the blob to the closed vial */
-      main {
-        height: 400vh;
       }
 
       canvas {
-        position: fixed;
-        inset: 0;
+        display: block;
         width: 100%;
         height: 100%;
-        touch-action: pan-y;
+        touch-action: none;
         user-select: none;
       }
 
@@ -43,7 +31,6 @@
         padding: 24px;
       }
 
-      .unsupported main,
       .unsupported canvas {
         display: none;
       }
@@ -54,7 +41,6 @@
     </style>
   </head>
   <body>
-    <main></main>
     <canvas></canvas>
     <p>This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>

@@ -1,5 +1,4 @@
 import { Tween, elasticOut } from './tween.js'
-import Lenis from './vendor/lenis.mjs'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
@@ -7,19 +6,13 @@ const MAX_PIXELS = 1.8e6 // every pixel follows a ray, sharper than this isn't w
 const FOV = radians(45)
 const ORBIT_X = radians(40) // how far the camera travels when the pointer reaches an edge
 const ORBIT_Y = radians(30)
-const LOWEST = -1.2 // the camera stays above it
+const DISTANCE = 7
 const ORBIT_SPEED = 3 // higher follows the pointer more tightly
-const BLOB_HEIGHT = 4.75 // above the centre of the vial
-const FLOOR = -1.8 // bottom of the vial, keep in sync with scene.wgsl
-const FULL = 0.72 // where the latex stops
-const LABEL = 'LATEX'
-const LABEL_FONT = 'Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Narrow", sans-serif'
-const SCROLL_LERP = 0.08 // lower is smoother
 
 // The volume where ripples travel, keep in sync with scene.wgsl
-const RIPPLES_SIZE = [60, 124, 52]
+const RIPPLES_SIZE = [56, 56, 56]
 const RIPPLES_CELL = 0.07
-const RIPPLES_CENTER = [0, 2.2, 0]
+const RIPPLES_CENTER = [0, 0, 0]
 
 const RIPPLE_STEP = 1 / 120
 const RIPPLE_RADIUS = 0.29
@@ -42,35 +35,6 @@ const state = {
 const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
 
-// Power of the broken lamp: it stutters, dies, struggles to restart, then holds until the next time.
-// Never more than three flashes a second. [seconds, power], loops every LAMP_LOOP seconds.
-const LAMP_LOOP = 9.4
-const LAMP_FAULTS = [
-  [0, 1],
-  [2.6, 0.1],
-  [2.72, 1],
-  [3.1, 0.15],
-  [3.5, 0.8],
-  [3.62, 0.03],
-  [4.7, 0.35],
-  [4.82, 0.05],
-  [5.3, 1],
-  [7.9, 0.3],
-  [8, 1],
-]
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-
-function brokenLamp(seconds) {
-  if (reducedMotion.matches) return 1
-  const time = seconds % LAMP_LOOP
-  const index = LAMP_FAULTS.findLastIndex(([start]) => start <= time)
-  const [start, power] = LAMP_FAULTS[index]
-  const before = LAMP_FAULTS.at(index - 1)[1]
-  return power + (before - power) * Math.exp((start - time) * 30) // the tube takes a moment to fade
-}
-
-const lenis = new Lenis({ lerp: SCROLL_LERP })
-
 function onPointerMove(event) {
   pointer.x = (event.clientX / window.innerWidth) * 2 - 1
   pointer.y = 1 - (event.clientY / window.innerHeight) * 2
@@ -91,63 +55,20 @@ function updateOrbit(delta) {
   orbit.pitch += (pointer.y * ORBIT_Y - orbit.pitch) * t
 }
 
-// The camera circles the latex, and always looks at it.
-function getCamera({ target, distance: base }) {
+// The camera circles the blob, and always looks at it.
+function getCamera() {
   const [sinYaw, cosYaw] = [Math.sin(orbit.yaw), Math.cos(orbit.yaw)]
-  const distance = canvas.width < canvas.height ? base * 1.4 : base
-  // never below what the vial stands on
-  const sinPitch = Math.max(Math.sin(orbit.pitch), (LOWEST - target) / distance)
-  const cosPitch = Math.sqrt(1 - sinPitch ** 2)
+  const [sinPitch, cosPitch] = [Math.sin(orbit.pitch), Math.cos(orbit.pitch)]
+  const distance = canvas.width < canvas.height ? DISTANCE * 1.4 : DISTANCE
   const back = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch]
   const tan = Math.tan(FOV / 2)
   return {
-    position: [back[0] * distance, back[1] * distance + target, back[2] * distance],
+    position: back.map((v) => v * distance),
     right: [cosYaw, 0, -sinYaw].map((v) => (v * tan * canvas.width) / canvas.height),
     up: [-sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch].map((v) => v * tan),
     forward: back.map((v) => -v),
     pixel: (2 * tan) / canvas.height,
   }
-}
-
-const smoothstep = (a, b, x) => {
-  const t = Math.min(Math.max((x - a) / (b - a), 0), 1)
-  return t * t * (3 - 2 * t)
-}
-const mix = (a, b, t) => a + (b - a) * t
-
-const ramp = (a, b, x) => Math.min(Math.max((x - a) / (b - a), 0), 1)
-
-// What the latex does along the scroll. Everything follows from the progress, so scrolling back
-// up pours it back into the blob.
-function pour(progress) {
-  const height = BLOB_HEIGHT
-
-  // it fills the vial, up to the shoulder
-  const filling = ramp(0.26, 0.84, progress)
-  const fill = filling > 0 ? mix(FLOOR + 0.02, FULL, filling ** 1.1) : FLOOR
-  const pouring = smoothstep(0.25, 0.3, progress) * (1 - smoothstep(0.82, 0.92, progress))
-
-  // meanwhile the blob empties itself
-  const emptied = smoothstep(0.26, 0.76, progress)
-  const size = Math.cbrt(1 - emptied * 0.985) * (1 - smoothstep(0.72, 0.78, progress))
-
-  // the stream falls faster and faster, thins out, and its tail comes last
-  const bottom = mix(height - 1, fill, ramp(0.05, 0.25, progress) ** 2.4)
-  const top = mix(height, fill - 0.2, ramp(0.76, 0.86, progress) ** 1.8)
-  const radius =
-    smoothstep(0.03, 0.12, progress) *
-    mix(0.2, 0.13, smoothstep(0.1, 0.3, progress)) *
-    (1 - smoothstep(0.84, 0.88, progress))
-
-  // then the cap comes down
-  const cap = progress < 0.8 ? 9 : 4 * (1 - ramp(0.82, 0.96, progress)) ** 2
-
-  // the camera goes down with the latex, and steps back to see both ends of the stream
-  const down = smoothstep(0.04, 0.26, progress)
-  const closer = smoothstep(0.66, 0.96, progress)
-  const target = mix(mix(height, 2.1, down), -0.15, closer)
-  const distance = mix(mix(7, 11, down), 6.6, closer)
-  return { height, size, top, bottom, radius, fill, pouring, cap, target, distance }
 }
 
 // Viscosity is defined for one step per frame at 60 fps, like in 2019. These coefficients give
@@ -163,33 +84,6 @@ const loadText = async (name) => {
   const response = await fetch(new URL(name, import.meta.url))
   if (!response.ok) throw new Error(`Could not load ${name}`)
   return response.text()
-}
-
-// Printed on the vial, white on black. The shader turns it upright.
-function createLabel(device) {
-  const image = new OffscreenCanvas(1024, 440)
-  const context = image.getContext('2d')
-  context.fillRect(0, 0, image.width, image.height)
-  context.fillStyle = 'white'
-  context.textBaseline = 'alphabetic'
-  context.font = `400px ${LABEL_FONT}`
-  // stretched to fill the label, whichever font is there
-  const box = context.measureText(LABEL)
-  const [width, height] = [box.width, box.actualBoundingBoxAscent + box.actualBoundingBoxDescent]
-  context.scale((image.width - 32) / width, (image.height - 32) / height)
-  context.fillText(
-    LABEL,
-    (16 * width) / (image.width - 32),
-    box.actualBoundingBoxAscent + (16 * height) / (image.height - 32),
-  )
-
-  const texture = device.createTexture({
-    size: [image.width, image.height],
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-  })
-  device.queue.copyExternalImageToTexture({ source: image }, { texture }, [image.width, image.height])
-  return texture
 }
 
 async function init() {
@@ -218,8 +112,7 @@ async function init() {
     entries: [
       { binding: 0, visibility: COMPUTE | FRAGMENT, buffer: {} },
       { binding: 1, visibility: COMPUTE | FRAGMENT, sampler: {} },
-      { binding: 2, visibility: COMPUTE | FRAGMENT, texture: {} },
-      { binding: 3, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
+      { binding: 2, visibility: COMPUTE | FRAGMENT, texture: { viewDimension: '3d' } },
     ],
   })
   const touchLayout = device.createBindGroupLayout({
@@ -267,7 +160,7 @@ async function init() {
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
-  const sceneBuffer = device.createBuffer({ size: 112, usage: UNIFORM | COPY_DST })
+  const sceneBuffer = device.createBuffer({ size: 80, usage: UNIFORM | COPY_DST })
   const paramsBuffer = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST })
   const touchBuffer = device.createBuffer({ size: 16, usage: STORAGE })
   const cells = RIPPLES_SIZE.reduce((a, b) => a * b)
@@ -281,13 +174,7 @@ async function init() {
         resource: resource instanceof GPUBuffer ? { buffer: resource } : resource,
       })),
     })
-  const sceneGroup = bind(
-    sceneLayout,
-    sceneBuffer,
-    sampler,
-    createLabel(device).createView(),
-    ripplesTexture.createView(),
-  )
+  const sceneGroup = bind(sceneLayout, sceneBuffer, sampler, ripplesTexture.createView())
   const touchGroup = bind(touchLayout, touchBuffer)
   const paramsGroup = bind(paramsLayout, paramsBuffer, touchBuffer)
   // indexed by which of the two buffers holds the current heights
@@ -340,19 +227,15 @@ async function init() {
     for (const tween of Object.values(state)) tween.update(delta)
     updateOrbit(delta)
     time += delta * state.speed.value
-    lenis.raf(now)
 
-    const latex = pour(lenis.progress)
-    const camera = getCamera(latex)
+    const camera = getCamera()
     // prettier-ignore
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...camera.position, time,
       ...camera.right, state.frequency.value,
       ...camera.up, state.amplitude.value,
       ...camera.forward, camera.pixel,
-      ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), latex.height, latex.size,
-      latex.top, latex.bottom, latex.radius, latex.fill,
-      latex.pouring, latex.cap, brokenLamp(now / 1000), 0,
+      ...(pointer.active ? [pointer.x, pointer.y] : [9, 9]), 0, 0,
     ]))
 
     new Float32Array(params).set([...rippleCoefficients(state.viscosity.value), RIPPLE_SPEED ** 2], 8)
