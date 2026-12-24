@@ -50,8 +50,8 @@ const state = {
   exploded: false,
 }
 
-// Where Pursuit changes, for dropped files. The pen cut later, at 18 and 35.5 seconds.
-const ORIGINAL_CUES = { closeUp: 16.7, explosion: 33.65 }
+// Where they were in 2019, for the original track
+const ORIGINAL_CUES = { closeUp: 18, explosion: 35.5 }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 let sound
