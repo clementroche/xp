@@ -99,12 +99,15 @@ async function toggle() {
 // Where dropped files are kept. An embedded page may not be allowed to use it.
 const openCache = async () => caches.open('pursuit')
 
-// The last file dropped on the page, or the track of the experiment.
+// The last file dropped on the page, else the original track, else the track of the experiment. The
+// original is not in the repository: it only plays where original.m4a was put next to this file.
 async function loadTrack() {
   const dropped = await openCache()
     .then((cache) => cache.match('./dropped'))
     .catch(() => null)
   if (dropped) return { response: dropped, cues: ORIGINAL_CUES }
+  const original = await fetch(new URL('./original.m4a', import.meta.url)).catch(() => null)
+  if (original?.ok) return { response: original, cues: ORIGINAL_CUES }
   return { response: await fetch(new URL('./track.mp3', import.meta.url)), cues: CUES }
 }
 
