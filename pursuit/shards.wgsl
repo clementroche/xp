@@ -1,4 +1,4 @@
-// Each shard jumps to a random place around the statue, then drifts and tumbles in noise. On
+// Each shard flies off, then is pulled back to the centre, where it drifts and tumbles in noise. On
 // every beat, all of them burst out and leap to another place in the noise.
 
 struct Params {
@@ -19,6 +19,7 @@ struct Shard {
 @group(0) @binding(2) var<storage, read_write> shards: array<Shard>;
 
 const TAU = 6.283185307179586;
+const CENTRE = vec3f(0.0, 0.8, 0.0);
 
 fn hash(p: vec3f) -> vec3f {
   var q = vec3u(vec3i(p)) * vec3u(1597334673u, 3812015801u, 2798796415u);
@@ -65,15 +66,17 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
   let t = params.time;
   let leap = t + params.beats * 0.7;
   let drift = vec3f(
-    noise(vec3f(leap, home.yz * 0.5)),
-    noise(vec3f(home.x * 0.5, leap, home.z * 0.5)),
-    noise(vec3f(home.xy * 0.5, leap)),
+    noise(vec3f(leap, home.yz * 2.5)),
+    noise(vec3f(home.x * 2.5, leap, home.z * 2.5)),
+    noise(vec3f(home.xy * 2.5, leap)),
   );
-  let burst = 1.0 + params.pulse * (0.4 + 1.2 * fract(random.x * 7.0));
+  // Pulled together at the centre of the statue, away from it on a beat
+  let reach = 0.25 + 0.55 * fract(random.x * 13.0) + params.pulse * (0.4 + 0.8 * fract(random.x * 7.0));
+  let goal = CENTRE + home * reach + drift * 0.35 - pivots[i].xyz;
   var offset = shards[i].offset;
   if (all(offset == vec3f(0.0))) {
-    offset = home;
+    offset = home * 1.3;
   }
-  shards[i].offset = mix(offset, (home + drift) * burst, params.easing);
+  shards[i].offset = mix(offset, goal, params.easing);
   shards[i].angle = 5.0 * noise(home * 0.5 + vec3f(t, 0.0, 17.0));
 }

@@ -44,6 +44,8 @@ fn tumble(v: vec3f, a: f32) -> vec3f {
   return rotateX(rotateY(rotateZ(v, a), a), a);
 }
 
+const SHARD_SIZE = 0.6; // they shrink as they fly off, to fit together at the centre
+
 @vertex
 fn vertex(
   @location(0) position: vec3f,
@@ -53,7 +55,8 @@ fn vertex(
 ) -> Varyings {
   let shard = shards[u32(id)];
   let pivot = pivots[u32(id)].xyz;
-  let local = tumble(position - pivot, shard.angle) + pivot + shard.offset;
+  let size = mix(1.0, SHARD_SIZE, scene.exploded);
+  let local = tumble((position - pivot) * size, shard.angle) + pivot + shard.offset;
   let world = rotateY(local, scene.angle) * scene.scale + scene.position;
 
   var out: Varyings;
