@@ -13,6 +13,7 @@ override HORIZONTAL = true;
 
 const BLOOM = 0.75;
 const SHIFT = 1.0 / 40.0;
+const KNEE = 0.7;
 
 struct Varyings {
   @builtin(position) clip: vec4f,
@@ -54,10 +55,13 @@ fn composite(in: Varyings) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(source));
   let direction = in.uv - 0.5;
   let shift = 0.7 * length(direction) * direction * size * SHIFT;
-  return vec4f(
+  let color = vec3f(
     image(in.uv - shift / size.x).r,
     image(in.uv).g,
     image(in.uv + shift / size.y).b,
-    1.0,
   );
+  // The glow on top of a highlight would clip to a flat yellow
+  let peak = max(max(color.r, color.g), max(color.b, 1e-4));
+  let limited = KNEE + (1.0 - KNEE) * (1.0 - exp((KNEE - peak) / (1.0 - KNEE)));
+  return vec4f(color * select(1.0, limited / peak, peak > KNEE), 1.0);
 }

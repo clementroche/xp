@@ -1,7 +1,7 @@
 {
   "asset": {
     "version": "2.0",
-    "copyright": "CC BY 4.0, Satyr And Nymph Statue by artfletch, https://sketchfab.com/3d-models/satyr-and-nymph-statue-10a13a5defbe4873a9ce677b6d33c7f2, converted: meshes merged, texture removed"
+    "copyright": "CC BY 4.0, Satyr And Nymph Statue by artfletch, https://sketchfab.com/3d-models/satyr-and-nymph-statue-10a13a5defbe4873a9ce677b6d33c7f2, converted: meshes merged, texture removed, occlusion added"
   },
   "scene": 0,
   "scenes": [
@@ -23,7 +23,8 @@
         {
           "attributes": {
             "POSITION": 0,
-            "NORMAL": 1
+            "NORMAL": 1,
+            "_OCCLUSION": 3
           },
           "indices": 2
         }
@@ -58,6 +59,13 @@
       "componentType": 5123,
       "count": 299916,
       "type": "SCALAR"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5121,
+      "normalized": true,
+      "count": 50346,
+      "type": "SCALAR"
     }
   ],
   "bufferViews": [
@@ -78,11 +86,18 @@
       "byteOffset": 1208304,
       "byteLength": 599832,
       "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1808136,
+      "byteLength": 201384,
+      "byteStride": 4,
+      "target": 34962
     }
   ],
   "buffers": [
     {
-      "byteLength": 1808136,
+      "byteLength": 2009520,
       "uri": "statue.bin"
     }
   ]
