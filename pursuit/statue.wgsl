@@ -18,14 +18,11 @@ struct Shard {
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read> pivots: array<vec4f>;
 @group(0) @binding(2) var<storage, read> shards: array<Shard>;
-@group(0) @binding(3) var relief: texture_2d<f32>;
-@group(0) @binding(4) var reliefSampler: sampler;
 
 struct Varyings {
   @builtin(position) clip: vec4f,
   @location(0) world: vec3f,
   @location(1) normal: vec3f,
-  @location(2) uv: vec2f,
 }
 
 fn rotateX(v: vec3f, a: f32) -> vec3f {
@@ -48,8 +45,7 @@ fn tumble(v: vec3f, a: f32) -> vec3f {
 fn vertex(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
-  @location(2) uv: vec2f,
-  @location(3) id: f32,
+  @location(2) id: f32,
 ) -> Varyings {
   let shard = shards[u32(id)];
   let pivot = pivots[u32(id)].xyz;
@@ -60,7 +56,6 @@ fn vertex(
   out.clip = scene.viewProjection * vec4f(world, 1.0);
   out.world = world;
   out.normal = rotateY(tumble(normal, shard.angle), scene.angle);
-  out.uv = uv;
   return out;
 }
 
@@ -93,21 +88,7 @@ fn shade(n: vec3f, v: vec3f, toLight: vec3f, alpha: f32, decay: f32) -> vec3f {
 
 @fragment
 fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  // Tangents from the derivatives of the uv, so shards don't need to carry them
-  let dp1 = dpdx(in.world);
-  let dp2 = dpdy(in.world);
-  let duv1 = dpdx(in.uv);
-  let duv2 = dpdy(in.uv);
-  let bump = textureSample(relief, reliefSampler, in.uv).xyz * 2.0 - 1.0;
-
   var n = normalize(in.normal);
-  let p1 = cross(n, dp1);
-  let p2 = cross(dp2, n);
-  // glTF has v going down and the green of the map going up
-  let t = p2 * duv1.x + p1 * duv2.x;
-  let b = -(p2 * duv1.y + p1 * duv2.y);
-  let size = sqrt(max(max(dot(t, t), dot(b, b)), 1e-20));
-  n = normalize((t * bump.x + b * bump.y) / size + n * bump.z);
   if (!front) {
     n = -n;
   }

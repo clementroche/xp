@@ -3,7 +3,7 @@
 const COMPONENTS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }
 const ARRAYS = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }
 
-export const FLOATS_PER_VERTEX = 9 // position, normal, uv, shard
+export const FLOATS_PER_VERTEX = 7 // position, normal, shard
 
 async function load(url) {
   const response = await fetch(url)
@@ -45,7 +45,6 @@ export async function loadStatue(url, { height, bottom, shards }) {
   const primitive = gltf.meshes[0].primitives[0]
   const positions = read(primitive.attributes.POSITION)
   const normals = read(primitive.attributes.NORMAL)
-  const uvs = read(primitive.attributes.TEXCOORD_0)
   const indices = read(primitive.indices)
 
   const min = [Infinity, Infinity, Infinity]
@@ -87,7 +86,7 @@ export async function loadStatue(url, { height, bottom, shards }) {
     for (let corner = t * 3; corner < t * 3 + 3; corner++) {
       const i = indices[corner]
       vertices.set(
-        [...place(i), ...normals.subarray(i * 3, i * 3 + 3), uvs[i * 2], uvs[i * 2 + 1], shard],
+        [...place(i), ...normals.subarray(i * 3, i * 3 + 3), shard],
         corner * FLOATS_PER_VERTEX,
       )
     }
@@ -98,12 +97,5 @@ export async function loadStatue(url, { height, bottom, shards }) {
     pivots[s * 4 + 3] = random()
   }
 
-  // Gold has no colour or roughness map, only the relief of the stone is kept
-  const { index } = gltf.materials[primitive.material].normalTexture
-  const { uri } = gltf.images[gltf.textures[index].source]
-  const relief = await createImageBitmap(await (await load(new URL(uri, url))).blob(), {
-    colorSpaceConversion: 'none',
-  })
-
-  return { vertices, pivots, relief }
+  return { vertices, pivots }
 }

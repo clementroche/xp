@@ -2,8 +2,8 @@
 
 const BAR = (60 / 109) * 4 // seconds, at the 109 bpm of the track
 
-// When the camera moves in on the face, and when the statue explodes
-export const CUES = { closeUp: BAR * 8, explosion: BAR * 16 }
+// When the camera cuts to the face, when it pulls back, and when the statue explodes
+export const CUES = { closeUp: BAR * 8, pullBack: BAR * 16 - 0.5, explosion: BAR * 16 }
 
 export class Sound {
   constructor(volume) {
@@ -33,14 +33,15 @@ export class Sound {
   }
 
   get ended() {
-    return this.time >= this.buffer.duration - this.start
+    return this.time >= (this.buffer.duration - this.start) / this.rate
   }
 
-  // `start` crops the beginning, times are counted from there.
-  setTrack(buffer, start = 0) {
+  // `start` crops the beginning, times are counted from there. `rate` is the speed.
+  setTrack(buffer, { start = 0, rate = 1 }) {
     this.pause()
     this.buffer = buffer
-    this.start = start < buffer.duration ? start : 0
+    this.start = start
+    this.rate = rate
     this.position = 0
   }
 
@@ -48,8 +49,9 @@ export class Sound {
     this.context.resume()
     this.source = this.context.createBufferSource()
     this.source.buffer = this.buffer
+    this.source.playbackRate.value = this.rate
     this.source.connect(this.analyser)
-    this.source.start(0, this.start + this.position)
+    this.source.start(0, this.start + this.position * this.rate)
     this.startedAt = this.context.currentTime - this.position
   }
 

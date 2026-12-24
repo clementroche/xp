@@ -17,6 +17,7 @@ export class Tween {
     this.duration = duration
     this.ease = ease
     this.elapsed = 0
+    if (!duration) this.value = target
   }
 
   update(delta) {

@@ -1,13 +1,11 @@
 {
   "asset": {
-    "generator": "Khronos glTF Blender I/O v5.3.43",
     "version": "2.0",
-    "copyright": "CC0, Marble Bust 01 by Rico Cilliers, https://polyhaven.com/a/marble_bust_01"
+    "copyright": "CC BY 4.0, Satyr And Nymph Statue by artfletch, https://sketchfab.com/3d-models/satyr-and-nymph-statue-10a13a5defbe4873a9ce677b6d33c7f2, converted: meshes merged, texture removed"
   },
   "scene": 0,
   "scenes": [
     {
-      "name": "Scene",
       "nodes": [
         0
       ]
@@ -16,26 +14,18 @@
   "nodes": [
     {
       "mesh": 0,
-      "name": "marble_bust_01",
-      "translation": [
-        0,
-        0.028335653245449066,
-        0
-      ]
+      "name": "satyr_and_nymph"
     }
   ],
   "meshes": [
     {
-      "name": "marble_bust_01",
       "primitives": [
         {
           "attributes": {
             "POSITION": 0,
-            "NORMAL": 1,
-            "TEXCOORD_0": 2
+            "NORMAL": 1
           },
-          "indices": 3,
-          "material": 0
+          "indices": 2
         }
       ]
     }
@@ -44,85 +34,56 @@
     {
       "bufferView": 0,
       "componentType": 5126,
-      "count": 9746,
-      "max": [
-        0.14886942505836487,
-        0.48668384552001953,
-        0.1551172435283661
-      ],
+      "count": 50346,
+      "type": "VEC3",
       "min": [
-        -0.12288019061088562,
-        -0.028259359300136566,
-        -0.1445964276790619
+        -4.651892185211182,
+        0.06746099889278412,
+        -6.535761833190918
       ],
-      "type": "VEC3"
+      "max": [
+        4.360074996948242,
+        14.792682647705078,
+        6.985785007476807
+      ]
     },
     {
       "bufferView": 1,
       "componentType": 5126,
-      "count": 9746,
+      "count": 50346,
       "type": "VEC3"
     },
     {
       "bufferView": 2,
-      "componentType": 5126,
-      "count": 9746,
-      "type": "VEC2"
-    },
-    {
-      "bufferView": 3,
       "componentType": 5123,
-      "count": 52368,
+      "count": 299916,
       "type": "SCALAR"
     }
   ],
   "bufferViews": [
     {
       "buffer": 0,
-      "byteLength": 116952,
       "byteOffset": 0,
+      "byteLength": 604152,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 116952,
-      "byteOffset": 116952,
+      "byteOffset": 604152,
+      "byteLength": 604152,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 77968,
-      "byteOffset": 233904,
-      "target": 34962
-    },
-    {
-      "buffer": 0,
-      "byteLength": 104736,
-      "byteOffset": 311872,
+      "byteOffset": 1208304,
+      "byteLength": 599832,
       "target": 34963
     }
   ],
   "buffers": [
     {
-      "byteLength": 416608,
+      "byteLength": 1808136,
       "uri": "statue.bin"
-    }
-  ],
-  "materials": [
-    {
-      "normalTexture": {
-        "index": 0
-      }
-    }
-  ],
-  "textures": [
-    {
-      "source": 0
-    }
-  ],
-  "images": [
-    {
-      "uri": "relief.jpg"
     }
   ]
 }

@@ -16,19 +16,33 @@ const FAR = 100
 const STATUE = { url: './statue/statue.gltf', height: 3, bottom: -0.7, shards: SHARDS }
 const REST = { scale: 3, position: [0, 0, 0] }
 const KICK = { scale: 8, position: [3, -10, -3] }
-const FRONT = radians(45) // the statue looks at the camera
-const CLOSE_UP = radians(-5) // where the close-up starts, to turn from one cheek to the other
+const FRONT = radians(-20) // before the music, the nymph looks at the camera
+const BACK = radians(-150) // then the statue starts from behind, and shows her face in the close-up
 
-const FACE = { position: [5, 4, 5], target: [0, 4, 0] }
-const LARGE = { position: [14.5, 0, 14.5], target: [0, 2, 0] }
+const FACE = { position: [5.8, 5.2, 4.2], target: [0.8, 5.2, -0.8] } // off-centre, like her head
+const LARGE = { position: [18, 0, 18], target: [0, 2.4, 0] }
 
 const LIGHT_RADIUS = 20
-const LIGHT_SPEED = 1 // radians per second
+const LIGHT_SPEED = 0.915 // radians per second
+const LIGHT_START = -1.65
 const TURN_SPEED = 0.1
 
 const FRAME = 1 / 60 // the kick detector was tuned for 60 steps per second
 const KICK_HERTZ = 8180
 const EASING = 0.1 // of the shards, per step
+
+// The timing of the original, measured on a recording of 2019. The file in use is a bit faster than the
+// track was then, hence the rate. Everything else is in seconds from the start of the music.
+const ORIGINAL = {
+  duration: 174.4, // of the file, to recognise it
+  start: 16.35,
+  rate: 1 / 1.048,
+  closeUp: 17.82,
+  pullBack: 34.86,
+  explosion: 35.36,
+  beat: { first: 1.89, every: 1.1015, fills: [0.42, 0.72, 10.49, 10.59] },
+}
+const FLASH = 0.05
 
 const easeOutQuart = (t) => 1 - (1 - t) ** 4
 const canvas = document.querySelector('canvas')
@@ -47,11 +61,9 @@ const state = {
   light: [LIGHT_RADIUS, 10, LIGHT_RADIUS],
   kick: false,
   closeUp: false,
+  pulledBack: false,
   exploded: false,
 }
-
-// The original track as it was in 2019: without its first 18 seconds, and the cuts counted from there
-const ORIGINAL_CUES = { start: 18, closeUp: 18, explosion: 35.5 }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 let sound
@@ -66,9 +78,14 @@ function moveCamera({ position, target }, duration) {
 
 function restart() {
   state.time = 0
-  state.angle = FRONT
-  state.closeUp = state.exploded = state.kick = false
-  moveCamera(LARGE, 3)
+  state.angle = BACK
+  state.closeUp = state.pulledBack = state.exploded = state.kick = false
+  moveCamera(LARGE, 0)
+}
+
+function setTrack(buffer) {
+  cues = Math.abs(buffer.duration - ORIGINAL.duration) < 0.5 ? ORIGINAL : CUES
+  sound.setTrack(buffer, cues)
 }
 
 function updateButton() {
@@ -79,15 +96,12 @@ function updateButton() {
 async function toggle() {
   if (!rehearsal) {
     sound = new Sound(volume.valueAsNumber)
-    moveCamera(LARGE, 3)
-    rehearsal = firstTrack.then(async (first) => {
-      const track = await sound.context.decodeAudioData(await first.response.arrayBuffer())
-      cues = first.cues
-      sound.setTrack(track, cues.start)
-    })
+    rehearsal = firstTrack.then(async (response) =>
+      setTrack(await sound.context.decodeAudioData(await response.arrayBuffer())),
+    )
     await rehearsal
     state.started = true
-    state.time = 0
+    restart()
     sound.play()
   } else if (state.started) {
     if (sound.playing) sound.pause()
@@ -105,10 +119,9 @@ async function loadTrack() {
   const dropped = await openCache()
     .then((cache) => cache.match('./dropped'))
     .catch(() => null)
-  if (dropped) return { response: dropped, cues: ORIGINAL_CUES }
+  if (dropped) return dropped
   const original = await fetch(new URL('./original.m4a', import.meta.url)).catch(() => null)
-  if (original?.ok) return { response: original, cues: ORIGINAL_CUES }
-  return { response: await fetch(new URL('./track.mp3', import.meta.url)), cues: CUES }
+  return original?.ok ? original : fetch(new URL('./track.mp3', import.meta.url))
 }
 
 // Drop an audio file on the page to play it instead, now and on the next visits. It stays in this
@@ -126,8 +139,7 @@ async function onDrop(event) {
   openCache()
     .then((cache) => cache.put('./dropped', new Response(file)))
     .catch(console.warn)
-  cues = ORIGINAL_CUES
-  sound.setTrack(track, cues.start)
+  setTrack(track)
   state.started = true
   restart()
   sound.play()
@@ -145,25 +157,33 @@ function onPointerMove(event) {
   ]
 }
 
+function isFlashing({ first, every, fills }, time) {
+  const since = [(time - first) % every, ...fills.map((fill) => time - fill)]
+  return since.some((elapsed) => elapsed >= 0 && elapsed < FLASH)
+}
+
 function listen(steps) {
   for (let i = 0; i < steps; i++) {
-    state.kick = detector.update(sound.getLevel(KICK_HERTZ))
-    if (state.kick) state.light[1] = Math.random() * 20 - 10
+    const wasKick = state.kick
+    state.kick = cues.beat
+      ? isFlashing(cues.beat, sound.time)
+      : detector.update(sound.getLevel(KICK_HERTZ))
+    if (state.kick && !(cues.beat && wasKick)) state.light[1] = Math.random() * 20 - 10
   }
   if (sound.ended) {
-    sound.setTrack(sound.buffer, cues.start)
+    setTrack(sound.buffer)
     restart()
     sound.play()
   }
   if (!state.closeUp && sound.time > cues.closeUp) {
     state.closeUp = true
-    state.angle = CLOSE_UP
-    moveCamera(FACE, 0.5)
+    moveCamera(FACE, 0)
   }
-  if (!state.exploded && sound.time > cues.explosion) {
-    state.exploded = true
+  if (!state.pulledBack && sound.time > cues.pullBack) {
+    state.pulledBack = true
     moveCamera(LARGE, 0.5)
   }
+  if (sound.time > cues.explosion) state.exploded = true
 }
 
 const subtract = (a, b) => a.map((v, i) => v - b[i])
@@ -183,12 +203,7 @@ function viewProjection(position, target) {
   const aspect = canvas.width / canvas.height
   const f = Math.min(1, aspect * 1.25) / Math.tan(FOV / 2)
   const depth = FAR / (NEAR - FAR)
-  const row = (axis) => [
-    (f / aspect) * right[axis],
-    f * up[axis],
-    depth * back[axis],
-    -back[axis],
-  ]
+  const row = (axis) => [(f / aspect) * right[axis], f * up[axis], depth * back[axis], -back[axis]]
   const distance = dot(back, position)
   return [
     ...row(0),
@@ -246,8 +261,6 @@ async function init() {
       { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
       { binding: 1, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
       { binding: 2, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
-      { binding: 3, visibility: FRAGMENT, texture: {} },
-      { binding: 4, visibility: FRAGMENT, sampler: {} },
     ],
   })
   const layout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
@@ -263,46 +276,34 @@ async function init() {
         targets: [{ format: HDR }],
       },
     })
-  const [statuePipeline, shardsPipeline, compositePipeline, reliefPipeline, ...blurPipelines] =
-    await Promise.all([
-      device.createRenderPipelineAsync({
-        layout: layout(sceneLayout),
-        vertex: {
-          module: statueModule,
-          buffers: [
-            {
-              arrayStride: FLOATS_PER_VERTEX * 4,
-              attributes: [
-                { shaderLocation: 0, offset: 0, format: 'float32x3' },
-                { shaderLocation: 1, offset: 12, format: 'float32x3' },
-                { shaderLocation: 2, offset: 24, format: 'float32x2' },
-                { shaderLocation: 3, offset: 32, format: 'float32' },
-              ],
-            },
-          ],
-        },
-        fragment: { module: statueModule, targets: [{ format: HDR }] },
-        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-        multisample: { count: SAMPLES },
-      }),
-      device.createComputePipelineAsync({ layout: 'auto', compute: { module: shardsModule } }),
-      device.createRenderPipelineAsync({
-        layout: layout(samplerLayout, sourceLayout, bloomLayout),
-        vertex: { module: postModule },
-        fragment: { module: postModule, entryPoint: 'composite', targets: [{ format }] },
-      }),
-      device.createRenderPipelineAsync({
-        layout: layout(samplerLayout, sourceLayout),
-        vertex: { module: postModule },
-        fragment: {
-          module: postModule,
-          entryPoint: 'blur',
-          constants: { RADIUS: 1 }, // a plain copy, each mip averages the one above
-          targets: [{ format: 'rgba8unorm' }],
-        },
-      }),
-      ...BLOOM_RADII.flatMap((radius) => [createBlur(radius, true), createBlur(radius, false)]),
-    ])
+  const [statuePipeline, shardsPipeline, compositePipeline, ...blurPipelines] = await Promise.all([
+    device.createRenderPipelineAsync({
+      layout: layout(sceneLayout),
+      vertex: {
+        module: statueModule,
+        buffers: [
+          {
+            arrayStride: FLOATS_PER_VERTEX * 4,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x3' },
+              { shaderLocation: 1, offset: 12, format: 'float32x3' },
+              { shaderLocation: 2, offset: 24, format: 'float32' },
+            ],
+          },
+        ],
+      },
+      fragment: { module: statueModule, targets: [{ format: HDR }] },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      multisample: { count: SAMPLES },
+    }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: shardsModule } }),
+    device.createRenderPipelineAsync({
+      layout: layout(samplerLayout, sourceLayout, bloomLayout),
+      vertex: { module: postModule },
+      fragment: { module: postModule, entryPoint: 'composite', targets: [{ format }] },
+    }),
+    ...BLOOM_RADII.flatMap((radius) => [createBlur(radius, true), createBlur(radius, false)]),
+  ])
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
   const { RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage
@@ -339,41 +340,7 @@ async function init() {
     pass.end()
   }
 
-  function createRelief(image) {
-    const { width, height } = image
-    const mipLevelCount = Math.floor(Math.log2(Math.max(width, height))) + 1
-    const texture = device.createTexture({
-      size: [width, height],
-      mipLevelCount,
-      format: 'rgba8unorm',
-      usage: TEXTURE_BINDING | RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
-    })
-    device.queue.copyExternalImageToTexture({ source: image }, { texture }, [width, height])
-    const encoder = device.createCommandEncoder()
-    for (let level = 1; level < mipLevelCount; level++) {
-      const view = (baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })
-      drawFullscreen(encoder, reliefPipeline, view(level), bind(sourceLayout, view(level - 1)))
-    }
-    device.queue.submit([encoder.finish()])
-    return texture.createView()
-  }
-
-  const reliefSampler = device.createSampler({
-    addressModeU: 'repeat',
-    addressModeV: 'repeat',
-    magFilter: 'linear',
-    minFilter: 'linear',
-    mipmapFilter: 'linear',
-    maxAnisotropy: 8,
-  })
-  const sceneGroup = bind(
-    sceneLayout,
-    sceneBuffer,
-    pivotsBuffer,
-    shardsBuffer,
-    createRelief(statue.relief),
-    reliefSampler,
-  )
+  const sceneGroup = bind(sceneLayout, sceneBuffer, pivotsBuffer, shardsBuffer)
   const shardsGroup = bind(
     shardsPipeline.getBindGroupLayout(0),
     paramsBuffer,
@@ -446,14 +413,17 @@ async function init() {
       const steps = Math.floor((pending += delta / FRAME))
       pending -= steps
       listen(steps)
-      const angle = state.time * LIGHT_SPEED
+      const angle = LIGHT_START + state.time * LIGHT_SPEED
       state.light[0] = Math.cos(angle) * LIGHT_RADIUS
       state.light[2] = Math.sin(angle) * LIGHT_RADIUS
     }
 
     // Floats a little until the music starts
-    const float = [1.3, 1.7, 1.1].map((speed, i) => Math.sin(state.time * speed * 0.35 + i * 2) * 0.15)
-    const pose = state.kick ? KICK : { ...REST, position: state.started ? REST.position : float }
+    const float = [1.3, 1.7, 1.1].map(
+      (speed, i) => Math.sin(state.time * speed * 0.35 + i * 2) * 0.15,
+    )
+    const flash = state.kick && !state.exploded
+    const pose = flash ? KICK : { ...REST, position: state.started ? REST.position : float }
     const eye = camera.position.map((tween) => tween.value)
     const target = camera.target.map((tween) => tween.value)
     // prettier-ignore
