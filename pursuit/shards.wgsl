@@ -1,9 +1,12 @@
-// Each shard jumps to a random place around the statue, then drifts and tumbles in noise.
+// Each shard jumps to a random place around the statue, then drifts and tumbles in noise. On
+// every beat, all of them burst out and leap to another place in the noise.
 
 struct Params {
   time: f32,
   easing: f32,
   exploded: f32,
+  pulse: f32,
+  beats: f32,
 }
 
 struct Shard {
@@ -60,15 +63,17 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
   let home = vec3f(sqrt(1.0 - z * z) * vec2f(cos(random.x * TAU), sin(random.x * TAU)), z);
 
   let t = params.time;
+  let leap = t + params.beats * 0.7;
   let drift = vec3f(
-    noise(vec3f(t, home.yz * 0.5)),
-    noise(vec3f(home.x * 0.5, t, home.z * 0.5)),
-    noise(vec3f(home.xy * 0.5, t)),
+    noise(vec3f(leap, home.yz * 0.5)),
+    noise(vec3f(home.x * 0.5, leap, home.z * 0.5)),
+    noise(vec3f(home.xy * 0.5, leap)),
   );
+  let burst = 1.0 + params.pulse * (0.4 + 1.2 * fract(random.x * 7.0));
   var offset = shards[i].offset;
   if (all(offset == vec3f(0.0))) {
     offset = home;
   }
-  shards[i].offset = mix(offset, home + drift, params.easing);
+  shards[i].offset = mix(offset, (home + drift) * burst, params.easing);
   shards[i].angle = 5.0 * noise(home * 0.5 + vec3f(t, 0.0, 17.0));
 }

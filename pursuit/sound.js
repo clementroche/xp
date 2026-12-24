@@ -2,8 +2,8 @@
 
 const BAR = (60 / 109) * 4 // seconds, at the 109 bpm of the track
 
-// When the camera cuts to the face, when it pulls back, and when the statue explodes
-export const CUES = { closeUp: BAR * 8, pullBack: BAR * 16 - 0.5, explosion: BAR * 16 }
+// When the camera cuts to the face, and when the statue explodes
+export const CUES = { closeUp: BAR * 8, explosion: BAR * 16 }
 
 export class Sound {
   constructor(volume) {

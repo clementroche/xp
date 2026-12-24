@@ -20,6 +20,7 @@ const FRONT = radians(-20) // before the music, the nymph looks at the camera
 const BACK = radians(-150) // then the statue starts from behind, and shows her face in the close-up
 
 const FACE = { position: [5.8, 5.2, 4.2], target: [0.8, 5.2, -0.8] } // off-centre, like her head
+const BLAST = { position: [6, 2.4, 6], target: [0, 2.4, 0] } // as close, but on the middle of the statue
 const LARGE = { position: [18, 0, 18], target: [0, 2.4, 0] }
 
 const LIGHT_RADIUS = 20
@@ -30,6 +31,8 @@ const TURN_SPEED = 0.1
 const FRAME = 1 / 60 // the kick detector was tuned for 60 steps per second
 const KICK_HERTZ = 8180
 const EASING = 0.1 // of the shards, per step
+const EASING_ON_BEAT = 0.35
+const BEAT_FADE = 5 // per second
 
 // The original as it was in 2019, measured on a recording: the edit of the track, then the cuts and
 // the flashes, in seconds from the start of the music.
@@ -40,7 +43,6 @@ const ORIGINAL = {
     [34.024, Infinity],
   ],
   closeUp: 17.82,
-  pullBack: 34.86,
   explosion: 35.36,
   beat: { first: 1.89, every: 1.101, fills: [0.42, 0.72, 10.49, 10.59] },
 }
@@ -63,8 +65,9 @@ const state = {
   light: [LIGHT_RADIUS, 10, LIGHT_RADIUS],
   kick: false,
   closeUp: false,
-  pulledBack: false,
   exploded: false,
+  beats: 0, // since the explosion
+  pulse: 0, // 1 on a beat, then fades
 }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
@@ -81,7 +84,8 @@ function moveCamera({ position, target }, duration) {
 function restart() {
   state.time = 0
   state.angle = BACK
-  state.closeUp = state.pulledBack = state.exploded = state.kick = false
+  state.beats = state.pulse = 0
+  state.closeUp = state.exploded = state.kick = false
   moveCamera(LARGE, 0)
 }
 
@@ -171,6 +175,10 @@ function listen(steps) {
       ? isFlashing(cues.beat, sound.time)
       : detector.update(sound.getLevel(KICK_HERTZ))
     if (state.kick && !(cues.beat && wasKick)) state.light[1] = Math.random() * 20 - 10
+    if (state.exploded && state.kick && !wasKick) {
+      state.beats++
+      state.pulse = 1
+    }
   }
   if (sound.ended) {
     sound.stop()
@@ -181,11 +189,10 @@ function listen(steps) {
     state.closeUp = true
     moveCamera(FACE, 0)
   }
-  if (!state.pulledBack && sound.time > cues.pullBack) {
-    state.pulledBack = true
-    moveCamera(LARGE, 0.5)
+  if (!state.exploded && sound.time > cues.explosion) {
+    state.exploded = true
+    moveCamera(BLAST, 0)
   }
-  if (sound.time > cues.explosion) state.exploded = true
 }
 
 const subtract = (a, b) => a.map((v, i) => v - b[i])
@@ -319,7 +326,7 @@ async function init() {
   const pivotsBuffer = upload(statue.pivots, STORAGE)
   const shardsBuffer = device.createBuffer({ size: SHARDS * 16, usage: STORAGE })
   const sceneBuffer = device.createBuffer({ size: 112, usage: UNIFORM | COPY_DST })
-  const paramsBuffer = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST })
+  const paramsBuffer = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST })
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
   const bind = (layout, ...resources) =>
@@ -416,6 +423,7 @@ async function init() {
       const steps = Math.floor((pending += delta / FRAME))
       pending -= steps
       listen(steps)
+      state.pulse *= Math.exp(-delta * BEAT_FADE)
       const angle = LIGHT_START + state.time * LIGHT_SPEED
       state.light[0] = Math.cos(angle) * LIGHT_RADIUS
       state.light[2] = Math.sin(angle) * LIGHT_RADIUS
@@ -436,12 +444,14 @@ async function init() {
       ...pose.position, state.angle,
       ...state.light, Number(state.exploded),
     ]))
+    const easing = EASING + (EASING_ON_BEAT - EASING) * state.pulse
     // prettier-ignore
     device.queue.writeBuffer(paramsBuffer, 0, new Float32Array([
       state.time * TURN_SPEED,
-      running ? 1 - (1 - EASING) ** (delta / FRAME) : 0,
+      running ? 1 - (1 - easing) ** (delta / FRAME) : 0,
       Number(state.exploded),
-      0,
+      state.pulse,
+      state.beats, 0, 0, 0,
     ]))
 
     const encoder = device.createCommandEncoder()
