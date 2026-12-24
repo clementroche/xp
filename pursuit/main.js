@@ -16,7 +16,7 @@ const FAR = 100
 const STATUE = { url: './statue/statue.gltf', height: 3, bottom: -0.7, shards: SHARDS }
 const REST = { scale: 3, position: [0, 0, 0] }
 const KICK = { scale: 8, position: [3, -10, -3] }
-const BACK = radians(-150) // the statue starts from behind, and shows her face in the close-up
+const POSE = radians(-50) // the front of the statue: before the music, at its start and at the close-up
 
 const FACE = { position: [5.8, 5.2, 4.2], target: [0.8, 5.2, -0.8] } // off-centre, like her head
 const BLAST = { position: [6, 2.4, 6], target: [0, 2.4, 0] } // as close, but on the middle of the statue
@@ -61,7 +61,7 @@ const camera = {
 const state = {
   started: false,
   time: 0,
-  angle: BACK,
+  angle: POSE,
   light: [0, 0, 0],
   kick: false,
   closeUp: false,
@@ -87,7 +87,7 @@ function moveCamera({ position, target }, duration) {
 
 function restart() {
   state.time = 0
-  state.angle = BACK
+  state.angle = POSE
   state.beats = state.pulse = 0
   state.closeUp = state.exploded = state.kick = false
   moveCamera(LARGE, 0)
@@ -197,6 +197,7 @@ function listen(steps) {
   }
   if (!state.closeUp && sound.time > cues.closeUp) {
     state.closeUp = true
+    state.angle = POSE
     moveCamera(FACE, 0)
   }
   if (!state.exploded && sound.time > cues.explosion) {
