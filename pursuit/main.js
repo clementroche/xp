@@ -25,6 +25,7 @@ const LARGE = { position: [18, 0, 18], target: [0, 2.4, 0] }
 const LIGHT_RADIUS = 20
 const LIGHT_SPEED = 0.915 // radians per second
 const LIGHT_START = -1.65
+const LIGHT_EASING = 4 // per second, how fast the light catches up with the pointer
 const TURN_SPEED = 0.1
 
 const FRAME = 1 / 60 // the kick detector was tuned for 60 steps per second
@@ -61,13 +62,17 @@ const state = {
   started: false,
   time: 0,
   angle: BACK,
-  light: [LIGHT_RADIUS, 10, LIGHT_RADIUS],
+  light: [0, 0, 0],
   kick: false,
   closeUp: false,
   exploded: false,
   beats: 0, // since the explosion
   pulse: 0, // 1 on a beat, then fades
 }
+
+// Around the statue, before the music: where the light is, and where the pointer wants it
+const idleLight = { angle: radians(45), height: 10 }
+const pointerLight = { ...idleLight }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 let sound
@@ -151,14 +156,20 @@ async function onDrop(event) {
   updateButton()
 }
 
-// Before the music starts, the light goes around the statue with the pointer.
+// Before the music starts, the light goes around the statue after the pointer.
 function onPointerMove(event) {
-  if (state.started) return
-  const angle = radians(45) + (0.5 - event.clientX / window.innerWidth) * 2 * Math.PI
+  pointerLight.angle = radians(45) + (0.5 - event.clientX / window.innerWidth) * 2 * Math.PI
+  pointerLight.height = (window.innerHeight / 2 - event.clientY) / 20
+}
+
+function moveIdleLight(delta) {
+  const amount = 1 - Math.exp(-delta * LIGHT_EASING)
+  idleLight.angle += (pointerLight.angle - idleLight.angle) * amount
+  idleLight.height += (pointerLight.height - idleLight.height) * amount
   state.light = [
-    Math.cos(angle) * LIGHT_RADIUS,
-    (window.innerHeight / 2 - event.clientY) / 20,
-    Math.sin(angle) * LIGHT_RADIUS,
+    Math.cos(idleLight.angle) * LIGHT_RADIUS,
+    idleLight.height,
+    Math.sin(idleLight.angle) * LIGHT_RADIUS,
   ]
 }
 
@@ -417,6 +428,7 @@ async function init() {
     for (const tween of [...camera.position, ...camera.target]) tween.update(delta)
     const running = !state.started || sound.playing
     if (running) state.time += delta
+    if (!state.started) moveIdleLight(delta)
     if (state.started && running) {
       state.angle += delta * TURN_SPEED
       const steps = Math.floor((pending += delta / FRAME))
