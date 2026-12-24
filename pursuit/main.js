@@ -50,8 +50,8 @@ const state = {
   exploded: false,
 }
 
-// Where they were in 2019, for the original track
-const ORIGINAL_CUES = { closeUp: 18, explosion: 35.5 }
+// The original track as it was in 2019: without its first 18 seconds, and the cuts counted from there
+const ORIGINAL_CUES = { start: 18, closeUp: 18, explosion: 35.5 }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 let sound
@@ -83,7 +83,7 @@ async function toggle() {
     rehearsal = firstTrack.then(async (first) => {
       const track = await sound.context.decodeAudioData(await first.response.arrayBuffer())
       cues = first.cues
-      sound.setTrack(track)
+      sound.setTrack(track, cues.start)
     })
     await rehearsal
     state.started = true
@@ -124,7 +124,7 @@ async function onDrop(event) {
     .then((cache) => cache.put('./dropped', new Response(file)))
     .catch(console.warn)
   cues = ORIGINAL_CUES
-  sound.setTrack(track)
+  sound.setTrack(track, cues.start)
   state.started = true
   restart()
   sound.play()
@@ -148,7 +148,7 @@ function listen(steps) {
     if (state.kick) state.light[1] = Math.random() * 20 - 10
   }
   if (sound.ended) {
-    sound.setTrack(sound.buffer)
+    sound.setTrack(sound.buffer, cues.start)
     restart()
     sound.play()
   }

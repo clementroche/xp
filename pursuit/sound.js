@@ -33,12 +33,14 @@ export class Sound {
   }
 
   get ended() {
-    return this.time >= this.buffer.duration
+    return this.time >= this.buffer.duration - this.start
   }
 
-  setTrack(buffer) {
+  // `start` crops the beginning, times are counted from there.
+  setTrack(buffer, start = 0) {
     this.pause()
     this.buffer = buffer
+    this.start = start < buffer.duration ? start : 0
     this.position = 0
   }
 
@@ -47,7 +49,7 @@ export class Sound {
     this.source = this.context.createBufferSource()
     this.source.buffer = this.buffer
     this.source.connect(this.analyser)
-    this.source.start(0, this.position)
+    this.source.start(0, this.start + this.position)
     this.startedAt = this.context.currentTime - this.position
   }
 
