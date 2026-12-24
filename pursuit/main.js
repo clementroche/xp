@@ -15,11 +15,12 @@ const FAR = 100
 
 const STATUE = { url: './statue/statue.gltf', height: 3, bottom: -0.7, shards: SHARDS }
 const REST = { scale: 3, position: [0, 0, 0] }
-const KICK = { scale: 8, position: [5, -10, -5] }
-const TURN = radians(135) // the angle of the statue before it starts turning
+const KICK = { scale: 8, position: [3, -10, -3] }
+const FRONT = radians(45) // the statue looks at the camera
+const CLOSE_UP = radians(-5) // where the close-up starts, to turn from one cheek to the other
 
 const FACE = { position: [5, 4, 5], target: [0, 4, 0] }
-const LARGE = { position: [18, 0, 18], target: [0, 1.5, 0] }
+const LARGE = { position: [14.5, 0, 14.5], target: [0, 2, 0] }
 
 const LIGHT_RADIUS = 20
 const LIGHT_SPEED = 1 // radians per second
@@ -42,6 +43,7 @@ const camera = {
 const state = {
   started: false,
   time: 0,
+  angle: FRONT,
   light: [LIGHT_RADIUS, 10, LIGHT_RADIUS],
   kick: false,
   closeUp: false,
@@ -61,6 +63,7 @@ function moveCamera({ position, target }, duration) {
 
 function restart() {
   state.time = 0
+  state.angle = FRONT
   state.closeUp = state.exploded = state.kick = false
   moveCamera(LARGE, 3)
 }
@@ -130,6 +133,7 @@ function listen(steps) {
   }
   if (!state.closeUp && sound.time > cues.closeUp) {
     state.closeUp = true
+    state.angle = CLOSE_UP
     moveCamera(FACE, 0.5)
   }
   if (!state.exploded && sound.time > cues.explosion) {
@@ -414,6 +418,7 @@ async function init() {
     const running = !state.started || sound.playing
     if (running) state.time += delta
     if (state.started && running) {
+      state.angle += delta * TURN_SPEED
       const steps = Math.floor((pending += delta / FRAME))
       pending -= steps
       listen(steps)
@@ -431,7 +436,7 @@ async function init() {
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...viewProjection(eye, target),
       ...eye, pose.scale,
-      ...pose.position, TURN + (state.started ? state.time * TURN_SPEED : 0),
+      ...pose.position, state.angle,
       ...state.light, Number(state.exploded),
     ]))
     // prettier-ignore
