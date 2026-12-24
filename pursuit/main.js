@@ -16,8 +16,7 @@ const FAR = 100
 const STATUE = { url: './statue/statue.gltf', height: 3, bottom: -0.7, shards: SHARDS }
 const REST = { scale: 3, position: [0, 0, 0] }
 const KICK = { scale: 8, position: [3, -10, -3] }
-const FRONT = radians(-20) // before the music, the nymph looks at the camera
-const BACK = radians(-150) // then the statue starts from behind, and shows her face in the close-up
+const BACK = radians(-150) // the statue starts from behind, and shows her face in the close-up
 
 const FACE = { position: [5.8, 5.2, 4.2], target: [0.8, 5.2, -0.8] } // off-centre, like her head
 const BLAST = { position: [6, 2.4, 6], target: [0, 2.4, 0] } // as close, but on the middle of the statue
@@ -54,14 +53,14 @@ const button = document.querySelector('button')
 const volume = document.querySelector('input')
 
 const camera = {
-  position: FACE.position.map((v) => new Tween(v)),
-  target: FACE.target.map((v) => new Tween(v)),
+  position: LARGE.position.map((v) => new Tween(v)),
+  target: LARGE.target.map((v) => new Tween(v)),
 }
 
 const state = {
   started: false,
   time: 0,
-  angle: FRONT,
+  angle: BACK,
   light: [LIGHT_RADIUS, 10, LIGHT_RADIUS],
   kick: false,
   closeUp: false,
