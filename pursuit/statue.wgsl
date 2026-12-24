@@ -18,6 +18,8 @@ struct Shard {
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read> pivots: array<vec4f>;
 @group(0) @binding(2) var<storage, read> shards: array<Shard>;
+@group(0) @binding(3) var relief: texture_2d<f32>;
+@group(0) @binding(4) var reliefSampler: sampler;
 
 struct Varyings {
   @builtin(position) clip: vec4f,
@@ -26,6 +28,7 @@ struct Varyings {
   @location(2) local: vec3f,
   @location(3) occlusion: f32,
   @location(4) @interpolate(flat) spin: f32,
+  @location(5) uv: vec2f,
 }
 
 fn rotateX(v: vec3f, a: f32) -> vec3f {
@@ -52,6 +55,7 @@ fn vertex(
   @location(1) normal: vec3f,
   @location(2) occlusion: f32,
   @location(3) id: f32,
+  @location(4) uv: vec2f,
 ) -> Varyings {
   let shard = shards[u32(id)];
   let pivot = pivots[u32(id)].xyz;
@@ -67,6 +71,7 @@ fn vertex(
   // The folds open up when the statue breaks
   out.occlusion = mix(occlusion, 1.0, scene.exploded * 0.7);
   out.spin = shard.angle;
+  out.uv = uv;
   return out;
 }
 
@@ -170,6 +175,20 @@ fn reflectance(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
   return f0 * (-1.04 * a + r.z) + 1.04 * a + r.w;
 }
 
+const RELIEF = 1.0; // how much the finest details stick out
+const CAVITY = 1.6; // how dark they are in the hollows
+
+// The directions of u and v on the surface, from what changes between two pixels
+fn tangents(n: vec3f, world: vec3f, uv: vec2f) -> mat2x3f {
+  let x = cross(dpdy(world), n);
+  let y = cross(n, dpdx(world));
+  let facing = sign(dot(dpdx(world), x));
+  let u = x * dpdx(uv.x) + y * dpdy(uv.x);
+  let v = x * dpdx(uv.y) + y * dpdy(uv.y);
+  let size = sqrt(max(max(dot(u, u), dot(v, v)), 1e-30));
+  return mat2x3f(u * facing / size, v * facing / size);
+}
+
 @fragment
 fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   // Marks of the casting: slow waves, and a grain that fades where it is smaller than a pixel
@@ -180,13 +199,17 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) ve
 
   var n = normalize(in.normal);
   let bump = rotateY(tumble(slope, in.spin), scene.angle);
-  n = normalize(n - bump + n * dot(bump, n));
+  // The details that are too fine for the mesh: locks of hair, eyelids, chips in the marble
+  let details = textureSample(relief, reliefSampler, in.uv).xyz * 2.0 - 1.0;
+  let tilt = tangents(n, in.world, in.uv) * (details.xy * 2.0 * RELIEF);
+  let occlusion = in.occlusion * saturate(1.0 + min(details.z, 0.0) * CAVITY);
+  n = normalize(n - bump + n * dot(bump, n) - tilt);
   if (!front) {
     n = -n;
   }
 
   // Clean and polished, except in the folds
-  let polish = smoothstep(0.35, 0.95, in.occlusion);
+  let polish = smoothstep(0.35, 0.95, occlusion);
   let gold = mix(PATINA, GOLD, polish);
   let roughness = mix(0.55, ROUGHNESS + (waves.x - 0.5) * 0.12, polish);
 
@@ -201,9 +224,9 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) ve
   var color = shade(n, v, scene.light - in.world, alpha, 2.0, gold);
   // The explosion leaves a light in the middle of the statue
   color += shade(n, v, -in.world, alpha, 1.0, gold) * scene.exploded;
-  color *= in.occlusion;
+  color *= occlusion;
 
-  let open = saturate(pow(nv + in.occlusion, exp2(-16.0 * alpha - 1.0)) - 1.0 + in.occlusion);
+  let open = saturate(pow(nv + occlusion, exp2(-16.0 * alpha - 1.0)) - 1.0 + occlusion);
   let blurred = sqrt(alpha);
   color += studio(reflect(-v, n), 0.2 + blurred) * reflectance(gold, blurred, nv) * open * open;
 

@@ -242,6 +242,31 @@ const loadText = async (name) => {
   return response.text()
 }
 
+// With its smaller versions, so that it doesn't sparkle from far away
+async function createTexture(device, blob) {
+  const { width, height } = await createImageBitmap(blob)
+  const { COPY_DST, RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage
+  const texture = device.createTexture({
+    size: [width, height],
+    format: 'rgba8unorm',
+    mipLevelCount: Math.log2(Math.min(width, height)) + 1,
+    usage: COPY_DST | RENDER_ATTACHMENT | TEXTURE_BINDING,
+  })
+  await Promise.all(
+    Array.from({ length: texture.mipLevelCount }, async (_, mipLevel) => {
+      const size = [width >> mipLevel, height >> mipLevel]
+      const source = await createImageBitmap(blob, {
+        resizeWidth: size[0],
+        resizeHeight: size[1],
+        resizeQuality: 'high',
+        colorSpaceConversion: 'none',
+      })
+      device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, size)
+    }),
+  )
+  return texture
+}
+
 async function init() {
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter) throw new Error('WebGPU is not available')
@@ -281,6 +306,8 @@ async function init() {
       { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
       { binding: 1, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
       { binding: 2, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: FRAGMENT, texture: {} },
+      { binding: 4, visibility: FRAGMENT, sampler: {} },
     ],
   })
   const layout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
@@ -309,6 +336,7 @@ async function init() {
               { shaderLocation: 1, offset: 12, format: 'float32x3' },
               { shaderLocation: 2, offset: 24, format: 'float32' },
               { shaderLocation: 3, offset: 28, format: 'float32' },
+              { shaderLocation: 4, offset: 32, format: 'float32x2' },
             ],
           },
         ],
@@ -340,6 +368,14 @@ async function init() {
   const paramsBuffer = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST })
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
+  const reliefSampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    mipmapFilter: 'linear',
+    maxAnisotropy: 8,
+  })
+  const relief = await createTexture(device, statue.relief)
+
   const bind = (layout, ...resources) =>
     device.createBindGroup({
       layout,
@@ -361,7 +397,14 @@ async function init() {
     pass.end()
   }
 
-  const sceneGroup = bind(sceneLayout, sceneBuffer, pivotsBuffer, shardsBuffer)
+  const sceneGroup = bind(
+    sceneLayout,
+    sceneBuffer,
+    pivotsBuffer,
+    shardsBuffer,
+    relief.createView(),
+    reliefSampler,
+  )
   const shardsGroup = bind(
     shardsPipeline.getBindGroupLayout(0),
     paramsBuffer,
