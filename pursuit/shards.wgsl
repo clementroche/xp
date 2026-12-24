@@ -20,6 +20,7 @@ struct Shard {
 
 const TAU = 6.283185307179586;
 const CENTRE = vec3f(0.0, 0.8, 0.0);
+const CLOUD_SIZE = 0.55;
 
 fn hash(p: vec3f) -> vec3f {
   var q = vec3u(vec3i(p)) * vec3u(1597334673u, 3812015801u, 2798796415u);
@@ -72,7 +73,7 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
   );
   // Pulled together at the centre of the statue, away from it on a beat
   let reach = 0.25 + 0.55 * fract(random.x * 13.0) + params.pulse * (0.4 + 0.8 * fract(random.x * 7.0));
-  let goal = CENTRE + home * reach + drift * 0.35 - pivots[i].xyz;
+  let goal = CENTRE + (home * reach + drift * 0.35) * CLOUD_SIZE - pivots[i].xyz;
   var offset = shards[i].offset;
   if (all(offset == vec3f(0.0))) {
     offset = home * 1.3;

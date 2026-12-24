@@ -44,7 +44,7 @@ fn tumble(v: vec3f, a: f32) -> vec3f {
   return rotateX(rotateY(rotateZ(v, a), a), a);
 }
 
-const SHARD_SIZE = 0.6; // they shrink as they fly off, to fit together at the centre
+const SHARD_SIZE = 0.36; // they shrink as they fly off, to fit together at the centre
 
 @vertex
 fn vertex(
