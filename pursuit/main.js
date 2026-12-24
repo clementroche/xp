@@ -50,11 +50,14 @@ const state = {
   exploded: false,
 }
 
+// Where they were in 2019, for the original track
+const ORIGINAL_CUES = { closeUp: 18, explosion: 35.5 }
+
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 let sound
-let cues = CUES
+let cues
 let rehearsal // the promise of a track, from the first click on
-let ownTrack // loads while the visitor looks at the statue
+let firstTrack // loads while the visitor looks at the statue
 
 function moveCamera({ position, target }, duration) {
   position.forEach((v, i) => camera.position[i].to(v, duration, easeOutQuart))
@@ -77,9 +80,11 @@ async function toggle() {
   if (!rehearsal) {
     sound = new Sound(volume.valueAsNumber)
     moveCamera(LARGE, 3)
-    rehearsal = ownTrack
-      .then((data) => sound.context.decodeAudioData(data))
-      .then((track) => sound.setTrack(track))
+    rehearsal = firstTrack.then(async (first) => {
+      const track = await sound.context.decodeAudioData(await first.response.arrayBuffer())
+      cues = first.cues
+      sound.setTrack(track)
+    })
     await rehearsal
     state.started = true
     state.time = 0
@@ -91,7 +96,20 @@ async function toggle() {
   updateButton()
 }
 
-// Drop an audio file on the page to play it instead. It stays on this computer.
+// Where dropped files are kept. An embedded page may not be allowed to use it.
+const openCache = async () => caches.open('pursuit')
+
+// The last file dropped on the page, or the track of the experiment.
+async function loadTrack() {
+  const dropped = await openCache()
+    .then((cache) => cache.match('./dropped'))
+    .catch(() => null)
+  if (dropped) return { response: dropped, cues: ORIGINAL_CUES }
+  return { response: await fetch(new URL('./track.mp3', import.meta.url)), cues: CUES }
+}
+
+// Drop an audio file on the page to play it instead, now and on the next visits. It stays in this
+// browser.
 async function onDrop(event) {
   event.preventDefault()
   const [file] = event.dataTransfer.files
@@ -102,7 +120,10 @@ async function onDrop(event) {
     file.arrayBuffer().then((data) => sound.context.decodeAudioData(data)),
     rehearsal,
   ])
-  cues = { closeUp: 18, explosion: 35.5 } // where they were in 2019, for the original track
+  openCache()
+    .then((cache) => cache.put('./dropped', new Response(file)))
+    .catch(console.warn)
+  cues = ORIGINAL_CUES
   sound.setTrack(track)
   state.started = true
   restart()
@@ -494,7 +515,7 @@ async function init() {
     if (sound) sound.volume = volume.valueAsNumber
   })
 
-  ownTrack = fetch(new URL('./track.mp3', import.meta.url)).then((response) => response.arrayBuffer())
+  firstTrack = loadTrack()
   document.body.classList.add('ready')
   requestAnimationFrame(frame)
 }
