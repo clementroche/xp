@@ -33,25 +33,39 @@ export class Sound {
   }
 
   get ended() {
-    return this.time >= (this.buffer.duration - this.start) / this.rate
+    return this.time >= this.buffer.duration
   }
 
-  // `start` crops the beginning, times are counted from there. `rate` is the speed.
-  setTrack(buffer, { start = 0, rate = 1 }) {
+  // `parts` are the [from, to] seconds of the track to play, one after the other.
+  setTrack(buffer, parts) {
     this.pause()
-    this.buffer = buffer
-    this.start = start
-    this.rate = rate
+    this.buffer = parts ? this.edit(buffer, parts) : buffer
     this.position = 0
+  }
+
+  edit(buffer, parts) {
+    const { numberOfChannels, sampleRate, length } = buffer
+    const ranges = parts.map((part) =>
+      part.map((t) => Math.min(Math.round(t * sampleRate), length)),
+    )
+    const total = ranges.reduce((sum, [from, to]) => sum + to - from, 0)
+    const edited = this.context.createBuffer(numberOfChannels, total, sampleRate)
+    for (let channel = 0; channel < numberOfChannels; channel++) {
+      let at = 0
+      for (const [from, to] of ranges) {
+        edited.copyToChannel(buffer.getChannelData(channel).subarray(from, to), channel, at)
+        at += to - from
+      }
+    }
+    return edited
   }
 
   play() {
     this.context.resume()
     this.source = this.context.createBufferSource()
     this.source.buffer = this.buffer
-    this.source.playbackRate.value = this.rate
     this.source.connect(this.analyser)
-    this.source.start(0, this.start + this.position * this.rate)
+    this.source.start(0, this.position)
     this.startedAt = this.context.currentTime - this.position
   }
 
@@ -61,6 +75,11 @@ export class Sound {
     this.source.stop()
     this.source.disconnect()
     this.source = null
+  }
+
+  stop() {
+    this.pause()
+    this.position = 0
   }
 
   getLevel(hertz) {

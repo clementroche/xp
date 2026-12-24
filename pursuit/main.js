@@ -31,16 +31,18 @@ const FRAME = 1 / 60 // the kick detector was tuned for 60 steps per second
 const KICK_HERTZ = 8180
 const EASING = 0.1 // of the shards, per step
 
-// The timing of the original, measured on a recording of 2019. The file in use is a bit faster than the
-// track was then, hence the rate. Everything else is in seconds from the start of the music.
+// The original as it was in 2019, measured on a recording: the edit of the track, then the cuts and
+// the flashes, in seconds from the start of the music.
 const ORIGINAL = {
-  duration: 174.4, // of the file, to recognise it
-  start: 16.35,
-  rate: 1 / 1.048,
+  duration: 247.6, // of the whole track, to recognise it
+  parts: [
+    [8.485, 25.22],
+    [34.024, Infinity],
+  ],
   closeUp: 17.82,
   pullBack: 34.86,
   explosion: 35.36,
-  beat: { first: 1.89, every: 1.1015, fills: [0.42, 0.72, 10.49, 10.59] },
+  beat: { first: 1.89, every: 1.101, fills: [0.42, 0.72, 10.49, 10.59] },
 }
 const FLASH = 0.05
 
@@ -85,7 +87,7 @@ function restart() {
 
 function setTrack(buffer) {
   cues = Math.abs(buffer.duration - ORIGINAL.duration) < 0.5 ? ORIGINAL : CUES
-  sound.setTrack(buffer, cues)
+  sound.setTrack(buffer, cues.parts)
 }
 
 function updateButton() {
@@ -114,13 +116,13 @@ async function toggle() {
 const openCache = async () => caches.open('pursuit')
 
 // The last file dropped on the page, else the original track, else the track of the experiment. The
-// original is not in the repository: it only plays where original.m4a was put next to this file.
+// original is not in the repository: it only plays where original.mp3 was put next to this file.
 async function loadTrack() {
   const dropped = await openCache()
-    .then((cache) => cache.match('./dropped'))
+    .then((cache) => cache.match('./track'))
     .catch(() => null)
   if (dropped) return dropped
-  const original = await fetch(new URL('./original.m4a', import.meta.url)).catch(() => null)
+  const original = await fetch(new URL('./original.mp3', import.meta.url)).catch(() => null)
   return original?.ok ? original : fetch(new URL('./track.mp3', import.meta.url))
 }
 
@@ -137,7 +139,7 @@ async function onDrop(event) {
     rehearsal,
   ])
   openCache()
-    .then((cache) => cache.put('./dropped', new Response(file)))
+    .then((cache) => cache.put('./track', new Response(file)))
     .catch(console.warn)
   setTrack(track)
   state.started = true
@@ -171,7 +173,7 @@ function listen(steps) {
     if (state.kick && !(cues.beat && wasKick)) state.light[1] = Math.random() * 20 - 10
   }
   if (sound.ended) {
-    setTrack(sound.buffer)
+    sound.stop()
     restart()
     sound.play()
   }
