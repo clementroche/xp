@@ -1,4 +1,6 @@
-// What the pointer leaves on the picture, which fades with time. Needs noise.wgsl.
+// Where the pointer tears the picture: 1 when just torn, then fades to 0 as it heals.
+// r is the hole down to the grey print, g the slightly larger one down to the paper.
+// Needs noise.wgsl.
 
 struct Params {
   pointer: vec2f,
@@ -10,12 +12,11 @@ struct Params {
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var previousMap: texture_2d<f32>;
+@group(0) @binding(1) var previousTear: texture_2d<f32>;
 
 const PRINT_RADIUS = 0.1; // of the height of the picture
 const PAPER_RADIUS = 0.125;
 const SOFT_RADIUS = 0.15;
-const FLOW_RADIUS = 0.2;
 const ROUGHNESS = 0.2; // of the edges
 const NOISE_SCALE = 15.0;
 
@@ -35,16 +36,14 @@ fn distanceToPath(uv: vec2f) -> f32 {
   return length(offset - path * t);
 }
 
-// Where the picture is torn: 1 when just torn, 0 when healed.
-// r is the hole down to the grey print, g the slightly larger one down to the paper.
 @fragment
-fn cursormap(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let tear = textureLoad(previousMap, vec2u(position.xy), 0).rg * params.dissipation;
+fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let tear = textureLoad(previousTear, vec2u(position.xy), 0).rg * params.dissipation;
   if (params.moving == 0) {
     return vec4f(tear, 0, 1);
   }
 
-  let uv = position.xy / vec2f(textureDimensions(previousMap));
+  let uv = position.xy / vec2f(textureDimensions(previousTear));
   // The faster the pointer, the larger the hole
   let speed = length(params.velocity * params.velocity * 0.005);
   let distance = distanceToPath(uv) - min(0.1, speed);
@@ -55,20 +54,4 @@ fn cursormap(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let inside = rough < vec2f(PRINT_RADIUS, PAPER_RADIUS);
   let strength = 1 - smoothstep(PRINT_RADIUS, SOFT_RADIUS, distance);
   return vec4f(select(tear, mix(tear, vec2f(1), strength), inside), 0, 1);
-}
-
-// How the pointer moved: its velocity in rg, and in b how strong it was, from 0 to 1.
-// After the flowmap of OGL, https://oframe.github.io/ogl/examples/?src=mouse-flowmap.html
-@fragment
-fn flowmap(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let flow = textureLoad(previousMap, vec2u(position.xy), 0).rgb * params.dissipation;
-  if (params.moving == 0) {
-    return vec4f(flow, 1);
-  }
-
-  let uv = position.xy / vec2f(textureDimensions(previousMap));
-  let speed = length(params.velocity);
-  let stamp = vec3f(params.velocity / max(speed, 1), 1 - pow(1 - min(speed, 1), 3));
-  let falloff = 1 - smoothstep(0, FLOW_RADIUS, distanceToPath(uv));
-  return vec4f(mix(flow, stamp, falloff), 1);
 }

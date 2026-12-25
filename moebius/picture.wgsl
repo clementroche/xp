@@ -7,11 +7,11 @@
 @group(0) @binding(3) var map: texture_2d<f32>;
 
 const SHIFT = vec2f(0.01, -0.01); // of the grey print, which slides back as it heals
-const DRAG = 0.05; // how far the flow drags the picture
-const PAPER_THRESHOLD = 0.15; // of the flow, where it starts to tear
-const PRINT_THRESHOLD = 0.3;
-const SOFTNESS = 0.02;
-const ROUGHNESS = 0.5;
+const DRAG = 0.0002; // how far the fluid drags the picture
+const PAPER_THRESHOLD = 8.0; // of the density of the fluid, where it starts to tear
+const PRINT_THRESHOLD = 32.0;
+const SOFTNESS = 0.1; // in doublings of the density, like the roughness
+const ROUGHNESS = 1.5;
 const NOISE_SCALE = 15.0;
 
 struct Varyings {
@@ -31,7 +31,7 @@ fn tearPicture(color: vec3f, sheet: vec3f, print: f32, paper: f32) -> vec4f {
 }
 
 @fragment
-fn cursormap(@location(0) uv: vec2f) -> @location(0) vec4f {
+fn stamp(@location(0) uv: vec2f) -> @location(0) vec4f {
   let tear = textureSample(map, linear, uv).rg;
   let color = textureSample(picture, linear, uv + tear.r * SHIFT).rgb;
   let sheet = textureSample(paper, linear, uv).rgb;
@@ -39,21 +39,20 @@ fn cursormap(@location(0) uv: vec2f) -> @location(0) vec4f {
   return tearPicture(color, sheet, amount.r, amount.g);
 }
 
-// The edges stay sharp and close in as the flow fades
+// The tear is carried by the fluid. Its edges stay sharp and close in as the density fades.
 @fragment
-fn flowmap(@location(0) uv: vec2f) -> @location(0) vec4f {
-  let flow = textureSample(map, linear, uv).rgb;
-  let color = textureSample(picture, linear, uv - flow.rg * DRAG).rgb;
+fn fluid(@location(0) uv: vec2f) -> @location(0) vec4f {
+  let density = textureSample(map, linear, uv).rgb;
+  let color = textureSample(picture, linear, uv - density.rg * DRAG).rgb;
   let sheet = textureSample(paper, linear, uv).rgb;
-  if (flow.b < PAPER_THRESHOLD / 2) {
+  if (density.b < PAPER_THRESHOLD / 4) {
     return vec4f(color, 1);
   }
 
-  let strength = flow.b * (1 + ROUGHNESS * vec2f(
+  let depth = log2(density.b / vec2f(PRINT_THRESHOLD, PAPER_THRESHOLD)) + ROUGHNESS * vec2f(
     fbm(vec3f(uv * NOISE_SCALE, 1)),
     fbm(vec3f(uv * NOISE_SCALE, 0)),
-  ));
-  let threshold = vec2f(PRINT_THRESHOLD, PAPER_THRESHOLD);
-  let amount = smoothstep(threshold, threshold + SOFTNESS, strength);
+  );
+  let amount = smoothstep(vec2f(0), vec2f(SOFTNESS), depth);
   return tearPicture(color, sheet, amount.r, amount.g);
 }
