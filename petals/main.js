@@ -14,6 +14,8 @@ const LOOK = { x: 1.6, y: 1 } // how far the pointer moves the camera
 
 const expoOut = (t) => (t === 1 ? 1 : 1 - 2 ** (-10 * t))
 
+const IS_LOCAL = /(^|\.)local(host)?$|^127\.0\.0\.1$/.test(location.hostname)
+
 const canvas = document.querySelector('canvas')
 const controls = document.querySelector('.sound')
 const button = controls.querySelector('button')
@@ -27,7 +29,11 @@ const look = { x: new Tween(0), y: new Tween(0) }
 const getRiver = (s) => 7 * Math.sin(s * 0.045) + 4 * Math.sin(s * 0.0273 + 1.3)
 
 function onPointer({ type, target, pointerType, clientX, clientY }) {
-  if (target === slider) return
+  // The controls are not in the valley
+  if (target !== canvas) {
+    pointer.last = undefined
+    return
+  }
   pointer.x = (clientX / window.innerWidth) * 2 - 1
   pointer.y = 1 - (clientY / window.innerHeight) * 2
   // A finger that lands somewhere else did not blow all the way there
@@ -119,6 +125,9 @@ window.addEventListener('pointerup', startSound)
 window.addEventListener('keydown', startSound)
 button.addEventListener('click', toggleSound)
 slider.addEventListener('input', onVolume)
+
+// Never in production
+if (IS_LOCAL) import('./debug.js').then(({ createDebugger }) => createDebugger(sound))
 
 init().catch((error) => {
   console.error(error)

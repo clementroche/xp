@@ -188,7 +188,9 @@ struct Gust {
 // Keep in sync with field.js
 const GUSTS = 64u;
 
-const GUST_FORCE = 0.3; // how much the pointer pushes, from 0 to 1
+// How much the pointer pushes, from 0 to 1
+const PUSH_PLANTS = 0.3;
+const PUSH_WATER = 0.85;
 
 @group(2) @binding(0) var<storage, read_write> gusts: array<Gust, GUSTS>;
 
@@ -242,7 +244,7 @@ fn windFragment(screen: Screen) -> @location(0) vec4f {
     push += direction * gust.strength * fade * exp(-dot(near, near) / (radius * radius));
   }
   let force = length(push);
-  return vec4f(push / max(force, 0.0001) * (1.0 - exp(-force * 0.7)) * GUST_FORCE, 0.0, 1.0);
+  return vec4f(push / max(force, 0.0001) * (1.0 - exp(-force * 0.7)), 0.0, 1.0);
 }
 
 fn samplePush(uv: vec2f) -> vec2f {
@@ -296,9 +298,11 @@ fn groundFragment(vertex: GroundVertex) -> @location(0) vec4f {
 
 // Grass. The same everywhere, up to where the haze hides it.
 
+const BREEZE = 0.15; // how much everything sways on its own, from 0 to 1
+
 fn getWind(x: f32, s: f32) -> f32 {
   let gust = sin(x * 0.13 + s * 0.09 + scene.time * 1.1) + 0.6 * sin(x * 0.31 - s * 0.17 + scene.time * 1.9);
-  return gust * 0.5;
+  return gust * 0.5 * BREEZE;
 }
 
 struct GrassVertex {
@@ -336,9 +340,9 @@ fn grassVertex(@builtin(vertex_index) index: u32) -> GrassVertex {
   let side = array(1.0, -1.0, -0.7, 0.7, 0.0)[corner] * BLADE_WIDTH / 2.0;
   // It leans with its neighbours, down the slope, and with the wind
   let slope = textureSampleLevel(light, bilinear, uv, 0.0).xyz;
-  let push = samplePush(uv) * getShiver(x, s);
+  let push = samplePush(uv) * getShiver(x, s) * PUSH_PLANTS;
   let lean = push * 1.6 + vec2f(cos(bend), sin(bend)) * 0.28 + slope.xy * 0.8 +
-    vec2f(0.3 + 0.28 * getWind(x, s), 0.1 * sin(scene.time * 2.3 + bend));
+    vec2f(0.3 + 0.28 * getWind(x, s), 0.1 * BREEZE * sin(scene.time * 2.3 + bend));
   let reach = lean * level * level * height;
 
   let position = place(
@@ -418,7 +422,7 @@ fn getFlower(id: u32) -> Flower {
     flower.kind = SPRIG;
     flower.color = vec3f(0.99, 0.98, 0.95);
   }
-  flower.push = samplePush(uv) * getShiver(x, s);
+  flower.push = samplePush(uv) * getShiver(x, s) * PUSH_PLANTS;
   flower.sun = sampleLight(uv);
   return flower;
 }
@@ -570,7 +574,7 @@ fn getPetal(flower: Flower, index: u32) -> Petal {
 
 fn placeFlower(flower: Flower, point: vec3f) -> vec3f {
   var p = point * flower.scale;
-  let sway = vec2f(0.1 + 0.09 * getWind(flower.x, flower.s), 0.04 * sin(scene.time * 1.7 + flower.angle)) * p.y * p.y +
+  let sway = vec2f(0.1 + 0.09 * getWind(flower.x, flower.s), 0.04 * BREEZE * sin(scene.time * 1.7 + flower.angle)) * p.y * p.y +
     flower.push * 0.6 * p.y * p.y;
   p.y *= 1.0 - 0.22 * length(flower.push);
   return place(flower.x + p.x + sway.x, flower.height + p.y, flower.s - p.z + sway.y);
@@ -645,7 +649,7 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let p = vertex.spot;
   let position = place(p.x, 0.0, p.y);
   let away = distance(position, scene.eye);
-  let push = samplePush(getUV(p.x, p.y));
+  let push = samplePush(getUV(p.x, p.y)) * PUSH_WATER;
   let force = length(push);
   let calm = (0.013 + 0.05 * force) * exp(-away / 45.0);
   let ripple = getRipple(p, push);

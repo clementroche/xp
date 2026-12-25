@@ -46,22 +46,27 @@ function createFlow(context) {
 }
 
 // From the deep water to the spray: pitch, volume, how fast it changes, and where it is
-const RIVER = [
-  [260, 0.2, 0.35, 0],
-  [480, 0.24, 0.6, -0.35],
-  [820, 0.26, 0.9, 0.4],
-  [1400, 0.26, 1.3, -0.5],
-  [2400, 0.24, 1.8, 0.5],
-  [4200, 0.2, 2.4, 0],
-]
+export const RIVER = {
+  deep: { name: 'Deep water', frequency: 260, volume: 0.2, speed: 0.35, pan: 0 },
+  current: { name: 'Current', frequency: 480, volume: 0.24, speed: 0.6, pan: -0.35 },
+  surface: { name: 'Surface', frequency: 820, volume: 0.26, speed: 0.9, pan: 0.4 },
+  ripples: { name: 'Ripples', frequency: 1400, volume: 0.26, speed: 1.3, pan: -0.5 },
+  splashes: { name: 'Splashes', frequency: 2400, volume: 0.24, speed: 1.8, pan: 0.5 },
+  spray: { name: 'Spray', frequency: 4200, volume: 0.2, speed: 2.4, pan: 0 },
+}
+const LAYERS = ['breeze', 'gust', 'birds', ...Object.keys(RIVER)]
 
 export function createGraph(context) {
   const output = new GainNode(context, { gain: 0 })
   output.connect(context.destination)
 
+  // Each layer goes through its own switch
+  const layers = Object.fromEntries(LAYERS.map((key) => [key, new GainNode(context)]))
+  for (const layer of Object.values(layers)) layer.connect(output)
+
   const loop = ({ buffer, end }, ...nodes) => {
     const source = new AudioBufferSourceNode(context, { buffer, loop: true, loopEnd: end })
-    ;[source, ...nodes, output].reduce((from, to) => from.connect(to))
+    ;[source, ...nodes].reduce((from, to) => from.connect(to))
     source.start(0, Math.random() * end)
   }
   // Slowly moves a value up and down
@@ -75,21 +80,27 @@ export function createGraph(context) {
   const breeze = new GainNode(context, { gain: 0.34 })
   const breezeTone = new BiquadFilterNode(context, { type: 'lowpass', frequency: 420, Q: 0.6 })
   // Without the rumble that small speakers can't play
-  loop(noise, new BiquadFilterNode(context, { type: 'highpass', frequency: 180 }), breezeTone, breeze)
+  loop(
+    noise,
+    new BiquadFilterNode(context, { type: 'highpass', frequency: 180 }),
+    breezeTone,
+    breeze,
+    layers.breeze,
+  )
   drift(breeze.gain, 0.07, 0.1)
   drift(breezeTone.frequency, 0.11, 120)
 
   // What the pointer and the scroll blow
   const gust = new GainNode(context, { gain: 0 })
   const gustTone = new BiquadFilterNode(context, { type: 'bandpass', frequency: 500, Q: 0.7 })
-  loop(noise, gustTone, gust)
+  loop(noise, gustTone, gust, layers.gust)
 
   // Only noise, in wide bands that come and go on their own. Notes would sound like bubbles.
   const flow = createFlow(context)
-  for (const [frequency, volume, speed, pan] of RIVER) {
+  for (const [key, { frequency, volume, speed, pan }] of Object.entries(RIVER)) {
     const band = new GainNode(context, { gain: volume })
     const tone = new BiquadFilterNode(context, { type: 'bandpass', frequency, Q: 0.8 })
-    loop(noise, tone, band, new StereoPannerNode(context, { pan }))
+    loop(noise, tone, band, new StereoPannerNode(context, { pan }), layers[key])
     const change = new AudioBufferSourceNode(context, { buffer: flow, loop: true, playbackRate: speed })
     change.connect(new GainNode(context, { gain: volume * 0.55 })).connect(band.gain)
     change.start(0, Math.random() * LOOP)
@@ -101,11 +112,11 @@ export function createGraph(context) {
     const pan = new StereoPannerNode(context, { pan: random(-0.9, 0.9) })
     const far = new BiquadFilterNode(context, { type: 'lowpass', frequency: random(3500, 7000) })
     const echo = new DelayNode(context, { delayTime: 0.19 })
-    pan.connect(far).connect(output)
+    pan.connect(far).connect(layers.birds)
     far
       .connect(echo)
       .connect(new GainNode(context, { gain: 0.25 }))
-      .connect(output)
+      .connect(layers.birds)
 
     const pitch = random(2300, 4200)
     const bend = random(0.75, 1.35)
@@ -128,7 +139,7 @@ export function createGraph(context) {
     }
   }
 
-  return { output, gust, gustTone, sing }
+  return { output, layers, gust, gustTone, sing }
 }
 
 // `volume` goes from 0 to 1
@@ -138,10 +149,17 @@ export function createSound(volume) {
   let isOn = false
   let wind = 0
   let untilBird = 2
+  const silent = new Set()
 
   // Squared, because ears hear small volumes better
   const fadeTo = (value, duration) =>
     graph.output.gain.setTargetAtTime(value ** 2 * LOUDEST, context.currentTime, duration)
+
+  const switchLayers = () => {
+    for (const [key, { gain }] of Object.entries(graph?.layers ?? {})) {
+      gain.setTargetAtTime(silent.has(key) ? 0 : 1, context.currentTime, 0.03)
+    }
+  }
 
   // Quiet while the page is hidden
   document.addEventListener('visibilitychange', () => {
@@ -154,11 +172,23 @@ export function createSound(volume) {
       return isOn
     },
 
+    // The output of each layer, once the sound has started
+    get layers() {
+      return graph?.layers
+    },
+
+    setLayer(key, isHeard) {
+      if (isHeard) silent.delete(key)
+      else silent.add(key)
+      switchLayers()
+    },
+
     toggle() {
       isOn = !isOn
       if (!context) {
         context = new AudioContext()
         graph = createGraph(context)
+        switchLayers()
       }
       context.resume()
       fadeTo(isOn ? volume : 0, isOn ? 1 : 0.2)
