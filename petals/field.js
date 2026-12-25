@@ -4,6 +4,7 @@ const SIZE = 200 // of the maps. Keep in sync with scene.wgsl
 const MAP_TEXELS = 400
 const BEHIND = 4 // where the maps start, behind the camera
 const GROUND_VERTICES = 200 * 200 * 6
+const FAR_VERTICES = 280 * 230 * 6 // of the land further than the maps
 const BLADES = 1800000
 const BLADE_BYTES = 32
 // Three pairs of triangles up the blade, then its tip
@@ -19,7 +20,7 @@ const STONES = 8
 const SAMPLES = 4
 const FOV = (42 * Math.PI) / 180
 const NEAR = 0.5
-const FAR = 220
+const FAR = 1100
 const MAP_FORMAT = 'rgba16float'
 const DEPTH_FORMAT = 'depth24plus'
 const SHADOW_TEXELS = 1024 // keep in sync with scene.wgsl
@@ -162,6 +163,7 @@ export async function createField(canvas) {
     light,
     sky,
     ground,
+    farLand,
     grass,
     flowers,
     water,
@@ -176,6 +178,7 @@ export async function createField(canvas) {
     createMapPipeline('lightFragment', sceneLayout, landLayout),
     createPipeline('screenVertex', 'skyFragment'),
     createPipeline('groundVertex', 'groundFragment'),
+    createPipeline('farVertex', 'farFragment'),
     createPipeline('grassVertex', 'grassFragment', { buffers: bladeBuffers }),
     createPipeline('flowerVertex', 'flowerFragment', { buffers: flowerBuffers }),
     createPipeline('waterVertex', 'waterFragment'),
@@ -368,6 +371,8 @@ export async function createField(canvas) {
     pass.drawIndexedIndirect(bladesDraw, 0)
     pass.setPipeline(ground)
     pass.draw(GROUND_VERTICES)
+    pass.setPipeline(farLand)
+    pass.draw(FAR_VERTICES)
     pass.setPipeline(water)
     pass.draw(6)
     pass.setPipeline(sky)
