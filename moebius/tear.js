@@ -1,8 +1,8 @@
 const SIZE = 512
-const FORMAT = 'rg16float'
-// At each frame
-const DISSIPATION = 0.95 // of the tear that is kept. Closer to 1 heals slower
-const VELOCITY_EASING = 0.5
+const FORMAT = 'r16float'
+const CLOSING_SPEED = 0.1 // heights of the picture per second. A slow move tears 0.125 on each side
+const VELOCITY_EASING = 0.5 // at each frame
+const FPS = 60
 
 export async function createTear(device, code) {
   const module = device.createShaderModule({ label: 'tear', code })
@@ -52,7 +52,7 @@ export async function createTear(device, code) {
         ...(pointer.previous ?? [0, 0]),
         ...easedVelocity,
         width / height,
-        DISSIPATION ** frames,
+        (CLOSING_SPEED * frames) / FPS,
         Number(pointer.moved), 0,
       ]))
       const next = 1 - current

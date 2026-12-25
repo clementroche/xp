@@ -1,12 +1,9 @@
-import { createFluid } from './fluid.js'
 import { createTear } from './tear.js'
 
 // Both pictures stay where the sandbox keeps them, out of this repository
 const PAPER =
   'https://uploads.codesandbox.io/uploads/user/ae62faf5-49b6-41c3-8a09-ec6b5baebfb9/DOUN-ProxyBizarro+(1).jpg'
 
-// What the pointer tears the picture with: a stamp, or a fluid with ?map=fluid
-const MAP = new URLSearchParams(window.location.search).get('map') === 'fluid' ? 'fluid' : 'stamp'
 const FRAME = 1000 / 60 // milliseconds
 
 const canvas = document.querySelector('canvas')
@@ -68,26 +65,26 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [noiseCode, mapCode, pictureCode, picture, paper] = await Promise.all([
+  const [noiseCode, tearCode, pictureCode, picture, paper] = await Promise.all([
     loadText('./noise.wgsl'),
-    loadText(MAP === 'fluid' ? './fluid.wgsl' : './tear.wgsl'),
+    loadText('./tear.wgsl'),
     loadText('./picture.wgsl'),
     image.decode().then(() => createTexture(device, image)),
     loadPaper().then((paper) => createTexture(device, paper)),
   ])
   const module = device.createShaderModule({ label: 'picture', code: noiseCode + pictureCode })
-  const [map, pipeline] = await Promise.all([
-    MAP === 'fluid' ? createFluid(device, mapCode) : createTear(device, noiseCode + mapCode),
+  const [tear, pipeline] = await Promise.all([
+    createTear(device, tearCode),
     device.createRenderPipelineAsync({
       label: 'picture',
       layout: 'auto',
       vertex: { module },
-      fragment: { module, entryPoint: MAP, targets: [{ format }] },
+      fragment: { module, targets: [{ format }] },
     }),
   ])
 
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
-  const groups = map.views.map((view) =>
+  const groups = tear.views.map((view) =>
     device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [sampler, picture.createView(), paper.createView(), view].map(
@@ -115,7 +112,7 @@ async function init() {
 
     const encoder = device.createCommandEncoder()
     const size = [canvas.clientWidth, canvas.clientHeight]
-    const current = map.update(encoder, pointer, size, frames)
+    const current = tear.update(encoder, pointer, size, frames)
     pointer.previous = pointer.position
     pointer.moved = false
 
