@@ -2,10 +2,12 @@
 const PAPER =
   'https://uploads.codesandbox.io/uploads/user/ae62faf5-49b6-41c3-8a09-ec6b5baebfb9/DOUN-ProxyBizarro+(1).jpg'
 
-const TEAR_SIZE = 512
-const TEAR_FORMAT = 'rg16float'
+// What drives the tear: where the pointer is, or how it moves with ?map=flow
+const MAP = new URLSearchParams(window.location.search).get('map') === 'flow' ? 'flowmap' : 'cursormap'
+const MAP_SIZE = 512
+const MAP_FORMAT = 'rgba16float'
 const FRAME = 1000 / 60 // milliseconds, what the two rates below are for
-const DISSIPATION = 0.95 // of the tear, kept at each frame. Closer to 1 heals slower
+const DISSIPATION = 0.95 // of the map, kept at each frame. Closer to 1 heals slower
 const VELOCITY_EASING = 0.5
 
 const canvas = document.querySelector('canvas')
@@ -68,23 +70,24 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [tearCode, pictureCode, picture, paper] = await Promise.all([
+  const [noiseCode, tearCode, pictureCode, picture, paper] = await Promise.all([
+    loadText('./noise.wgsl'),
     loadText('./tear.wgsl'),
     loadText('./picture.wgsl'),
     image.decode().then(() => createTexture(device, image)),
     loadPaper().then((paper) => createTexture(device, paper)),
   ])
   const createPipeline = (label, code, format) => {
-    const module = device.createShaderModule({ label, code })
+    const module = device.createShaderModule({ label, code: noiseCode + code })
     return device.createRenderPipelineAsync({
       label,
       layout: 'auto',
       vertex: { module },
-      fragment: { module, targets: [{ format }] },
+      fragment: { module, entryPoint: MAP, targets: [{ format }] },
     })
   }
   const [tearPipeline, picturePipeline] = await Promise.all([
-    createPipeline('tear', tearCode, TEAR_FORMAT),
+    createPipeline('tear', tearCode, MAP_FORMAT),
     createPipeline('picture', pictureCode, format),
   ])
 
@@ -93,12 +96,12 @@ async function init() {
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
-  // Each frame reads the tear of the last one from one texture and writes it to the other
-  const tears = [0, 1].map(() =>
+  // Each frame reads the map of the last one from one texture and writes it to the other
+  const maps = [0, 1].map(() =>
     device
       .createTexture({
-        size: [TEAR_SIZE, TEAR_SIZE],
-        format: TEAR_FORMAT,
+        size: [MAP_SIZE, MAP_SIZE],
+        format: MAP_FORMAT,
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       })
       .createView(),
@@ -109,9 +112,9 @@ async function init() {
       layout: pipeline.getBindGroupLayout(0),
       entries: resources.map((resource, binding) => ({ binding, resource })),
     })
-  const tearGroups = tears.map((tear) => bind(tearPipeline, { buffer: paramsBuffer }, tear))
-  const pictureGroups = tears.map((tear) =>
-    bind(picturePipeline, sampler, picture.createView(), paper.createView(), tear),
+  const tearGroups = maps.map((map) => bind(tearPipeline, { buffer: paramsBuffer }, map))
+  const pictureGroups = maps.map((map) =>
+    bind(picturePipeline, sampler, picture.createView(), paper.createView(), map),
   )
 
   function drawFullscreen(encoder, pipeline, view, group) {
@@ -161,7 +164,7 @@ async function init() {
 
     const encoder = device.createCommandEncoder()
     const next = 1 - current
-    drawFullscreen(encoder, tearPipeline, tears[next], tearGroups[current])
+    drawFullscreen(encoder, tearPipeline, maps[next], tearGroups[current])
     const view = context.getCurrentTexture().createView()
     drawFullscreen(encoder, picturePipeline, view, pictureGroups[next])
     current = next
