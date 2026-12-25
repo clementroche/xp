@@ -5,6 +5,9 @@ const BAR = (60 / 109) * 4 // seconds, at the 109 bpm of the track
 // When the camera cuts to the face, and when the statue explodes
 export const CUES = { closeUp: BAR * 8, explosion: BAR * 16 }
 
+// What is heard in the track, in hertz
+const BANDS = { bass: [30, 100], synths: [400, 5000], hats: [6500, 11000] }
+
 export class Sound {
   constructor(volume) {
     this.context = new AudioContext()
@@ -17,6 +20,13 @@ export class Sound {
     this.analyser.fftSize = 1024
     this.analyser.connect(this.output)
     this.spectrum = new Uint8Array(this.analyser.frequencyBinCount)
+
+    // Sharper, to tell the bands apart
+    this.bands = this.context.createAnalyser()
+    this.bands.smoothingTimeConstant = 0
+    this.bands.fftSize = 2048
+    this.bands.connect(this.analyser)
+    this.decibels = new Float32Array(this.bands.frequencyBinCount)
     this.position = 0
   }
 
@@ -41,6 +51,7 @@ export class Sound {
     this.pause()
     this.buffer = parts ? this.edit(buffer, parts) : buffer
     this.position = 0
+    this.loudest = { bass: 0, synths: 0, hats: 0 }
   }
 
   edit(buffer, parts) {
@@ -64,7 +75,7 @@ export class Sound {
     this.context.resume()
     this.source = this.context.createBufferSource()
     this.source.buffer = this.buffer
-    this.source.connect(this.analyser)
+    this.source.connect(this.bands)
     this.source.start(0, this.position)
     this.startedAt = this.context.currentTime - this.position
   }
@@ -86,6 +97,23 @@ export class Sound {
     this.analyser.getByteFrequencyData(this.spectrum)
     return this.spectrum[Math.round((hertz * this.analyser.fftSize) / this.context.sampleRate)]
   }
+
+  // How loud each band is now, from 0 to 1, the loudest it has been in this track
+  getBands() {
+    this.bands.getFloatFrequencyData(this.decibels)
+    const levels = {}
+    for (const [name, range] of Object.entries(BANDS)) {
+      const [from, to] = range.map((hertz) =>
+        Math.round((hertz * this.bands.fftSize) / this.context.sampleRate),
+      )
+      let power = 0
+      for (let i = from; i <= to; i++) power += 10 ** (this.decibels[i] / 10)
+      const level = Math.sqrt(power)
+      this.loudest[name] = Math.max(this.loudest[name], level)
+      levels[name] = level && level / this.loudest[name]
+    }
+    return levels
+  }
 }
 
 // A kick is a level above the threshold and above the last kick, which fades away over time.
@@ -102,5 +130,23 @@ export class KickDetector {
     }
     this.current -= this.decay
     return false
+  }
+}
+
+// A hit is a level that rises well above the previous ones, which fade away over time.
+export class HitDetector {
+  constructor({ rise, fade }) {
+    this.rise = rise
+    this.fade = fade // per second
+    this.recent = 0
+    this.isRising = false
+  }
+
+  update(level, delta) {
+    this.recent *= Math.exp(-delta * this.fade)
+    const wasRising = this.isRising
+    this.isRising = level > this.recent + this.rise
+    this.recent = Math.max(this.recent, level)
+    return this.isRising && !wasRising
   }
 }

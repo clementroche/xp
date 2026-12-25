@@ -1,13 +1,20 @@
 // Each shard is blown away from its place in the statue, then pulled back to the centre, where it
-// drifts and tumbles in noise. On every beat, all of them burst out and leap to another place in the
-// noise.
+// drifts and tumbles in noise. From there it follows the music:
+// - on every beat, all of them burst out and leap to another place in the noise
+// - the bass swells the cloud
+// - the synths make it whirl
+// - each hit of the hi-hat knocks a few of them out
 
 struct Params {
   time: f32,
-  easing: f32,
+  steps: f32, // since the last frame, at 60 per second. None on pause
   age: f32, // of the explosion, in seconds
   pulse: f32,
   beats: f32,
+  bass: f32,
+  whirl: f32,
+  hats: f32,
+  knock: f32,
 }
 
 struct Shard {
@@ -22,6 +29,11 @@ struct Shard {
 const TAU = 6.283185307179586;
 const CENTRE = vec3f(0.0, 0.8, 0.0);
 const CLOUD_SIZE = 0.55;
+const EASING = 0.1; // per step
+const EASING_ON_HIT = 0.6;
+const SWELL = 0.35;
+const KNOCK = 1.1;
+const KNOCKED = 0.15; // of the shards, by each hit
 const BLAST_TIME = 0.4; // seconds before the shards are pulled back
 const BLAST_DRAG = 6.0; // how suddenly they slow down
 
@@ -74,9 +86,22 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     noise(vec3f(home.x * 2.5, leap, home.z * 2.5)),
     noise(vec3f(home.xy * 2.5, leap)),
   );
+  // Never the same ones twice in a row
+  let isKnocked = fract(random.x * 31.0 + params.hats * 0.618) < KNOCKED;
+  let knock = select(0.0, params.knock, isKnocked);
+  // Each at its own speed around the vertical axis
+  let turn = params.whirl * (0.5 + fract(random.x * 17.0));
+  let place = vec3f(
+    home.x * cos(turn) + home.z * sin(turn),
+    home.y,
+    home.z * cos(turn) - home.x * sin(turn),
+  );
   // Pulled together at the centre of the statue, away from it on a beat
-  let reach = 0.25 + 0.55 * fract(random.x * 13.0) + params.pulse * (0.7 + 1.3 * fract(random.x * 7.0));
-  let goal = CENTRE + (home * reach + drift * 0.35) * CLOUD_SIZE - pivots[i].xyz;
+  let reach = 0.25 + 0.55 * fract(random.x * 13.0)
+    + params.pulse * (0.7 + 1.3 * fract(random.x * 7.0))
+    + params.bass * SWELL
+    + knock * KNOCK;
+  let goal = CENTRE + (place * reach + drift * 0.35) * CLOUD_SIZE - pivots[i].xyz;
   if (params.age < BLAST_TIME) {
     // The closer to the centre, the harder it is blown
     let away = pivots[i].xyz - CENTRE;
@@ -85,7 +110,8 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     shards[i].offset = direction * speed * (1.0 - exp(-BLAST_DRAG * params.age));
   } else {
     let pull = smoothstep(BLAST_TIME, BLAST_TIME + 0.6, params.age);
-    shards[i].offset = mix(shards[i].offset, goal, params.easing * pull);
+    let easing = mix(EASING, EASING_ON_HIT, max(params.pulse, knock));
+    shards[i].offset = mix(shards[i].offset, goal, (1.0 - pow(1.0 - easing, params.steps)) * pull);
   }
   let spin = 1.0 - exp(-2.5 * params.age);
   shards[i].angle = 5.0 * noise(home * 0.5 + vec3f(t, 0.0, 17.0)) * spin;

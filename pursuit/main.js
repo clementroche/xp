@@ -1,4 +1,4 @@
-import { CUES, KickDetector, Sound } from './sound.js'
+import { CUES, HitDetector, KickDetector, Sound } from './sound.js'
 import { FLOATS_PER_VERTEX, loadStatue } from './statue.js'
 import { Tween } from './tween.js'
 
@@ -33,9 +33,9 @@ const KICK_HERTZ = 8180
 const AIM = 0.3 // seconds to recognise the statue before it explodes
 const SHAKE = 0.35 // of the camera at the explosion
 const SHAKE_FADE = 5 // per second
-const EASING = 0.1 // of the shards, per step
-const EASING_ON_BEAT = 0.6
 const BEAT_FADE = 5 // per second
+const HAT_FADE = 9 // per second
+const WHIRL_SPEED = 4 // radians per second, when the synths are at their loudest
 
 // The original as it was in 2019, measured on a recording: the edit of the track, then the cuts and
 // the flashes, in seconds from the start of the music.
@@ -88,6 +88,10 @@ const state = {
   age: 0, // of the explosion, in seconds
   beats: 0, // since the explosion
   pulse: 0, // 1 on a beat, then fades
+  bass: 0, // how loud it is, from 0 to 1
+  whirl: 0, // how far the synths have turned the shards, in radians
+  hats: 0, // hits of the hi-hat since the explosion
+  knock: 0, // 1 on a hit of the hi-hat, then fades
 }
 
 // Around the statue, before the music: where the light is, and where the pointer wants it
@@ -95,6 +99,7 @@ const idleLight = { angle: radians(45), height: 10 }
 const pointerLight = { ...idleLight }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
+const hatDetector = new HitDetector({ rise: 0.15, fade: 8 })
 let sound
 let cues
 let rehearsal // the promise of a track, from the first click on
@@ -109,6 +114,7 @@ function restart() {
   state.time = 0
   state.angle = POSE
   state.beats = state.pulse = 0
+  state.bass = state.whirl = state.hats = state.knock = 0
   state.age = 0
   state.closeUp = state.aiming = state.exploded = state.kick = false
   moveCamera(LARGE, 0)
@@ -231,6 +237,21 @@ function listen(steps) {
     moveCamera(BLAST, 0)
   }
   if (sound.time > cues.explosion) state.exploded = true
+}
+
+// The shards follow what is heard: the bass swells the cloud, the synths make it whirl, and each hit
+// of the hi-hat knocks a few shards out.
+function followBands(delta) {
+  const { bass, synths, hats } = sound.getBands()
+  const isHit = hatDetector.update(hats, delta)
+  state.knock *= Math.exp(-delta * HAT_FADE)
+  if (!state.exploded) return
+  state.bass = bass
+  state.whirl += synths ** 2 * WHIRL_SPEED * delta
+  if (isHit) {
+    state.hats++
+    state.knock = 1
+  }
 }
 
 const subtract = (a, b) => a.map((v, i) => v - b[i])
@@ -392,7 +413,7 @@ async function init() {
   const pivotsBuffer = upload(statue.pivots, STORAGE)
   const shardsBuffer = device.createBuffer({ size: SHARDS * 16, usage: STORAGE })
   const sceneBuffer = device.createBuffer({ size: 112, usage: UNIFORM | COPY_DST })
-  const paramsBuffer = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST })
+  const paramsBuffer = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST })
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
 
   const reliefSampler = device.createSampler({
@@ -507,6 +528,7 @@ async function init() {
       if (state.exploded) state.age += delta
       listen(steps)
       state.pulse *= Math.exp(-delta * BEAT_FADE)
+      followBands(delta)
       const angle = LIGHT_START + state.time * LIGHT_SPEED
       state.light[0] = Math.cos(angle) * LIGHT_RADIUS
       state.light[2] = Math.sin(angle) * LIGHT_RADIUS
@@ -529,14 +551,17 @@ async function init() {
       ...pose.position, state.angle,
       ...state.light, state.age,
     ]))
-    const easing = EASING + (EASING_ON_BEAT - EASING) * state.pulse
     // prettier-ignore
     device.queue.writeBuffer(paramsBuffer, 0, new Float32Array([
       state.time * TURN_SPEED,
-      running ? 1 - (1 - easing) ** (delta / FRAME) : 0,
+      running ? delta / FRAME : 0,
       state.age,
       state.pulse,
-      state.beats, 0, 0, 0,
+      state.beats,
+      state.bass,
+      state.whirl,
+      state.hats,
+      state.knock, 0, 0, 0,
     ]))
 
     const encoder = device.createCommandEncoder()
