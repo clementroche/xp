@@ -75,7 +75,7 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     noise(vec3f(home.xy * 2.5, leap)),
   );
   // Pulled together at the centre of the statue, away from it on a beat
-  let reach = 0.25 + 0.55 * fract(random.x * 13.0) + params.pulse * (0.4 + 0.8 * fract(random.x * 7.0));
+  let reach = 0.25 + 0.55 * fract(random.x * 13.0) + params.pulse * (0.7 + 1.3 * fract(random.x * 7.0));
   let goal = CENTRE + (home * reach + drift * 0.35) * CLOUD_SIZE - pivots[i].xyz;
   if (params.age < BLAST_TIME) {
     // The closer to the centre, the harder it is blown

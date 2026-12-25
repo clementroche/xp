@@ -34,7 +34,7 @@ const AIM = 0.3 // seconds to recognise the statue before it explodes
 const SHAKE = 0.35 // of the camera at the explosion
 const SHAKE_FADE = 5 // per second
 const EASING = 0.1 // of the shards, per step
-const EASING_ON_BEAT = 0.35
+const EASING_ON_BEAT = 0.6
 const BEAT_FADE = 5 // per second
 
 // The original as it was in 2019, measured on a recording: the edit of the track, then the cuts and
@@ -190,7 +190,10 @@ function listen(steps) {
     state.kick = cues.beat
       ? isFlashing(cues.beat, sound.time)
       : detector.update(sound.getLevel(KICK_HERTZ))
-    if (state.kick && !(cues.beat && wasKick)) state.light[1] = Math.random() * 20 - 10
+    // What makes the statue flash makes the shards jump. Their light stays still, or they would flash
+    if (!state.exploded && state.kick && !(cues.beat && wasKick)) {
+      state.light[1] = Math.random() * 20 - 10
+    }
     if (state.exploded && state.kick && !wasKick) {
       state.beats++
       state.pulse = 1
