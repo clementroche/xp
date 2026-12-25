@@ -1,6 +1,6 @@
 // A panel that takes apart what moves the statue and its shards. Each signal has a switch, a graph of
 // what is heard, and a solo that keeps only its movement and its part of the sound. #debug in the
-// address opens it.
+// address opens it. It only exists on a local address, so never in production.
 import { BANDS } from './sound.js'
 
 const SECONDS = 4 // shown by the graphs
@@ -53,6 +53,8 @@ const STYLE = `
   [type='range']:disabled { opacity: 0.3; cursor: default; }
 `
 
+const IS_LOCAL = /(^|\.)local(host)?$|^127\.0\.0\.1$/.test(location.hostname)
+
 const formatTime = (time) =>
   `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}`
 
@@ -100,7 +102,7 @@ export class Debugger {
           })
           .join('')}
       </div>`
-    document.body.append(host)
+    if (IS_LOCAL) document.body.append(host)
 
     this.panel = root.querySelector('.panel')
     this.position = root.querySelector('[type=range]')
@@ -120,7 +122,7 @@ export class Debugger {
       this.panel.hidden = !isOpen
       toggle.setAttribute('aria-expanded', isOpen)
     }
-    open(location.hash === '#debug')
+    open(IS_LOCAL && location.hash === '#debug')
     toggle.addEventListener('click', () => open(this.panel.hidden))
     this.position.addEventListener('input', () => onSeek(this.position.valueAsNumber))
     for (const { key, checkbox, button } of this.rows) {
