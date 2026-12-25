@@ -6,7 +6,7 @@ import { Tween } from './tween.js'
 const DRIFT = 1.4 // per second, how fast the camera flies
 const SCROLL = 0.02 // per pixel
 const TOUCH = 3 // how much further a swipe goes than the finger
-const BANK = 6 // how far the camera leans in the turns, about 6 degrees in the sharpest ones
+const BANK = 2.5 // how far the camera leans in the turns, about 2.5 degrees in the sharpest ones
 const HEIGHT = 7.2
 const AHEAD = 44 // where the camera looks
 const TURN_AHEAD = 26 // how far along the river it looks to turn, so it turns before the bend
