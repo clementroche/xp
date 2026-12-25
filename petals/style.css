@@ -1,0 +1,392 @@
+/* Both fonts are commercial, and are only on the machines they were put on */
+@font-face {
+  font-family: 'Times Now';
+  src: url('./fonts/times-now-semilight.woff2');
+}
+
+@font-face {
+  font-family: '29LT Zeyn';
+  src: url('./fonts/29lt-zeyn.woff2');
+}
+
+:root {
+  --px: calc(100vw / 375); /* a pixel of the design */
+  --margin: calc(16 * var(--px));
+  --large: calc(24 * var(--px));
+}
+
+@media (min-width: 800px) {
+  :root {
+    --px: calc(100vw / 1440);
+    --margin: calc(34 * var(--px));
+    --large: calc(32 * var(--px));
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #ebe6e0;
+  color: #000;
+  font: calc(13 * var(--px)) / 1.15 'Times Now', 'Times New Roman', serif;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+  font: inherit;
+}
+
+i {
+  font-style: normal;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* The haze around the field */
+body::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(rgb(235 230 224 / 0) 50%, rgb(235 230 224 / 0.2));
+  pointer-events: none;
+}
+
+.tag {
+  position: absolute;
+  z-index: 1;
+  top: -14px;
+  left: 0;
+  padding: 2px 5px;
+  border-radius: 100px;
+  background: #fff;
+  font-size: 13px;
+  line-height: 15px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(var(--x, 0), var(--y, 0)) translate(-50%, -100%);
+  transition: opacity 0.6s cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+.tag.visible {
+  opacity: 1;
+}
+
+.roll {
+  position: absolute;
+  z-index: 1;
+  top: 102px;
+  width: 100%;
+  height: 94px;
+  overflow: clip;
+  font-size: 13px;
+  text-align: center;
+  mask-image: linear-gradient(transparent 10%, #000 50%, transparent 90%);
+  pointer-events: none;
+}
+
+.roll div {
+  transform: translateY(var(--y, 0));
+}
+
+.roll p {
+  padding-bottom: 2px;
+}
+
+.overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  background: #fff;
+  opacity: 0.95;
+  transition: opacity 0.5s;
+}
+
+.overlay[inert] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#names > div > div {
+  text-align: center;
+}
+
+#about {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+article {
+  padding: calc(92 * var(--px)) var(--margin) var(--margin);
+  font-size: var(--large);
+  line-height: 1;
+  text-align: center;
+}
+
+article > p {
+  line-height: 1.15;
+}
+
+article h2::before {
+  content: '•';
+  display: block;
+  margin: calc(24 * var(--px)) 0;
+  font-size: calc(20 * var(--px));
+  line-height: 1.15;
+}
+
+article h2 {
+  margin-bottom: calc(24 * var(--px));
+}
+
+article a {
+  display: block;
+  width: fit-content;
+  margin: 0 auto calc(8 * var(--px));
+  padding: calc(16 * var(--px)) calc(24 * var(--px));
+  border: 1px solid;
+  border-radius: 100px;
+  color: inherit;
+  text-decoration: none;
+}
+
+article a:hover {
+  background: #000;
+  color: #fff;
+}
+
+footer {
+  margin-top: calc(207 * var(--px));
+  font-size: calc(13 * var(--px));
+  line-height: 1.15;
+}
+
+footer h3 {
+  margin-top: calc(64 * var(--px));
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: calc(8 * var(--px));
+  margin: calc(18 * var(--px)) 0;
+}
+
+dt {
+  text-align: right;
+}
+
+dd {
+  text-align: left;
+}
+
+dt:last-of-type,
+dd:last-of-type {
+  margin-top: 1em;
+}
+
+nav {
+  position: absolute;
+  z-index: 3;
+  top: var(--margin);
+  left: 50%;
+  display: flex;
+  gap: calc(24 * var(--px));
+  transform: translateX(-50%);
+}
+
+button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+svg {
+  display: block;
+  width: calc(20 * var(--px));
+  height: calc(20 * var(--px));
+  fill: currentColor;
+  fill-rule: evenodd;
+}
+
+:is([aria-expanded='false'], [aria-pressed='false']) .on,
+:is([aria-expanded='true'], [aria-pressed='true']) .off {
+  display: none;
+}
+
+.intro {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  background: #fff;
+  font-size: var(--large);
+  line-height: 1;
+  animation: leave 2s 21.3s forwards;
+}
+
+.intro.skipped {
+  animation: leave 0.6s forwards;
+}
+
+.intro > * {
+  grid-area: 1 / 1;
+}
+
+.intro i {
+  opacity: 0;
+  animation: show calc((var(--to) - var(--from)) * 1s) calc((var(--from) + 0.5) * 1s);
+}
+
+.words {
+  padding: 0 var(--margin);
+}
+
+.words p:nth-child(n + 2) {
+  text-align: right;
+}
+
+.words span {
+  display: block;
+}
+
+.words p:nth-child(2) span {
+  text-align: left;
+}
+
+.title {
+  justify-self: center;
+  text-align: right;
+}
+
+h1 {
+  font-family: '29LT Zeyn', 'Times New Roman', serif;
+  font-size: calc(28 * var(--px));
+  line-height: 1.2;
+}
+
+/* The words are either there or not */
+@keyframes show {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.message {
+  display: none;
+  padding: 24px;
+}
+
+.unsupported > :not(.message) {
+  display: none;
+}
+
+.unsupported .message {
+  display: block;
+  font-size: 16px;
+}
+
+@media (min-width: 800px) {
+  .roll {
+    display: none;
+  }
+
+  #names > div > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    column-gap: calc(77 * var(--px));
+    width: calc(1087 * var(--px));
+    margin: auto;
+  }
+
+  article {
+    width: calc(791 * var(--px));
+    margin: auto;
+    padding: calc(170 * var(--px)) 0 var(--margin);
+  }
+
+  footer {
+    margin-top: calc(315 * var(--px));
+  }
+
+  nav {
+    right: var(--margin);
+    left: auto;
+    flex-direction: column;
+    gap: calc(19 * var(--px));
+    transform: none;
+  }
+
+  .words {
+    width: calc(682 * var(--px));
+    margin: auto;
+    padding: 0;
+  }
+
+  .words p:nth-child(3) {
+    text-align: left;
+  }
+
+  .words span {
+    display: inline;
+  }
+
+  .title {
+    justify-self: start;
+    width: calc(601 * var(--px));
+  }
+
+  h1 {
+    font-size: calc(38 * var(--px));
+  }
+}
+
+@media (max-width: 799px) {
+  /* The names fade before they reach the buttons */
+  #names::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc(200 * var(--px));
+    background: linear-gradient(#fff 33%, rgb(255 255 255 / 0) 73%);
+  }
+
+  article a {
+    margin-bottom: calc(4 * var(--px));
+    font-size: calc(20 * var(--px));
+  }
+
+  article h2::before {
+    font-size: calc(16 * var(--px));
+  }
+}
