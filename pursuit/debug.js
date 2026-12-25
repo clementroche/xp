@@ -1,4 +1,4 @@
-// A panel that takes apart what moves the shards. Each signal has a switch, a graph of what is heard,
+// A panel that takes apart what moves the statue and its shards. Each signal has a switch, a graph of what is heard,
 // and a solo that keeps only its movement and its part of the sound. #debug in the address opens it.
 import { BANDS } from './sound.js'
 
@@ -6,6 +6,12 @@ const SECONDS = 4 // shown by the graphs
 const HERTZ = [25, 12000] // shown by the spectrum
 const DECIBELS = [-100, -20]
 const SIGNALS = {
+  zoom: {
+    name: 'Statue zoom',
+    color: '#ffc83d',
+    source: 'Same timing as the beat',
+    effect: 'jumps close',
+  },
   beat: {
     name: 'Main beat',
     color: '#fff',
@@ -29,8 +35,11 @@ const STYLE = `
     background: rgb(12 12 12 / 0.85); font-size: 13px;
   }
   .panel[hidden] { display: none; }
-  canvas { display: block; width: 100%; height: 40px; }
-  .spectrum { height: 64px; }
+  canvas { display: block; width: 100%; height: 32px; }
+  .spectrum { height: 56px; }
+  .shots { display: flex; gap: 4px; margin: 4px 0 12px; }
+  .shots button { flex: 1; min-height: 28px; padding: 0; background: rgb(255 255 255 / 0.1); }
+  .shots [aria-current='true'] { background: #fff; color: #000; }
   .row { padding-top: 12px; }
   .head { display: flex; align-items: center; gap: 8px; }
   label { display: flex; flex: 1; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
@@ -61,6 +70,7 @@ function clear(canvas) {
 export class Debugger {
   // `onSolo` gets the name of a signal, or null. `onSeek` gets seconds.
   constructor({ onSolo, onSeek }) {
+    this.onSeek = onSeek
     this.solo = null
     this.history = []
 
@@ -74,6 +84,7 @@ export class Debugger {
           <input type="range" min="0" step="0.1" value="0" aria-label="Position in the track" disabled />
           <span>0:00</span>
         </div>
+        <div class="shots"></div>
         <canvas class="spectrum"></canvas>
         ${Object.entries(SIGNALS)
           .map(([key, { name, color, source, effect }]) => {
@@ -94,6 +105,7 @@ export class Debugger {
     this.panel = root.querySelector('.panel')
     this.position = root.querySelector('[type=range]')
     this.clock = root.querySelector('.seek span')
+    this.shots = root.querySelector('.shots')
     this.spectrum = root.querySelector('.spectrum')
     this.rows = [...root.querySelectorAll('.row')].map((element) => ({
       element,
@@ -121,7 +133,21 @@ export class Debugger {
     }
   }
 
-  // Whether a signal may move the shards
+  // The cuts of the camera, as { name, from, seek }. `seek` is where a click goes.
+  setShots(shots) {
+    this.shots.replaceChildren(
+      ...shots.map(({ name, from, seek }) => {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = `${name} ${formatTime(from)}`
+        button.dataset.from = from
+        button.addEventListener('click', () => this.onSeek(seek))
+        return button
+      }),
+    )
+  }
+
+  // Whether a signal may move anything
   isOn(key) {
     if (this.solo) return this.solo === key
     return this.rows.find((row) => row.key === key).checkbox.checked
@@ -147,6 +173,9 @@ export class Debugger {
     this.position.max = sound.buffer.duration
     this.position.value = time
     this.clock.textContent = formatTime(time)
+    const shots = [...this.shots.children]
+    const current = shots.findLast((shot) => time >= shot.dataset.from)
+    for (const shot of shots) shot.setAttribute('aria-current', shot === current)
     this.drawSpectrum(sound)
     for (const row of this.rows) this.drawSignal(row, time)
   }

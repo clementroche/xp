@@ -101,8 +101,8 @@ const pointerLight = { ...idleLight }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 const hatDetector = new HitDetector({ rise: 0.15, fade: 8 })
-// What is heard now, whether or not it moves the shards
-const heard = { beat: 0, bass: 0, synths: 0, hats: 0 }
+// What is heard now, whether or not it moves anything
+const heard = { zoom: 0, beat: 0, bass: 0, synths: 0, hats: 0 }
 const hits = new Set()
 
 let sound
@@ -128,6 +128,11 @@ function restart() {
 function setTrack(buffer) {
   cues = Math.abs(buffer.duration - ORIGINAL.duration) < 0.5 ? ORIGINAL : CUES
   sound.setTrack(buffer, cues.parts)
+  panel.setShots([
+    { name: 'Wide', from: 0, seek: 0 },
+    { name: 'Close-up', from: cues.closeUp, seek: cues.closeUp },
+    { name: 'Explosion', from: cues.explosion, seek: cues.explosion - 1 },
+  ])
 }
 
 function updateButton() {
@@ -153,9 +158,9 @@ async function toggle() {
   updateButton()
 }
 
-// The beat is heard in the kick, which is in the bass
+// The beat and the zoom are heard in the kick, which is in the bass
 function solo(name) {
-  sound?.solo(name === 'beat' ? 'bass' : name)
+  sound?.solo(name === 'beat' || name === 'zoom' ? 'bass' : name)
 }
 
 function seek(time) {
@@ -241,6 +246,7 @@ function listen(steps) {
     if (state.kick && !wasKick) {
       heard.beat = 1
       hits.add('beat')
+      if (!state.exploded) hits.add('zoom')
       if (state.exploded && panel.isOn('beat')) {
         state.beats++
         state.pulse = 1
@@ -559,6 +565,7 @@ async function init() {
       listen(steps)
       state.pulse *= Math.exp(-delta * BEAT_FADE)
       followBands(delta)
+      heard.zoom = Number(state.kick && !state.exploded)
       panel.update(sound, heard, hits)
       heard.beat *= Math.exp(-delta * BEAT_FADE)
       hits.clear()
@@ -571,7 +578,7 @@ async function init() {
     const float = [1.3, 1.7, 1.1].map(
       (speed, i) => Math.sin(state.time * speed * 0.35 + i * 2) * 0.15,
     )
-    const flash = state.kick && !state.exploded
+    const flash = state.kick && !state.exploded && panel.isOn('zoom')
     const pose = flash ? KICK : { ...REST, position: state.started ? REST.position : float }
     const strength = state.age && SHAKE * Math.exp(-state.age * SHAKE_FADE)
     const shake = [71, 83, 67].map((speed, i) => Math.sin(state.age * speed + i * 2) * strength)
