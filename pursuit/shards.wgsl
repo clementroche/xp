@@ -1,10 +1,11 @@
-// Each shard flies off, then is pulled back to the centre, where it drifts and tumbles in noise. On
-// every beat, all of them burst out and leap to another place in the noise.
+// Each shard is blown away from its place in the statue, then pulled back to the centre, where it
+// drifts and tumbles in noise. On every beat, all of them burst out and leap to another place in the
+// noise.
 
 struct Params {
   time: f32,
   easing: f32,
-  exploded: f32,
+  age: f32, // of the explosion, in seconds
   pulse: f32,
   beats: f32,
 }
@@ -21,6 +22,8 @@ struct Shard {
 const TAU = 6.283185307179586;
 const CENTRE = vec3f(0.0, 0.8, 0.0);
 const CLOUD_SIZE = 0.55;
+const BLAST_TIME = 0.4; // seconds before the shards are pulled back
+const BLAST_DRAG = 6.0; // how suddenly they slow down
 
 fn hash(p: vec3f) -> vec3f {
   var q = vec3u(vec3i(p)) * vec3u(1597334673u, 3812015801u, 2798796415u);
@@ -54,7 +57,7 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
   if (i >= arrayLength(&shards)) {
     return;
   }
-  if (params.exploded == 0.0) {
+  if (params.age == 0.0) {
     shards[i] = Shard();
     return;
   }
@@ -74,10 +77,16 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
   // Pulled together at the centre of the statue, away from it on a beat
   let reach = 0.25 + 0.55 * fract(random.x * 13.0) + params.pulse * (0.4 + 0.8 * fract(random.x * 7.0));
   let goal = CENTRE + (home * reach + drift * 0.35) * CLOUD_SIZE - pivots[i].xyz;
-  var offset = shards[i].offset;
-  if (all(offset == vec3f(0.0))) {
-    offset = home * 1.3;
+  if (params.age < BLAST_TIME) {
+    // The closer to the centre, the harder it is blown
+    let away = pivots[i].xyz - CENTRE;
+    let direction = normalize(away + home * 0.25);
+    let speed = (1.0 + 0.9 * fract(random.x * 5.0)) / (0.6 + 0.5 * length(away));
+    shards[i].offset = direction * speed * (1.0 - exp(-BLAST_DRAG * params.age));
+  } else {
+    let pull = smoothstep(BLAST_TIME, BLAST_TIME + 0.6, params.age);
+    shards[i].offset = mix(shards[i].offset, goal, params.easing * pull);
   }
-  shards[i].offset = mix(offset, goal, params.easing);
-  shards[i].angle = 5.0 * noise(home * 0.5 + vec3f(t, 0.0, 17.0));
+  let spin = 1.0 - exp(-2.5 * params.age);
+  shards[i].angle = 5.0 * noise(home * 0.5 + vec3f(t, 0.0, 17.0)) * spin;
 }

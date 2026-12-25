@@ -1,7 +1,7 @@
 {
   "asset": {
     "version": "2.0",
-    "copyright": "CC BY 4.0, Satyr And Nymph Statue by artfletch, https://sketchfab.com/3d-models/satyr-and-nymph-statue-10a13a5defbe4873a9ce677b6d33c7f2, converted: meshes merged, texture turned into relief, occlusion added"
+    "copyright": "CC BY 4.0, Satyr And Nymph Statue by artfletch, https://sketchfab.com/3d-models/satyr-and-nymph-statue-10a13a5defbe4873a9ce677b6d33c7f2, converted: meshes merged, texture turned into relief, smoothed, occlusion added"
   },
   "scene": 0,
   "scenes": [
@@ -37,7 +37,7 @@
     {
       "bufferView": 0,
       "componentType": 5126,
-      "count": 68027,
+      "count": 75247,
       "type": "VEC3",
       "min": [
         -4.651892185211182,
@@ -53,27 +53,27 @@
     {
       "bufferView": 1,
       "componentType": 5126,
-      "count": 68027,
+      "count": 75247,
       "type": "VEC3"
     },
     {
       "bufferView": 2,
       "componentType": 5125,
-      "count": 299916,
+      "count": 342192,
       "type": "SCALAR"
     },
     {
       "bufferView": 3,
       "componentType": 5121,
       "normalized": true,
-      "count": 68027,
+      "count": 75247,
       "type": "SCALAR"
     },
     {
       "bufferView": 4,
       "componentType": 5123,
       "normalized": true,
-      "count": 68027,
+      "count": 75247,
       "type": "VEC2"
     }
   ],
@@ -81,38 +81,38 @@
     {
       "buffer": 0,
       "byteOffset": 0,
-      "byteLength": 816324,
+      "byteLength": 902964,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 816324,
-      "byteLength": 816324,
+      "byteOffset": 902964,
+      "byteLength": 902964,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 1632648,
-      "byteLength": 1199664,
+      "byteOffset": 1805928,
+      "byteLength": 1368768,
       "target": 34963
     },
     {
       "buffer": 0,
-      "byteOffset": 2832312,
-      "byteLength": 272108,
+      "byteOffset": 3174696,
+      "byteLength": 300988,
       "byteStride": 4,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 3104420,
-      "byteLength": 272108,
+      "byteOffset": 3475684,
+      "byteLength": 300988,
       "target": 34962
     }
   ],
   "buffers": [
     {
-      "byteLength": 3376528,
+      "byteLength": 3776672,
       "uri": "statue.bin"
     }
   ],

@@ -13,7 +13,7 @@ override HORIZONTAL = true;
 
 const BLOOM = 0.75;
 const SHIFT = 1.0 / 40.0;
-const KNEE = 0.7;
+const EXPOSURE = 1.3;
 
 struct Varyings {
   @builtin(position) clip: vec4f,
@@ -47,7 +47,10 @@ fn image(uv: vec2f) -> vec3f {
     + textureSampleLevel(bloom3, linear, uv, 0.0).rgb * 0.6
     + textureSampleLevel(bloom4, linear, uv, 0.0).rgb * 0.4
     + textureSampleLevel(bloom5, linear, uv, 0.0).rgb * 0.2;
-  return textureSampleLevel(source, linear, uv, 0.0).rgb + glow * BLOOM;
+  // The gold keeps its shape in the highlights, the glow doesn't: it burns
+  let gold = textureSampleLevel(source, linear, uv, 0.0).rgb;
+  let peak = max(max(gold.r, gold.g), max(gold.b, 1e-4));
+  return gold * (1.0 - exp(-EXPOSURE * peak)) / peak + glow * BLOOM;
 }
 
 @fragment
@@ -55,13 +58,10 @@ fn composite(in: Varyings) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(source));
   let direction = in.uv - 0.5;
   let shift = 0.7 * length(direction) * direction * size * SHIFT;
-  let color = vec3f(
+  return vec4f(
     image(in.uv - shift / size.x).r,
     image(in.uv).g,
     image(in.uv + shift / size.y).b,
+    1.0,
   );
-  // The glow on top of a highlight would clip to a flat yellow
-  let peak = max(max(color.r, color.g), max(color.b, 1e-4));
-  let limited = KNEE + (1.0 - KNEE) * (1.0 - exp((KNEE - peak) / (1.0 - KNEE)));
-  return vec4f(color * select(1.0, limited / peak, peak > KNEE), 1.0);
 }

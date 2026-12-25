@@ -7,7 +7,7 @@ struct Scene {
   position: vec3f,
   angle: f32,
   light: vec3f,
-  exploded: f32,
+  age: f32, // of the explosion, in seconds
 }
 
 struct Shard {
@@ -25,10 +25,8 @@ struct Varyings {
   @builtin(position) clip: vec4f,
   @location(0) world: vec3f,
   @location(1) normal: vec3f,
-  @location(2) local: vec3f,
-  @location(3) occlusion: f32,
-  @location(4) @interpolate(flat) spin: f32,
-  @location(5) uv: vec2f,
+  @location(2) occlusion: f32,
+  @location(3) uv: vec2f,
 }
 
 fn rotateX(v: vec3f, a: f32) -> vec3f {
@@ -47,7 +45,7 @@ fn tumble(v: vec3f, a: f32) -> vec3f {
   return rotateX(rotateY(rotateZ(v, a), a), a);
 }
 
-const SHARD_SIZE = 0.36; // they shrink as they fly off, to fit together at the centre
+const SHARD_SIZE = 0.36; // they shrink as they are pulled back, to fit together at the centre
 
 @vertex
 fn vertex(
@@ -59,7 +57,7 @@ fn vertex(
 ) -> Varyings {
   let shard = shards[u32(id)];
   let pivot = pivots[u32(id)].xyz;
-  let size = mix(1.0, SHARD_SIZE, scene.exploded);
+  let size = mix(1.0, SHARD_SIZE, smoothstep(0.1, 1.0, scene.age));
   let local = tumble((position - pivot) * size, shard.angle) + pivot + shard.offset;
   let world = rotateY(local, scene.angle) * scene.scale + scene.position;
 
@@ -67,10 +65,8 @@ fn vertex(
   out.clip = scene.viewProjection * vec4f(world, 1.0);
   out.world = world;
   out.normal = rotateY(tumble(normal, shard.angle), scene.angle);
-  out.local = position;
   // The folds open up when the statue breaks
-  out.occlusion = mix(occlusion, 1.0, scene.exploded * 0.7);
-  out.spin = shard.angle;
+  out.occlusion = mix(occlusion, 1.0, saturate(scene.age * 10.0) * 0.7);
   out.uv = uv;
   return out;
 }
@@ -81,6 +77,9 @@ const PATINA = vec3f(0.6, 0.38, 0.14); // what is left of the gold in the folds
 const ROUGHNESS = 0.27;
 const INTENSITY = 10.0;
 const REACH = 100.0;
+const BLAST = vec3f(0.0, 0.8, 0.0);
+const FLASH = 12.0;
+const BURN = 1.0; // where the light clips to white, before the glow
 
 fn shade(n: vec3f, v: vec3f, toLight: vec3f, alpha: f32, decay: f32, gold: vec3f) -> vec3f {
   let l = normalize(toLight);
@@ -101,43 +100,6 @@ fn shade(n: vec3f, v: vec3f, toLight: vec3f, alpha: f32, decay: f32, gold: vec3f
 
   let falloff = pow(saturate(1.0 - length(toLight) / REACH), decay);
   return fresnel * visibility * distribution * nl * falloff * INTENSITY * PI;
-}
-
-fn hash(p: vec3f) -> f32 {
-  let q = vec3u(vec3i(p)) * vec3u(1597334673u, 3812015801u, 2798796415u);
-  return f32((q.x ^ q.y ^ q.z) * 1597334673u) / f32(0xffffffffu);
-}
-
-// Value noise, with its slope in yzw
-fn noise(p: vec3f) -> vec4f {
-  let i = floor(p);
-  let f = p - i;
-  let u = f * f * (3.0 - 2.0 * f);
-  let du = 6.0 * f * (1.0 - f);
-  let a = hash(i);
-  let b = hash(i + vec3f(1.0, 0.0, 0.0));
-  let c = hash(i + vec3f(0.0, 1.0, 0.0));
-  let d = hash(i + vec3f(1.0, 1.0, 0.0));
-  let e = hash(i + vec3f(0.0, 0.0, 1.0));
-  let g = hash(i + vec3f(1.0, 0.0, 1.0));
-  let h = hash(i + vec3f(0.0, 1.0, 1.0));
-  let j = hash(i + vec3f(1.0));
-  let x = b - a;
-  let y = c - a;
-  let z = e - a;
-  let xy = a - b - c + d;
-  let yz = a - c - e + h;
-  let zx = a - b - e + g;
-  let xyz = -a + b + c - d + e - g - h + j;
-  return vec4f(
-    a + x * u.x + y * u.y + z * u.z + xy * u.x * u.y + yz * u.y * u.z + zx * u.z * u.x
-      + xyz * u.x * u.y * u.z,
-    du * vec3f(
-      x + xy * u.y + zx * u.z + xyz * u.y * u.z,
-      y + yz * u.z + xy * u.x + xyz * u.z * u.x,
-      z + zx * u.x + yz * u.y + xyz * u.x * u.y,
-    ),
-  );
 }
 
 // A soft light panel, seen in the direction of `r`. The rougher the gold, the blurrier its edges.
@@ -191,19 +153,12 @@ fn tangents(n: vec3f, world: vec3f, uv: vec2f) -> mat2x3f {
 
 @fragment
 fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  // Marks of the casting: slow waves, and a grain that fades where it is smaller than a pixel
-  let waves = noise(in.local * 9.0);
-  let grain = noise(in.local * 70.0);
-  let fade = saturate(1.0 - length(fwidth(in.local)) * 70.0);
-  let slope = waves.yzw * 0.02 + grain.yzw * 0.05 * fade;
-
   var n = normalize(in.normal);
-  let bump = rotateY(tumble(slope, in.spin), scene.angle);
-  // The details that are too fine for the mesh: locks of hair, eyelids, chips in the marble
+  // The details that are too fine for the mesh: locks of hair, eyelids, fingers
   let details = textureSample(relief, reliefSampler, in.uv).xyz * 2.0 - 1.0;
   let tilt = tangents(n, in.world, in.uv) * (details.xy * 2.0 * RELIEF);
   let occlusion = in.occlusion * saturate(1.0 + min(details.z, 0.0) * CAVITY);
-  n = normalize(n - bump + n * dot(bump, n) - tilt);
+  n = normalize(n - tilt);
   if (!front) {
     n = -n;
   }
@@ -211,7 +166,7 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) ve
   // Clean and polished, except in the folds
   let polish = smoothstep(0.35, 0.95, occlusion);
   let gold = mix(PATINA, GOLD, polish);
-  let roughness = mix(0.55, ROUGHNESS + (waves.x - 0.5) * 0.12, polish);
+  let roughness = mix(0.55, ROUGHNESS, polish);
 
   // Rougher where the normal turns within a pixel, or the highlights sparkle
   let dn1 = dpdx(n);
@@ -222,8 +177,11 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) ve
   let v = normalize(scene.camera - in.world);
   let nv = saturate(dot(n, v));
   var color = shade(n, v, scene.light - in.world, alpha, 2.0, gold);
-  // The explosion leaves a light in the middle of the statue
-  color += shade(n, v, -in.world, alpha, 1.0, gold) * scene.exploded;
+  // The explosion is a flash in the middle of the statue, and leaves a light there
+  if (scene.age > 0.0) {
+    let blast = 1.0 + FLASH * exp(-7.0 * scene.age);
+    color += shade(n, v, BLAST * scene.scale - in.world, alpha, 1.0, gold) * blast;
+  }
   color *= occlusion;
 
   let open = saturate(pow(nv + occlusion, exp2(-16.0 * alpha - 1.0)) - 1.0 + occlusion);
@@ -234,5 +192,5 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) ve
   let peak = max(max(color.r, color.g), max(color.b, 1e-4));
   color *= mix(vec3f(1.0, 0.86, 0.62), vec3f(1.0), smoothstep(0.0, 0.8, peak));
   let hue = mix(color / peak, vec3f(1.0, 0.97, 0.86), 0.85 * smoothstep(0.9, 5.0, peak));
-  return vec4f(hue * (1.0 - exp(-1.3 * peak)), 1.0);
+  return vec4f(min(hue * peak, vec3f(BURN)), 1.0);
 }

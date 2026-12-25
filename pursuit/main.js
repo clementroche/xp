@@ -30,6 +30,9 @@ const TURN_SPEED = 0.1
 
 const FRAME = 1 / 60 // the kick detector was tuned for 60 steps per second
 const KICK_HERTZ = 8180
+const AIM = 0.3 // seconds to recognise the statue before it explodes
+const SHAKE = 0.35 // of the camera at the explosion
+const SHAKE_FADE = 5 // per second
 const EASING = 0.1 // of the shards, per step
 const EASING_ON_BEAT = 0.35
 const BEAT_FADE = 5 // per second
@@ -65,7 +68,9 @@ const state = {
   light: [0, 0, 0],
   kick: false,
   closeUp: false,
+  aiming: false, // at the statue that is about to explode
   exploded: false,
+  age: 0, // of the explosion, in seconds
   beats: 0, // since the explosion
   pulse: 0, // 1 on a beat, then fades
 }
@@ -89,7 +94,8 @@ function restart() {
   state.time = 0
   state.angle = POSE
   state.beats = state.pulse = 0
-  state.closeUp = state.exploded = state.kick = false
+  state.age = 0
+  state.closeUp = state.aiming = state.exploded = state.kick = false
   moveCamera(LARGE, 0)
 }
 
@@ -200,10 +206,12 @@ function listen(steps) {
     state.angle = POSE
     moveCamera(FACE, 0)
   }
-  if (!state.exploded && sound.time > cues.explosion) {
-    state.exploded = true
+  if (!state.aiming && sound.time > cues.explosion - AIM) {
+    state.aiming = true
+    state.angle = POSE
     moveCamera(BLAST, 0)
   }
+  if (sound.time > cues.explosion) state.exploded = true
 }
 
 const subtract = (a, b) => a.map((v, i) => v - b[i])
@@ -477,6 +485,7 @@ async function init() {
       state.angle += delta * TURN_SPEED
       const steps = Math.floor((pending += delta / FRAME))
       pending -= steps
+      if (state.exploded) state.age += delta
       listen(steps)
       state.pulse *= Math.exp(-delta * BEAT_FADE)
       const angle = LIGHT_START + state.time * LIGHT_SPEED
@@ -490,21 +499,23 @@ async function init() {
     )
     const flash = state.kick && !state.exploded
     const pose = flash ? KICK : { ...REST, position: state.started ? REST.position : float }
-    const eye = camera.position.map((tween) => tween.value)
-    const target = camera.target.map((tween) => tween.value)
+    const strength = state.age && SHAKE * Math.exp(-state.age * SHAKE_FADE)
+    const shake = [71, 83, 67].map((speed, i) => Math.sin(state.age * speed + i * 2) * strength)
+    const eye = camera.position.map((tween, i) => tween.value + shake[i])
+    const target = camera.target.map((tween, i) => tween.value - shake[i])
     // prettier-ignore
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...viewProjection(eye, target),
       ...eye, pose.scale,
       ...pose.position, state.angle,
-      ...state.light, Number(state.exploded),
+      ...state.light, state.age,
     ]))
     const easing = EASING + (EASING_ON_BEAT - EASING) * state.pulse
     // prettier-ignore
     device.queue.writeBuffer(paramsBuffer, 0, new Float32Array([
       state.time * TURN_SPEED,
       running ? 1 - (1 - easing) ** (delta / FRAME) : 0,
-      Number(state.exploded),
+      state.age,
       state.pulse,
       state.beats, 0, 0, 0,
     ]))
