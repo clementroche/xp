@@ -1,5 +1,5 @@
 import { Debugger } from './debug.js'
-import { CUES, HitDetector, KickDetector, Sound } from './sound.js'
+import { CUES, HitDetector, Sound } from './sound.js'
 import { FLOATS_PER_VERTEX, loadStatue } from './statue.js'
 import { Tween } from './tween.js'
 
@@ -29,8 +29,7 @@ const LIGHT_START = -1.65
 const LIGHT_EASING = 4 // per second, how fast the light catches up with the pointer
 const TURN_SPEED = 0.1
 
-const FRAME = 1 / 60 // the kick detector was tuned for 60 steps per second
-const KICK_HERTZ = 8180
+const FRAME = 1 / 60
 const AIM = 0.3 // seconds to recognise the statue before it explodes
 const SHAKE = 0.35 // of the camera at the explosion
 const SHAKE_FADE = 5 // per second
@@ -38,8 +37,8 @@ const BEAT_FADE = 5 // per second
 const HAT_FADE = 9 // per second
 const WHIRL_SPEED = 4 // radians per second, when the synths are at their loudest
 
-// The original as it was in 2019, measured on a recording: the edit of the track, then the cuts and
-// the flashes, in seconds from the start of the music.
+// The original as it was in 2019, measured on a recording: the edit of the track, then the cuts, in
+// seconds from the start of the music.
 const ORIGINAL = {
   duration: 247.6, // of the whole track, to recognise it
   parts: [
@@ -48,24 +47,9 @@ const ORIGINAL = {
   ],
   closeUp: 17.82,
   explosion: 35.36,
-  beat: {
-    first: 1.89,
-    every: 1.101,
-    fills: [0.42, 0.72, 10.49, 10.59],
-    // Where the track has no kick, so nothing should jump
-    breaks: [
-      [51, 53],
-      [68.8, 70.5],
-      [86.3, 88.1],
-      [106, 158],
-      [174.3, 176.2],
-      [192.2, 194],
-      [211.7, 213.8],
-      [228.5, Infinity],
-    ],
-  },
 }
-const FLASH = 0.05
+const FLASH = 0.05 // seconds
+const LATE = 0.1 // seconds, for a beat to still count on a slow screen
 
 const easeOutQuart = (t) => 1 - (1 - t) ** 4
 const canvas = document.querySelector('canvas')
@@ -82,7 +66,8 @@ const state = {
   time: 0,
   angle: POSE,
   light: [0, 0, 0],
-  kick: false,
+  beat: undefined, // the time of the last one
+  isFlashing: false,
   closeUp: false,
   aiming: false, // at the statue that is about to explode
   exploded: false,
@@ -99,7 +84,6 @@ const state = {
 const idleLight = { angle: radians(45), height: 10 }
 const pointerLight = { ...idleLight }
 
-const detector = new KickDetector({ threshold: 100, decay: 1 })
 const hatDetector = new HitDetector({ rise: 0.15, fade: 8 })
 // What is heard now, whether or not it moves anything
 const heard = { zoom: 0, beat: 0, bass: 0, synths: 0, hats: 0 }
@@ -121,13 +105,16 @@ function restart() {
   state.beats = state.pulse = 0
   state.bass = state.whirl = state.hats = state.knock = 0
   state.age = 0
-  state.closeUp = state.aiming = state.exploded = state.kick = false
+  state.beat = undefined
+  state.isFlashing = false
+  state.closeUp = state.aiming = state.exploded = false
   moveCamera(LARGE, 0)
 }
 
-function setTrack(buffer) {
-  cues = Math.abs(buffer.duration - ORIGINAL.duration) < 0.5 ? ORIGINAL : CUES
-  sound.setTrack(buffer, cues.parts)
+async function setTrack(buffer) {
+  const newCues = Math.abs(buffer.duration - ORIGINAL.duration) < 0.5 ? ORIGINAL : CUES
+  await sound.setTrack(buffer, newCues.parts)
+  cues = newCues
   panel.setShots([
     { name: 'Wide', from: 0, seek: 0 },
     { name: 'Close-up', from: cues.closeUp, seek: cues.closeUp },
@@ -158,9 +145,9 @@ async function toggle() {
   updateButton()
 }
 
-// The beat and the zoom are heard in the kick, which is in the bass
+// The beat also triggers the zoom
 function solo(name) {
-  sound?.solo(name === 'beat' || name === 'zoom' ? 'bass' : name)
+  sound?.solo(name === 'zoom' ? 'beat' : name)
 }
 
 function seek(time) {
@@ -203,7 +190,7 @@ async function onDrop(event) {
   openCache()
     .then((cache) => cache.put('./track', new Response(file)))
     .catch(console.warn)
-  setTrack(track)
+  await setTrack(track)
   state.started = true
   restart()
   sound.play()
@@ -227,38 +214,15 @@ function moveIdleLight(delta) {
   ]
 }
 
-function isFlashing({ first, every, fills, breaks }, time) {
-  if (breaks.some(([start, end]) => time >= start && time < end)) return false
-  const since = [(time - first) % every, ...fills.map((fill) => time - fill)]
-  return since.some((elapsed) => elapsed >= 0 && elapsed < FLASH)
-}
-
-function listen(steps) {
-  for (let i = 0; i < steps; i++) {
-    const wasKick = state.kick
-    state.kick = cues.beat
-      ? isFlashing(cues.beat, sound.time)
-      : detector.update(sound.getLevel(KICK_HERTZ))
-    // What makes the statue flash makes the shards jump. Their light stays still, or they would flash
-    if (!state.exploded && state.kick && !(cues.beat && wasKick)) {
-      state.light[1] = Math.random() * 20 - 10
-    }
-    if (state.kick && !wasKick) {
-      heard.beat = 1
-      hits.add('beat')
-      if (!state.exploded) hits.add('zoom')
-      if (state.exploded && panel.isOn('beat')) {
-        state.beats++
-        state.pulse = 1
-      }
-    }
-  }
+function listen(delta) {
   if (sound.ended) {
     sound.stop()
     restart()
     sound.play()
   }
   followCues()
+  followBands(delta)
+  followBeat()
 }
 
 function followCues() {
@@ -275,10 +239,11 @@ function followCues() {
   if (sound.time > cues.explosion) state.exploded = true
 }
 
-// The shards follow what is heard: the bass swells the cloud, the synths make it whirl, and each hit
-// of the hi-hat knocks a few shards out.
+// The bass swells the cloud of shards, the synths make it whirl, and each hit of the hi-hat knocks a
+// few of them out.
 function followBands(delta) {
-  Object.assign(heard, sound.getBands())
+  const { bass, synths, hats } = sound.getBands()
+  Object.assign(heard, { bass, synths, hats })
   if (hatDetector.update(heard.hats, delta)) hits.add('hats')
   state.knock *= Math.exp(-delta * HAT_FADE)
   if (!state.exploded) return
@@ -287,6 +252,26 @@ function followBands(delta) {
   if (hits.has('hats') && panel.isOn('hats')) {
     state.hats++
     state.knock = 1
+  }
+}
+
+// Each beat makes the statue flash, then the shards burst.
+function followBeat() {
+  const { time } = sound
+  const beat = sound.beats.findLast((beat) => beat <= time)
+  state.isFlashing = !state.exploded && time - beat < FLASH
+  if (beat === state.beat) return
+  state.beat = beat
+  if (!(time - beat < LATE)) return // skipped by a jump in the track
+  heard.beat = 1
+  hits.add('beat')
+  if (!state.exploded) {
+    hits.add('zoom')
+    state.light[1] = Math.random() * 20 - 10
+  } else if (panel.isOn('beat')) {
+    // By their position only: with another light, they would flash
+    state.beats++
+    state.pulse = 1
   }
 }
 
@@ -546,7 +531,6 @@ async function init() {
   }
 
   let last
-  let pending = 0
 
   function frame(now) {
     const delta = Math.min((now - (last ?? now)) / 1000, 0.1)
@@ -559,13 +543,10 @@ async function init() {
     if (!state.started) moveIdleLight(delta)
     if (state.started && running) {
       state.angle += delta * TURN_SPEED
-      const steps = Math.floor((pending += delta / FRAME))
-      pending -= steps
       if (state.exploded) state.age += delta
-      listen(steps)
       state.pulse *= Math.exp(-delta * BEAT_FADE)
-      followBands(delta)
-      heard.zoom = Number(state.kick && !state.exploded)
+      listen(delta)
+      heard.zoom = Number(state.isFlashing)
       panel.update(sound, heard, hits)
       heard.beat *= Math.exp(-delta * BEAT_FADE)
       hits.clear()
@@ -578,7 +559,7 @@ async function init() {
     const float = [1.3, 1.7, 1.1].map(
       (speed, i) => Math.sin(state.time * speed * 0.35 + i * 2) * 0.15,
     )
-    const flash = state.kick && !state.exploded && panel.isOn('zoom')
+    const flash = state.isFlashing && panel.isOn('zoom')
     const pose = flash ? KICK : { ...REST, position: state.started ? REST.position : float }
     const strength = state.age && SHAKE * Math.exp(-state.age * SHAKE_FADE)
     const shake = [71, 83, 67].map((speed, i) => Math.sin(state.age * speed + i * 2) * strength)

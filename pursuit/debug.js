@@ -1,5 +1,6 @@
-// A panel that takes apart what moves the statue and its shards. Each signal has a switch, a graph of what is heard,
-// and a solo that keeps only its movement and its part of the sound. #debug in the address opens it.
+// A panel that takes apart what moves the statue and its shards. Each signal has a switch, a graph of
+// what is heard, and a solo that keeps only its movement and its part of the sound. #debug in the
+// address opens it.
 import { BANDS } from './sound.js'
 
 const SECONDS = 4 // shown by the graphs
@@ -9,13 +10,12 @@ const SIGNALS = {
   zoom: {
     name: 'Statue zoom',
     color: '#ffc83d',
-    source: 'Same timing as the beat',
+    source: 'Same clap as the main beat',
     effect: 'jumps close',
   },
   beat: {
     name: 'Main beat',
     color: '#fff',
-    source: 'Timing of the kick',
     effect: 'whole cloud bursts',
   },
   bass: { name: 'Bass', color: '#ff7a59', effect: 'cloud swells' },
@@ -200,7 +200,7 @@ export class Debugger {
   }
 
   // The whole sound, from low to high, with the band that each signal listens to
-  drawSpectrum({ decibels, bands, context: { sampleRate } }) {
+  drawSpectrum({ decibels, analyser, context: { sampleRate } }) {
     const { context, width, height } = clear(this.spectrum)
     const [low, high] = HERTZ.map(Math.log)
     const x = (hertz) => (width * (Math.log(hertz) - low)) / (high - low)
@@ -209,7 +209,7 @@ export class Debugger {
     curve.moveTo(0, height)
     for (let i = 1; i < decibels.length; i++) {
       const level = Math.min(Math.max((decibels[i] - quiet) / (loud - quiet), 0), 1)
-      curve.lineTo(x((i * sampleRate) / bands.fftSize), height * (1 - level))
+      curve.lineTo(x((i * sampleRate) / analyser.fftSize), height * (1 - level))
     }
     curve.lineTo(width, height)
     context.fillStyle = 'rgb(255 255 255 / 0.25)'
