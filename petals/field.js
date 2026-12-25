@@ -1,15 +1,16 @@
 // Draws the valley: maps of the land around the camera, then everything that stands on it.
 
-const SIZE = 200 // of the maps. Keep in sync with scene.wgsl
-const MAP_TEXELS = 400
+// Keep in sync with scene.wgsl
+const MAP_TEXELS = 800
+const WIND_TEXELS = 400
 const BEHIND = 4 // where the maps start, behind the camera
 const GROUND_VERTICES = 200 * 200 * 6
-const FAR_VERTICES = 280 * 230 * 6 // of the land further than the maps
-const BLADES = 1800000
+const FAR_VERTICES = 280 * 230 * 6 // of the land further than that
+const BLADES = 3000000
 const BLADE_BYTES = 32
 // Three pairs of triangles up the blade, then its tip
 const BLADE = [0, 2, 4].flatMap((i) => [0, 1, 2, 2, 1, 3].map((corner) => i + corner)).concat(6, 7, 8)
-const FLOWERS = 50 * 46 * 64 // columns, rows, then flowers in each cell
+const FLOWERS = 100 * 73 * 64 // columns, rows, then flowers in each cell
 const INSECTS = 350
 const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
 
@@ -208,21 +209,27 @@ export async function createField(canvas) {
   const simpleIndices = petals.flatMap((petal) =>
     [0, 6].flatMap((i) => [0, 2, 6, 6, 2, 8].map((corner) => petal + i + corner)),
   )
-  const flowerIndices = createBuffer(device, new Uint16Array([...petalIndices, ...simpleIndices]), INDEX)
+  // Further away they are a few pixels: the stem and some petals, flat
+  const tinyIndices = [0, 3, 4, 5, 6, 7, 8, 9, 10, 13, 18, 23, 28].flatMap((petal) =>
+    [0, 2, 9, 9, 2, 11].map((corner) => petal * 15 + corner),
+  )
+  const indices = new Uint16Array([...petalIndices, ...simpleIndices, ...tinyIndices])
+  const flowerIndices = createBuffer(device, indices, INDEX)
   const bladeIndices = createBuffer(device, new Uint16Array([...BLADE, 0]), INDEX) // by four bytes
-  const sceneBuffer = device.createBuffer({ size: 160 + STONES * 16, usage: UNIFORM | COPY_DST })
+  const sceneBuffer = device.createBuffer({ size: 160 + STONES * 16 + 80, usage: UNIFORM | COPY_DST })
 
   // The arguments of the draws. The shaders count the instances.
   const noFlowers = new Uint32Array([
     ...[petalIndices.length, 0, 0, 0, 0],
     ...[simpleIndices.length, 0, petalIndices.length, 0, 0],
+    ...[tinyIndices.length, 0, petalIndices.length + simpleIndices.length, 0, 0],
   ])
   const flowersDraw = createBuffer(device, noFlowers, STORAGE | INDIRECT | COPY_SRC)
   const shadowsDraw = createBuffer(device, new Uint32Array([6, 0, 0, 0, 6, 0, 0, 0]), INDIRECT)
   const noBlades = new Uint32Array([BLADE.length, 0, 0, 0, 0])
-  const bladesDraw = createBuffer(device, noBlades, STORAGE | INDIRECT)
+  const bladesDraw = createBuffer(device, noBlades, STORAGE | INDIRECT | COPY_SRC)
   const visibleBlades = device.createBuffer({ size: BLADES * BLADE_BYTES, usage: STORAGE | VERTEX })
-  const visibleFlowers = device.createBuffer({ size: FLOWERS * 8, usage: STORAGE | VERTEX })
+  const visibleFlowers = device.createBuffer({ size: FLOWERS * 12, usage: STORAGE | VERTEX })
 
   const createMap = (size = MAP_TEXELS, format = MAP_FORMAT) =>
     device
@@ -234,7 +241,7 @@ export async function createField(canvas) {
       .createView()
   const landMap = createMap()
   const lightMap = createMap()
-  const windMap = createMap()
+  const windMap = createMap(WIND_TEXELS)
   const shadowMap = createMap(SHADOW_TEXELS, SHADOW_FORMAT)
 
   const bind = (layout, ...resources) =>
@@ -260,6 +267,8 @@ export async function createField(canvas) {
   // The last stones thrown: x, s, and when
   const stones = Array.from({ length: STONES }, () => [0, 0, -100, 0])
   let gusts = 0
+  let mapped // where the maps were last drawn
+  let drawCalls = 0
   let color
   let depth
 
@@ -281,10 +290,13 @@ export async function createField(canvas) {
 
   // `eye` and `target` are relative to where the camera is along the valley. `gust` is there when the
   // pointer blows, from a place on screen to another one, from -1 to 1.
-  // `stone` is there when one is thrown, at a place on screen.
-  return function draw({ time, travelled, eye, target, gust, stone }) {
+  // `stone` is there when one is thrown, at a place on screen. `view` is there when the debugger looks
+  // from somewhere else, at what this camera draws.
+  function draw({ time, travelled, eye, target, gust, stone, view }) {
     resize()
-    const camera = getCamera(eye, target, canvas.width / canvas.height)
+    const aspect = canvas.width / canvas.height
+    const camera = getCamera(eye, target, aspect)
+    const seen = view ? [...getCamera(view.eye, view.target, aspect).slice(0, 28), ...eye] : camera
     // By whole steps, or the land would shiver as the maps move
     const start = Math.floor(travelled - BEHIND)
     const pointer = gust ? [gusts++ % GUSTS, gust.strength, ...gust.to, ...gust.from] : [0, 0, 0, 0, 0, 0]
@@ -296,7 +308,10 @@ export async function createField(canvas) {
     device.queue.writeBuffer(
       sceneBuffer,
       0,
-      new Float32Array([...camera, time, travelled, start, ...pointer, ...stones.flat()]),
+      new Float32Array([
+        ...[...seen, time, travelled, start, ...pointer, ...stones.flat()],
+        ...[...camera.slice(0, 16), view && !view.hasFog ? 0 : 1, view ? 1 : 0, 0, 0],
+      ]),
     )
 
     const encoder = device.createCommandEncoder()
@@ -309,8 +324,15 @@ export async function createField(canvas) {
       pass.draw(3)
       pass.end()
     }
-    drawMap(landMap, land, sceneGroup)
-    drawMap(lightMap, light, sceneGroup, landGroup)
+    // They only change when they move
+    // The wind, the shadows, then nine for the picture
+    drawCalls = 12
+    if (start !== mapped) {
+      drawCalls += 2
+      drawMap(landMap, land, sceneGroup)
+      drawMap(lightMap, light, sceneGroup, landGroup)
+      mapped = start
+    }
 
     const compute = (pipeline, count, ...groups) => {
       const pass = encoder.beginComputePass()
@@ -323,7 +345,7 @@ export async function createField(canvas) {
     drawMap(windMap, wind, sceneGroup, landGroup, gustsGroup)
     device.queue.writeBuffer(flowersDraw, 0, noFlowers)
     compute(listFlowers, Math.ceil(FLOWERS / 64), sceneGroup, mapsGroup, flowersGroup)
-    // One shadow for each flower on screen
+    // One shadow for each flower that is close enough
     encoder.copyBufferToBuffer(flowersDraw, 4, shadowsDraw, 4, 4)
     encoder.copyBufferToBuffer(flowersDraw, 24, shadowsDraw, 20, 4)
     const shadowPass = encoder.beginRenderPass({
@@ -365,6 +387,8 @@ export async function createField(canvas) {
     pass.drawIndexedIndirect(flowersDraw, 0)
     pass.setVertexBuffer(0, visibleFlowers, FLOWERS * 4)
     pass.drawIndexedIndirect(flowersDraw, 20)
+    pass.setVertexBuffer(0, visibleFlowers, FLOWERS * 8)
+    pass.drawIndexedIndirect(flowersDraw, 40)
     pass.setPipeline(grass)
     pass.setVertexBuffer(0, visibleBlades)
     pass.setIndexBuffer(bladeIndices, 'uint16')
@@ -382,4 +406,20 @@ export async function createField(canvas) {
     pass.end()
     device.queue.submit([encoder.finish()])
   }
+
+  // What the last frame drew. Only for the debugger.
+  async function count() {
+    const buffer = device.createBuffer({ size: 80, usage: COPY_DST | GPUBufferUsage.MAP_READ })
+    const encoder = device.createCommandEncoder()
+    encoder.copyBufferToBuffer(flowersDraw, 0, buffer, 0, 60)
+    encoder.copyBufferToBuffer(bladesDraw, 0, buffer, 60, 20)
+    device.queue.submit([encoder.finish()])
+    await buffer.mapAsync(GPUMapMode.READ)
+    const data = new Uint32Array(buffer.getMappedRange())
+    const counts = { flowers: data[1] + data[6] + data[11], blades: data[16], drawCalls }
+    buffer.destroy()
+    return counts
+  }
+
+  return { draw, count }
 }

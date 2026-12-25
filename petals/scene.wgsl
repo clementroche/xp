@@ -17,6 +17,11 @@ struct Scene {
   strength: f32, // of that gust
   pointer: vec4f, // where it is on screen, and where it was
   stones: array<vec4f, STONES>, // thrown in the river: x, s, and when
+  // What decides which plants are drawn. The same as viewProjection, unless the debugger looks from
+  // somewhere else.
+  culling: mat4x4f,
+  haze: f32, // 0 or 1
+  isDebug: f32,
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -26,10 +31,11 @@ struct Scene {
 @group(1) @binding(2) var wind: texture_2d<f32>; // push along x and s, from the pointer
 
 // Keep in sync with field.js
-const SIZE = 200.0; // of the maps
+const SIZE = 400.0; // of the maps
+const GROUND_SIZE = 200.0; // of the detailed ground, in the middle of the maps
 const GROUND_CELLS = 200u;
-const DEPTH = 180.0; // how far grass and flowers go
-const FAR_COLUMNS = 280u; // of the land further than the maps
+const DEPTH = 290.0; // how far grass and flowers go, up to where the haze hides everything
+const FAR_COLUMNS = 280u; // of the land further than the detailed ground
 const FAR_ROWS = 230u;
 const FAR_WIDTH = 1600.0;
 const FAR_STEP = 2.5; // along the valley
@@ -39,6 +45,10 @@ const SUN = vec3f(0.68, 0.53, -0.507); // from the right, ahead
 const HORIZON = vec3f(0.945, 0.95, 0.945);
 const HAZE = vec3f(0.80, 0.865, 0.895); // a little darker than the horizon, so the far hills show
 const GRASS_HEIGHT = 0.9;
+
+fn projectForCulling(position: vec3f) -> vec4f {
+  return scene.culling * vec4f(position, 1.0);
+}
 
 fn project(position: vec3f) -> vec4f {
   return scene.viewProjection * vec4f(position, 1.0);
@@ -73,11 +83,14 @@ fn getSky(direction: vec3f) -> vec3f {
 
 // The colour of a place in the space of the camera, through the air
 fn applyHaze(color: vec3f, point: vec3f) -> vec3f {
+  if (scene.haze == 0.0) {
+    return saturate(color);
+  }
   let ray = point - scene.eye;
   let distance = length(ray);
   let far = distance / 95.0;
   let veil = 0.25 * (1.0 - exp(-far * far));
-  let haze = mix(saturate(color), HAZE, max(veil, smoothstep(60.0, 310.0, distance)));
+  let haze = mix(saturate(color), HAZE, max(veil, smoothstep(60.0, DEPTH - 10.0, distance)));
   if (distance < 230.0) {
     return haze;
   }
@@ -85,16 +98,9 @@ fn applyHaze(color: vec3f, point: vec3f) -> vec3f {
   return mix(haze, getSky(ray / distance), smoothstep(230.0, 530.0, distance));
 }
 
-// Grass and flowers keep their size. Towards the end of the maps they take the colour of the ground,
-// each at its own distance, and are gone once nobody can tell. From 0 to 1.
-fn getPresence(x: f32, far: f32, chance: f32) -> f32 {
-  let end = mix(DEPTH - 36.0, DEPTH - 4.0, chance);
-  let side = mix(82.0, 98.0, chance);
-  return (1.0 - smoothstep(end - 50.0, end, far)) * (1.0 - smoothstep(side - 20.0, side, abs(x)));
-}
-
-fn getChance(x: f32) -> f32 {
-  return fract(x * 37.0);
+// Grass and flowers stop deep in the haze, each at its own distance
+fn isInside(x: f32, far: f32, chance: f32) -> bool {
+  return far < mix(DEPTH - 40.0, DEPTH - 3.0, chance) && abs(x) < SIZE / 2.0 - 1.0 - 25.0 * chance;
 }
 
 // Clouds of a fine day. They all have their flat base at the same height, so they make rows on the sky,
@@ -436,8 +442,9 @@ struct GroundVertex {
 fn groundVertex(@builtin(vertex_index) index: u32) -> GroundVertex {
   let cell = index / 6u;
   let corner = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1), vec2u(1, 0))[index % 6u];
-  let uv = vec2f(vec2u(cell % GROUND_CELLS, cell / GROUND_CELLS) + corner) / f32(GROUND_CELLS);
-  let spot = vec2f((uv.x - 0.5) * SIZE, scene.start + uv.y * SIZE);
+  let at = vec2f(vec2u(cell % GROUND_CELLS, cell / GROUND_CELLS) + corner) / f32(GROUND_CELLS);
+  let spot = vec2f((at.x - 0.5) * GROUND_SIZE, scene.start + at.y * GROUND_SIZE);
+  let uv = getUV(spot.x, spot.y);
   let point = place(spot.x, sampleLand(uv).x, spot.y);
   return GroundVertex(project(point), uv, spot, point);
 }
@@ -450,21 +457,22 @@ fn groundFragment(vertex: GroundVertex) -> @location(0) vec4f {
   return vec4f(getGroundColor(vertex.spot, vertex.point, map, sun, far), 1.0);
 }
 
-fn addPetals(grass: vec3f, amount: f32, sun: f32) -> vec3f {
-  return mix(grass, vec3f(0.95, 0.84, 0.72) * mix(0.62, 1.0, sun), 0.22 * amount);
-}
-
 fn getGroundColor(spot: vec2f, point: vec3f, map: vec4f, sun: f32, far: f32) -> vec3f {
   let grain = (noise(spot * 1.7) * 0.5 + noise(spot * 6.0) * 0.5 * exp(-far / 40.0)) * (1.0 - smoothstep(100.0, 200.0, far));
   // Between the blades up close, over them from afar
-  var grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, far)) + grain * 0.07);
+  let grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, far)) + grain * 0.07);
   // Where flowers are too far to be drawn, only their colour is left
-  grass = addPetals(grass, map.w * (1.0 - getPresence(spot.x, far, 0.5)), sun);
   let sand = getSandColor(sun) * (0.95 + grain * 0.09);
-  return applyHaze(mix(sand, grass, smoothstep(0.15, 0.6, map.y)), point);
+  var color = mix(sand, grass, smoothstep(0.15, 0.6, map.y));
+  if (scene.isDebug == 1.0) {
+    // Darker where the camera of the valley does not see
+    let seen = projectForCulling(point);
+    color *= select(1.0, 0.35, any(abs(seen.xy) > vec2f(seen.w)));
+  }
+  return applyHaze(color, point);
 }
 
-// The land further than the maps, up to where it turns into the sky. Its points are closer in the middle.
+// The land further than the detailed ground, up to where it turns into the sky. Its points are closer in the middle.
 
 struct FarVertex {
   @builtin(position) position: vec4f,
@@ -480,8 +488,8 @@ fn farVertex(@builtin(vertex_index) index: u32) -> FarVertex {
   let u = at.x / f32(FAR_COLUMNS) * 2.0 - 1.0;
   // By whole steps, or the hills would change shape as the camera moves
   let spot = vec2f((0.2 * u + 0.8 * u * u * u) * FAR_WIDTH / 2.0, (floor(scene.start / FAR_STEP) + at.y) * FAR_STEP);
-  // Below the maps where they are, with a small overlap
-  let inside = min(SIZE / 2.0 - abs(spot.x), scene.start + SIZE - spot.y);
+  // Below the detailed ground where it is, with a small overlap
+  let inside = min(GROUND_SIZE / 2.0 - abs(spot.x), scene.start + GROUND_SIZE - spot.y);
   if (inside > 12.0) {
     let hidden = place(spot.x, -5.0, spot.y);
     return FarVertex(project(hidden), spot, hidden);
@@ -512,7 +520,7 @@ fn farFragment(vertex: FarVertex) -> @location(0) vec4f {
   return vec4f(getGroundColor(p, vertex.point, map, lit, distance(vertex.point, scene.eye)), 1.0);
 }
 
-// Grass. The same everywhere, up to the end of the maps.
+// Grass. Thin blades around the camera, then fewer and wider ones up to the haze.
 
 const BREEZE = 0.15; // how much everything sways on its own, from 0 to 1
 
@@ -522,10 +530,12 @@ fn getWind(x: f32, s: f32) -> f32 {
 }
 
 // Keep in sync with field.js
-const BLADES = 1800000u;
+const NEAR_BLADES = 1800000u;
+const BLADES = 3000000u; // with the far ones
 
 const CLUMP = 1.15; // how far apart the tufts are
 const BLADE_WIDTH = 0.085;
+const NEAR_BLADES_SIZE = vec2f(200.0, 180.0); // where the thin ones are
 
 // What a draw needs. The shaders count the instances.
 struct Draw {
@@ -536,7 +546,7 @@ struct Draw {
 
 struct Blade {
   root: vec3f, // x, height, s
-  length: f32,
+  length: f32, // negative for a wide one
   lean: vec2f, // of the tip, along x and s, as a part of the length
   across: u32, // direction of its width
   look: u32, // tint, sunlight, force of the pointer, thickness of the grass around
@@ -579,12 +589,14 @@ fn listBlades(@builtin(global_invocation_id) invocation: vec3u) {
   var seed = id * 1664525u + 1013904223u;
   _ = random(&seed);
   // A blade that the camera has passed comes back at the other end, somewhere else
+  let isNear = id < NEAR_BLADES;
+  let area = select(vec2f(SIZE, DEPTH), NEAR_BLADES_SIZE, isNear);
   let phase = random(&seed);
-  let turn = ceil((scene.travelled - 2.0) / DEPTH - phase);
+  let turn = ceil((scene.travelled - 2.0) / area.y - phase);
   seed ^= bitcast<u32>(i32(turn)) * 2654435761u;
   _ = random(&seed);
-  var spot = vec2f((random(&seed) - 0.5) * SIZE, (turn + phase) * DEPTH);
-  let head = project(place(spot.x, sampleLand(getUV(spot.x, spot.y)).x + 0.5, spot.y));
+  var spot = vec2f((random(&seed) - 0.5) * area.x, (turn + phase) * area.y);
+  let head = projectForCulling(place(spot.x, sampleLand(getUV(spot.x, spot.y)).x + 0.5, spot.y));
   if (head.w < -1.0 || any(abs(head.xy) > vec2f(head.w * 1.02 + 3.0))) {
     return;
   }
@@ -595,9 +607,12 @@ fn listBlades(@builtin(global_invocation_id) invocation: vec3u) {
   spot -= out * 0.22;
   let uv = getUV(spot.x, spot.y);
   let map = sampleLand(uv);
-  let root = place(spot.x, map.x, spot.y);
   let size = smoothstep(0.1, 0.7, map.y);
-  if (size < 0.02 || getPresence(spot.x, distance(root, scene.eye), getChance(spot.x)) == 0.0) {
+  // Thin blades give way to the wide ones little by little, each at its own distance
+  let far = distance(place(spot.x, map.x, spot.y), scene.eye);
+  let chance = random(&seed);
+  let isThin = max(far / 174.0, abs(spot.x) / 98.0) < mix(0.5, 1.0, chance);
+  if (size < 0.02 || isThin != isNear || !isInside(spot.x, far, chance)) {
     return;
   }
   let variation = random(&seed);
@@ -616,7 +631,8 @@ fn listBlades(@builtin(global_invocation_id) invocation: vec3u) {
   let tint = saturate(map.z + (clump.chance.y - 0.5) * 0.42 + (variation - 0.5) * 0.26);
   var blade: Blade;
   blade.root = vec3f(spot.x, map.x - 0.04, spot.y);
-  blade.length = GRASS_HEIGHT * (0.7 + 0.6 * variation) * (0.72 + 0.62 * clump.chance.z) * (0.8 + 0.55 * map.z) * size;
+  blade.length = GRASS_HEIGHT * (0.7 + 0.6 * variation) * (0.72 + 0.62 * clump.chance.z) * (0.8 + 0.55 * map.z) * size *
+    select(-1.0, 1.0, isNear);
   blade.lean = lean;
   blade.across = pack2x16snorm(vec2f(cos(across), sin(across)));
   blade.look = pack4x8unorm(vec4f(tint, slope.z, length(push), size));
@@ -630,7 +646,6 @@ struct GrassVertex {
   @location(2) level: f32, // from the root to the tip
   @location(3) @interpolate(flat) look: vec4f,
   @location(4) above: f32, // the ground
-  @location(5) @interpolate(flat) presence: f32,
 }
 
 // Nine vertices along a curve: four pairs, then the tip
@@ -644,7 +659,7 @@ fn grassVertex(
 ) -> GrassVertex {
   let level = array(0.0, 0.3, 0.58, 0.82, 1.0)[index / 2u];
   let edge = select(f32(index % 2u) * 2.0 - 1.0, 0.0, index == 8u);
-  let length = rootAndLength.w;
+  let length = abs(rootAndLength.w);
 
   // It grows up, then its tip falls to the side
   let middle = vec3f(lean.x * 0.18, 0.62, -lean.y * 0.18) * length;
@@ -660,15 +675,14 @@ fn grassVertex(
   let wide = normalize(cross(along, view));
   side = normalize(side + wide * select(-0.6, 0.6, dot(side, wide) > 0.0));
   // A little wider from afar, to not become thinner than a pixel
-  let width = BLADE_WIDTH * (1.0 + 0.5 * smoothstep(15.0, 80.0, far)) * (1.0 - 0.75 * level * level) / 2.0;
+  let width = BLADE_WIDTH * select(1.0, 2.2, rootAndLength.w < 0.0) * (1.0 + 0.5 * smoothstep(15.0, 80.0, far)) * (1.0 - 0.75 * level * level) / 2.0;
   let position = spine + side * edge * width;
 
   var normal = normalize(cross(side, along));
   normal *= select(-1.0, 1.0, dot(normal, view) < 0.0);
   // Round, as if the blade was folded
   normal = normalize(normal + side * edge * 0.65);
-  let presence = getPresence(root.x, distance(root, scene.eye), getChance(root.x));
-  return GrassVertex(project(position), position, normal, level, look, position.y - root.y, presence);
+  return GrassVertex(project(position), position, normal, level, look, position.y - root.y);
 }
 
 @fragment
@@ -698,8 +712,6 @@ fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
   color += vec3f(0.95, 1.0, 0.82) * shine * 0.28 * sun * level * detail;
   // The sky, from above
   color += vec3f(0.02, 0.045, 0.06) * saturate(normal.y) * (1.0 - sun) * level;
-  let ground = getGrassColor(tint, vertex.look.y) * 0.92;
-  color = mix(ground, color, vertex.presence);
   return vec4f(applyHaze(color, vertex.point), 1.0);
 }
 
@@ -711,10 +723,11 @@ const SPRIG = 2u;
 
 // Keep in sync with field.js
 const FLOWER_CELL = 4.0;
-const FLOWER_COLUMNS = 50u;
+const FLOWER_COLUMNS = 100u;
 const FLOWERS_PER_CELL = 64u;
-const FLOWERS = 147200u;
+const FLOWERS = 467200u;
 const SIMPLE_FROM = 45.0;
+const TINY_FROM = 105.0;
 
 struct Flower {
   x: f32,
@@ -731,8 +744,6 @@ struct Flower {
   push: vec2f,
   sun: f32,
   color: vec3f,
-  ground: vec3f, // colour of the land from afar
-  presence: f32,
 }
 
 // The land is cut in cells, and each always holds the same flowers
@@ -753,8 +764,7 @@ fn getFlower(id: u32) -> Flower {
   flower.x = x;
   flower.s = s;
   flower.height = map.x;
-  flower.presence = getPresence(x, distance(place(x, map.x, s), scene.eye), getChance(x));
-  flower.exists = random(&seed) < map.w && flower.presence > 0.0;
+  flower.exists = random(&seed) < map.w && isInside(x, distance(place(x, map.x, s), scene.eye), fract(x * 37.0));
   flower.scale = 0.8 + random(&seed) * 0.5;
   flower.angle = random(&seed) * TAU;
   // Leaning towards the camera, more or less
@@ -780,14 +790,13 @@ fn getFlower(id: u32) -> Flower {
   flower.color = mix(flower.color, vec3f(0.84, 0.66, 0.44), flower.wilt * 0.65);
   flower.push = samplePush(uv) * getShiver(x, s) * PUSH_PLANTS;
   flower.sun = sampleLight(uv);
-  flower.ground = addPetals(getGrassColor(map.z, flower.sun) * 0.92, map.w, flower.sun);
   return flower;
 }
 
 // Lists the flowers on screen, to not draw the others
 
-// The near ones, then the ones that are small enough to be simpler
-@group(2) @binding(0) var<storage, read_write> flowerDraws: array<Draw, 2>;
+// The near ones, then the ones that are small enough to be simpler, then the tiny ones
+@group(2) @binding(0) var<storage, read_write> flowerDraws: array<Draw, 3>;
 @group(2) @binding(1) var<storage, read_write> visible: array<u32>;
 
 @compute @workgroup_size(64)
@@ -797,12 +806,14 @@ fn listFlowers(@builtin(global_invocation_id) invocation: vec3u) {
     return;
   }
   let flower = getFlower(id);
-  let head = project(place(flower.x, flower.height + 1.0, flower.s));
+  let head = projectForCulling(place(flower.x, flower.height + 1.0, flower.s));
   if (flower.exists && head.w > -1.0 && all(abs(head.xy) < vec2f(head.w * 1.05 + 4.0))) {
     if (head.w < SIMPLE_FROM) {
       visible[atomicAdd(&flowerDraws[0].instances, 1u)] = id;
-    } else {
+    } else if (head.w < TINY_FROM + 25.0 * fract(flower.x * 37.0)) {
       visible[FLOWERS + atomicAdd(&flowerDraws[1].instances, 1u)] = id;
+    } else {
+      visible[FLOWERS * 2u + atomicAdd(&flowerDraws[2].instances, 1u)] = id;
     }
   }
 }
@@ -948,7 +959,6 @@ struct FlowerVertex {
   @location(3) above: f32, // the ground
   @location(4) @interpolate(flat) color: vec3f,
   @location(5) @interpolate(flat) look: vec3f, // sunlight, light at the base, 1 for a petal and 0 for a leaf
-  @location(6) @interpolate(flat) ground: vec4f, // its colour, and how much of the flower is left
 }
 
 @vertex
@@ -971,8 +981,7 @@ fn flowerVertex(@builtin(vertex_index) index: u32, @location(0) id: u32) -> Flow
   // On the same side for the whole petal
   normal *= sign(dot(normal, petal.up));
   let look = vec3f(flower.sun, petal.dark, select(0.0, 1.0, part > 2u));
-  return FlowerVertex(project(position), position, normal, vec2f(side, along), position.y - flower.height, petal.color, look,
-    vec4f(flower.ground, flower.presence));
+  return FlowerVertex(project(position), position, normal, vec2f(side, along), position.y - flower.height, petal.color, look);
 }
 
 @fragment
@@ -1001,7 +1010,6 @@ fn flowerFragment(vertex: FlowerVertex) -> @location(0) vec4f {
   // Velvet: tiny hairs catch the light on the edges
   let velvet = pow(1.0 - abs(dot(normal, view)), 4.0);
   lit += mix(color, vec3f(1.0), 0.4) * shade * velvet * 0.2 * isPetal;
-  lit = mix(vertex.ground.rgb, lit, vertex.ground.a);
   return vec4f(applyHaze(lit, vertex.point), 1.0);
 }
 
