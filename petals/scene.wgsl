@@ -17,7 +17,6 @@ struct Scene {
 @group(0) @binding(1) var bilinear: sampler;
 @group(1) @binding(0) var land: texture_2d<f32>; // height, grass, tint, flowers
 @group(1) @binding(1) var light: texture_2d<f32>; // normal along x and s, sunlight
-@group(1) @binding(2) var petals: texture_2d<f32>;
 
 // Keep in sync with field.js
 const SIZE = 200.0; // of the maps
@@ -276,19 +275,25 @@ fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
 
 // Flowers. Each has its place and its size for good.
 
+const POMPOM = 0u;
+const DAISY = 1u;
+const SPRIG = 2u;
+
 // Keep in sync with field.js
 const FLOWER_CELL = 4.0;
 const FLOWER_COLUMNS = 50u;
-const FLOWERS_PER_CELL = 48u;
-const FLOWERS = 86400u;
+const FLOWERS_PER_CELL = 64u;
+const FLOWERS = 115200u;
 
 struct Flower {
   x: f32,
   s: f32,
   height: f32, // of the land
   exists: bool,
+  kind: u32,
   scale: f32,
   angle: f32,
+  tilt: vec2f,
   sun: f32,
   color: vec3f,
 }
@@ -312,21 +317,24 @@ fn getFlower(id: u32) -> Flower {
   flower.s = s;
   flower.height = map.x;
   flower.exists = random(&seed) < map.w;
-  flower.scale = 1.25 + random(&seed) * 0.6;
-  flower.angle = (random(&seed) - 0.5) * 2.4;
-  flower.color = getPetalColor(x, s, random(&seed));
+  flower.scale = 0.8 + random(&seed) * 0.5;
+  flower.angle = random(&seed) * TAU;
+  // Leaning towards the camera, more or less
+  flower.tilt = vec2f((random(&seed) - 0.5) * 1.1, 0.15 + random(&seed) * 0.8);
+  // All mixed, with more of one or the other in places
+  let pick = random(&seed) + noise(vec2f(x * 0.05, s * 0.04) + 77.0) * 0.3;
+  if (pick < 0.36) {
+    flower.kind = POMPOM;
+    flower.color = mix(vec3f(1.0, 0.58, 0.08), vec3f(1.0, 0.72, 0.20), random(&seed));
+  } else if (pick < 0.8) {
+    flower.kind = DAISY;
+    flower.color = select(vec3f(0.94, 0.83, 1.0), vec3f(0.78, 0.93, 0.98), pick > 0.64);
+  } else {
+    flower.kind = SPRIG;
+    flower.color = vec3f(0.99, 0.98, 0.95);
+  }
   flower.sun = sampleLight(uv);
   return flower;
-}
-
-// From the space of the poppy
-fn placeFlower(flower: Flower, point: vec3f) -> vec3f {
-  var p = point;
-  p.x += (0.12 + 0.12 * getWind(flower.x, flower.s)) * p.y * p.y;
-  p *= flower.scale;
-  let c = cos(flower.angle);
-  let s = sin(flower.angle);
-  return place(flower.x + c * p.x + s * p.z, flower.height + p.y, flower.s + s * p.x - c * p.z);
 }
 
 // Lists the flowers on screen, to not draw the others
@@ -337,7 +345,7 @@ struct Draw {
   firsts: array<u32, 3>,
 }
 
-@group(2) @binding(0) var<storage, read_write> poppies: Draw;
+@group(2) @binding(0) var<storage, read_write> flowerDraw: Draw;
 @group(2) @binding(1) var<storage, read_write> visible: array<u32>;
 
 @compute @workgroup_size(64)
@@ -349,54 +357,171 @@ fn listFlowers(@builtin(global_invocation_id) invocation: vec3u) {
   let flower = getFlower(id);
   let head = project(place(flower.x, flower.height + 1.0, flower.s));
   if (flower.exists && head.w > -1.0 && all(abs(head.xy) < vec2f(head.w * 1.05 + 4.0))) {
-    visible[atomicAdd(&poppies.flowers, 1u)] = id;
+    visible[atomicAdd(&flowerDraw.flowers, 1u)] = id;
   }
 }
 
-// Drifts of the same colour, and a few that got lost
-fn getPetalColor(x: f32, s: f32, chance: f32) -> vec3f {
-  let drift = noise(vec2f(x * 0.03, s * 0.024) + 77.0) + (chance - 0.5) * 0.9;
-  if (drift > 0.62) {
-    return vec3f(1.0, 0.95, 0.90);
-  }
-  if (drift > 0.34) {
-    return vec3f(1.0, 0.62, 0.68);
-  }
-  if (drift < -0.72) {
-    return vec3f(1.0, 0.60, 0.20);
-  }
-  return vec3f(0.95, 0.10, 0.07);
+// Everything in a flower is a petal: a grid of 3 by 5 points, bent and folded. The first one is the
+// stem, the next two are leaves.
+struct Petal {
+  origin: vec3f,
+  out: vec3f, // where it grows
+  up: vec3f,
+  size: vec2f, // half of the width, length
+  curl: f32, // how much it rises towards the tip
+  fold: f32, // how much its sides rise
+  tip: f32, // how wide it still is at the end
+  color: vec3f,
+  dark: f32, // light at its base
 }
 
-struct PoppyVertex {
+// `along` goes from 0 to 1, `side` from -1 to 1
+fn getPetalPoint(petal: Petal, side: f32, along: f32) -> vec3f {
+  let shape = (0.2 + 0.8 * smoothstep(0.0, 0.65, along)) * mix(sqrt(max(1.0 - pow(along, 4.0), 0.0)), 1.0, petal.tip);
+  let x = side * shape * petal.size.x;
+  let y = petal.curl * along * along * petal.size.y + petal.fold * abs(side) * shape * petal.size.x;
+  let length = (along - 0.07 * side * side * along) * petal.size.y;
+  return petal.origin + petal.out * length + petal.up * y + cross(petal.out, petal.up) * x;
+}
+
+// A petal around the centre of a flower, that opens by `rise`: 0 is flat, 1 is closed
+fn getHeadPetal(centre: vec3f, facing: vec3f, turn: f32, rise: f32, radius: f32) -> Petal {
+  let right = normalize(cross(facing, vec3f(0.31, 0.12, 0.94)));
+  let around = right * cos(turn) + cross(right, facing) * sin(turn);
+  var petal: Petal;
+  petal.out = normalize(around * cos(rise * TAU / 4.0) + facing * sin(rise * TAU / 4.0));
+  petal.up = normalize(facing - petal.out * dot(facing, petal.out) + around * -0.001);
+  petal.origin = centre + around * radius;
+  return petal;
+}
+
+fn getPetal(flower: Flower, index: u32) -> Petal {
+  let tall = select(1.55, 1.3, flower.kind == SPRIG);
+  let facing = normalize(vec3f(flower.tilt.x, 1.0, flower.tilt.y));
+  let head = vec3f(0.0, tall, 0.0) + facing * 0.02;
+  var seed = index * 7919u + bitcast<u32>(flower.angle);
+  _ = random(&seed);
+  let chance = random(&seed);
+  let green = vec3f(0.20, 0.36, 0.13);
+  var petal: Petal;
+  petal.dark = 0.7;
+
+  if (index == 0u) {
+    petal.out = vec3f(0.0, 1.0, 0.0);
+    petal.up = vec3f(0.0, 0.0, 1.0);
+    petal.size = vec2f(0.016, tall - 0.03);
+    petal.tip = 1.0;
+    petal.color = green;
+    return petal;
+  }
+  if (index < 3u) {
+    let turn = flower.angle + f32(index) * 2.6;
+    petal = getHeadPetal(vec3f(0.0, tall * (0.4 + 0.2 * f32(index)), 0.0), vec3f(0.0, 1.0, 0.0), turn, 0.4, 0.0);
+    petal.size = vec2f(0.075, 0.42);
+    petal.curl = -0.35;
+    petal.fold = 0.5;
+    petal.color = green * (0.9 + 0.4 * chance);
+    petal.dark = 0.6;
+    return petal;
+  }
+
+  let i = index - 3u;
+  if (flower.kind == POMPOM) {
+    // Three rings, from the widest to the one in the middle
+    let ring = select(select(0u, 1u, i >= 12u), 2u, i >= 22u);
+    let count = array(12.0, 10.0, 6.0)[ring];
+    let turn = flower.angle + (f32(i) + f32(ring) * 0.5 + chance * 0.4) * TAU / count;
+    petal = getHeadPetal(head, facing, turn, array(-0.04, 0.32, 0.66)[ring] + chance * 0.14, array(0.03, 0.02, 0.0)[ring]);
+    petal.size = vec2f(0.04, array(0.2, 0.21, 0.19)[ring] * (0.9 + 0.2 * chance));
+    petal.curl = array(-0.2, -0.3, -0.3)[ring];
+    petal.fold = 0.35;
+    petal.tip = 0.45;
+    petal.color = flower.color * array(0.9, 1.0, 1.1)[ring];
+    petal.dark = 0.62;
+    return petal;
+  }
+  if (flower.kind == DAISY) {
+    if (i < 8u) {
+      let turn = flower.angle + (f32(i) + chance * 0.25) * TAU / 8.0;
+      petal = getHeadPetal(head, facing, turn, 0.14 + chance * 0.1, 0.008);
+      petal.size = vec2f(0.066, 0.34 * (0.92 + 0.16 * chance));
+      petal.curl = -0.12;
+      petal.fold = 0.3;
+      petal.color = flower.color;
+      petal.dark = 0.74;
+      return petal;
+    }
+    // Then its heart
+    petal = getHeadPetal(head, facing, f32(i) * 2.4, 0.2 + 0.7 * chance, 0.0);
+    petal.size = vec2f(0.018, 0.065);
+    petal.tip = 0.8;
+    petal.color = vec3f(0.98, 0.90, 0.55);
+    return petal;
+  }
+
+  // Five small flowers, each at the end of its own stem
+  let bud = min(i, 27u) % 5u;
+  let turn = flower.angle + f32(bud) * TAU / 5.0;
+  let reach = 0.13 + 0.09 * f32(bud % 3u);
+  let end = vec3f(cos(turn) * reach, tall + 0.16 - 0.05 * f32(bud % 2u), sin(turn) * reach);
+  let start = vec3f(0.0, tall - 0.25, 0.0);
+  if (i < 5u) {
+    petal.origin = start;
+    petal.out = normalize(end - start);
+    petal.up = normalize(cross(petal.out, vec3f(1.0, 0.0, 0.2)));
+    petal.size = vec2f(0.009, distance(start, end));
+    petal.tip = 1.0;
+    petal.color = vec3f(0.42, 0.55, 0.30);
+    return petal;
+  }
+  petal = getHeadPetal(end, facing, f32(i / 5u) * TAU / 4.0 + turn, 0.15, 0.004);
+  petal.size = vec2f(0.036, 0.085);
+  petal.fold = 0.3;
+  petal.color = flower.color;
+  petal.dark = 0.8;
+  return petal;
+}
+
+fn placeFlower(flower: Flower, point: vec3f) -> vec3f {
+  let p = point * flower.scale;
+  let sway = vec2f(0.1 + 0.09 * getWind(flower.x, flower.s), 0.04 * sin(scene.time * 1.7 + flower.angle)) * p.y * p.y;
+  return place(flower.x + p.x + sway.x, flower.height + p.y, flower.s - p.z + sway.y);
+}
+
+struct FlowerVertex {
   @builtin(position) position: vec4f,
-  @location(0) uv: vec2f,
-  @location(1) @interpolate(flat) petals: vec3f,
-  @location(2) @interpolate(flat) sun: f32,
-  @location(3) @interpolate(flat) far: f32,
+  @location(0) color: vec3f,
 }
 
 @vertex
-fn poppyVertex(
-  @location(0) position: vec3f,
-  @location(1) uv: vec2f,
-  @location(2) id: u32,
-) -> PoppyVertex {
+fn flowerVertex(@builtin(vertex_index) index: u32, @location(0) id: u32) -> FlowerVertex {
   let flower = getFlower(id);
-  let point = placeFlower(flower, position);
-  let far = distance(place(flower.x, flower.height, flower.s), scene.eye);
-  return PoppyVertex(project(point), uv, flower.color, flower.sun, far);
+  let petal = getPetal(flower, index / 15u);
+  let side = f32(index % 3u) - 1.0;
+  let along = array(0.0, 0.3, 0.6, 0.86, 1.0)[index % 15u / 3u];
+  let point = getPetalPoint(petal, side, along);
+  let position = placeFlower(flower, point);
+
+  // The slope of each half of the petal, from two points next to this one
+  let inside = select(-sign(side), 0.5, side == 0.0) * 0.1;
+  let back = select(-0.05, 0.05, along < 0.5);
+  var normal = normalize(cross(
+    getPetalPoint(petal, side + inside, along * 0.98 + 0.01) - getPetalPoint(petal, side, along * 0.98 + 0.01),
+    getPetalPoint(petal, side, along + back) - point,
+  ));
+  normal *= sign(dot(normal, scene.eye - position));
+
+  // Petals are thin: some light goes through
+  let facing = dot(normal, SUN);
+  let glow = 0.7 + 0.3 * saturate(facing) + 0.16 * saturate(-facing) + 0.12 * normal.y;
+  let shade = mix(vec3f(0.62, 0.66, 0.76), vec3f(1.08, 1.05, 1.0), flower.sun);
+  let color = petal.color * glow * shade * mix(petal.dark, 1.04, smoothstep(0.0, 0.7, along));
+  return FlowerVertex(project(position), applyHaze(color, distance(position, scene.eye)));
 }
 
 @fragment
-fn poppyFragment(vertex: PoppyVertex) -> @location(0) vec4f {
-  let texel = textureSample(petals, bilinear, vertex.uv).rgb;
-  // Only the petals are pure red
-  let isPetal = saturate(1.0 - 4.0 * texel.g / max(texel.r, 0.01));
-  // From afar the texture blends with the black around the petals, so make up for it
-  let shade = pow(texel.r, mix(0.7, 0.25, smoothstep(15.0, 70.0, vertex.far)));
-  let color = mix(texel, vertex.petals * shade, isPetal) * mix(0.72, 1.12, vertex.sun);
-  return vec4f(applyHaze(color, vertex.far), 1.0);
+fn flowerFragment(vertex: FlowerVertex) -> @location(0) vec4f {
+  return vec4f(vertex.color, 1.0);
 }
 
 // River

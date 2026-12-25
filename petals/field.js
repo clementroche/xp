@@ -7,7 +7,8 @@ const GROUND_VERTICES = 200 * 200 * 6
 const BLADES = 1400000
 const BLADE_VERTICES = 5
 const BLADE = [0, 1, 2, 2, 4, 3, 3, 0, 2]
-const FLOWERS = 50 * 36 * 48 // columns, rows, then flowers in each cell
+const FLOWERS = 50 * 36 * 64 // columns, rows, then flowers in each cell
+const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
 
 const SAMPLES = 4
 const FOV = (42 * Math.PI) / 180
@@ -15,12 +16,6 @@ const NEAR = 0.5
 const FAR = 220
 const MAP_FORMAT = 'rgba16float'
 const DEPTH_FORMAT = 'depth24plus'
-
-async function load(name) {
-  const response = await fetch(new URL(name, import.meta.url))
-  if (!response.ok) throw new Error(`Could not load ${name}`)
-  return response
-}
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0)
@@ -51,30 +46,6 @@ function getCamera(eye, target, aspect) {
   ]
 }
 
-// The image, then half of it, down to a pixel
-async function createTexture(device, image) {
-  const levels = [image]
-  for (let size = image.width / 2; size >= 1; size /= 2) {
-    levels.push(
-      await createImageBitmap(levels.at(-1), {
-        resizeWidth: size,
-        resizeHeight: size,
-        resizeQuality: 'medium',
-      }),
-    )
-  }
-  const texture = device.createTexture({
-    size: [image.width, image.height],
-    mipLevelCount: levels.length,
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-  })
-  levels.forEach((source, mipLevel) =>
-    device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, [source.width, source.height]),
-  )
-  return texture
-}
-
 function createBuffer(device, data, usage) {
   const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
   device.queue.writeBuffer(buffer, 0, data)
@@ -89,15 +60,9 @@ export async function createField(canvas) {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [code, gltf, model, image] = await Promise.all([
-    load('./scene.wgsl').then((response) => response.text()),
-    load('./poppy/poppy.gltf').then((response) => response.json()),
-    load('./poppy/poppy.bin').then((response) => response.arrayBuffer()),
-    load('./poppy/petals.png')
-      .then((response) => response.blob())
-      .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none' })),
-  ])
-  const module = device.createShaderModule({ label: 'scene', code })
+  const response = await fetch(new URL('./scene.wgsl', import.meta.url))
+  if (!response.ok) throw new Error('Could not load scene.wgsl')
+  const module = device.createShaderModule({ label: 'scene', code: await response.text() })
 
   const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE
   const sceneLayout = device.createBindGroupLayout({
@@ -109,7 +74,7 @@ export async function createField(canvas) {
   // The light is made from the land, before there is any light to read
   const landLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility, texture: {} }] })
   const mapsLayout = device.createBindGroupLayout({
-    entries: [0, 1, 2].map((binding) => ({ binding, visibility, texture: {} })),
+    entries: [0, 1].map((binding) => ({ binding, visibility, texture: {} })),
   })
   const flowersLayout = device.createBindGroupLayout({
     entries: [0, 1].map((binding) => ({
@@ -127,40 +92,30 @@ export async function createField(canvas) {
       fragment: { module, entryPoint: fragment, targets: [{ format: MAP_FORMAT }] },
     })
   const fieldLayout = createLayout(sceneLayout, mapsLayout)
-  const createPipeline = (vertex, fragment, { buffers, cullMode } = {}) =>
+  const createPipeline = (vertex, fragment, { buffers } = {}) =>
     device.createRenderPipelineAsync({
       layout: fieldLayout,
       vertex: { module, entryPoint: vertex, buffers },
       fragment: { module, entryPoint: fragment, targets: [{ format }] },
-      primitive: { cullMode },
       depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less-equal', depthWriteEnabled: true },
       multisample: { count: SAMPLES },
     })
 
-  // From the glTF file, one buffer for the vertices and the indices
-  const [vertexView, indexView] = gltf.bufferViews
-  const poppyBuffers = [
-    {
-      arrayStride: vertexView.byteStride,
-      attributes: [
-        { shaderLocation: 0, offset: gltf.accessors[0].byteOffset ?? 0, format: 'float32x3' },
-        { shaderLocation: 1, offset: gltf.accessors[1].byteOffset, format: 'float32x2' },
-      ],
-    },
+  const flowerBuffers = [
     {
       arrayStride: 4,
       stepMode: 'instance',
-      attributes: [{ shaderLocation: 2, offset: 0, format: 'uint32' }],
+      attributes: [{ shaderLocation: 0, offset: 0, format: 'uint32' }],
     },
   ]
 
-  const [land, light, sky, ground, grass, poppies, water, list] = await Promise.all([
+  const [land, light, sky, ground, grass, flowers, water, list] = await Promise.all([
     createMapPipeline('landFragment', sceneLayout),
     createMapPipeline('lightFragment', sceneLayout, landLayout),
     createPipeline('screenVertex', 'skyFragment'),
     createPipeline('groundVertex', 'groundFragment'),
     createPipeline('grassVertex', 'grassFragment'),
-    createPipeline('poppyVertex', 'poppyFragment', { buffers: poppyBuffers, cullMode: 'back' }),
+    createPipeline('flowerVertex', 'flowerFragment', { buffers: flowerBuffers }),
     createPipeline('waterVertex', 'waterFragment'),
     device.createComputePipelineAsync({
       layout: createLayout(sceneLayout, mapsLayout, flowersLayout),
@@ -169,7 +124,11 @@ export async function createField(canvas) {
   ])
 
   const { VERTEX, INDEX, UNIFORM, STORAGE, INDIRECT, COPY_DST } = GPUBufferUsage
-  const poppyModel = createBuffer(device, model, VERTEX | INDEX)
+  // Two triangles between each point of a petal and the next ones
+  const petalIndices = Array.from({ length: PETALS }, (_, petal) =>
+    [0, 1, 3, 4, 6, 7, 9, 10].flatMap((i) => [0, 1, 3, 3, 1, 4].map((corner) => petal * 15 + i + corner)),
+  ).flat()
+  const flowerIndices = createBuffer(device, new Uint16Array(petalIndices), INDEX)
   const bladeIndices = createBuffer(
     device,
     new Uint32Array(BLADES * BLADE.length).map(
@@ -180,7 +139,7 @@ export async function createField(canvas) {
   const sceneBuffer = device.createBuffer({ size: 144, usage: UNIFORM | COPY_DST })
 
   // The arguments of the draw. The shader counts the instances.
-  const noFlowers = new Uint32Array([gltf.accessors[2].count, 0, 0, 0, 0])
+  const noFlowers = new Uint32Array([petalIndices.length, 0, 0, 0, 0])
   const flowersDraw = createBuffer(device, noFlowers, STORAGE | INDIRECT)
   const visibleFlowers = device.createBuffer({ size: FLOWERS * 4, usage: STORAGE | VERTEX })
 
@@ -206,7 +165,7 @@ export async function createField(canvas) {
     device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }),
   )
   const landGroup = bind(landLayout, landMap)
-  const mapsGroup = bind(mapsLayout, landMap, lightMap, (await createTexture(device, image)).createView())
+  const mapsGroup = bind(mapsLayout, landMap, lightMap)
   const flowersGroup = bind(flowersLayout, { buffer: flowersDraw }, { buffer: visibleFlowers })
 
   let color
@@ -274,10 +233,9 @@ export async function createField(canvas) {
     })
     pass.setBindGroup(0, sceneGroup)
     pass.setBindGroup(1, mapsGroup)
-    pass.setPipeline(poppies)
-    pass.setVertexBuffer(0, poppyModel, vertexView.byteOffset ?? 0, vertexView.byteLength)
-    pass.setIndexBuffer(poppyModel, 'uint16', indexView.byteOffset, indexView.byteLength)
-    pass.setVertexBuffer(1, visibleFlowers)
+    pass.setPipeline(flowers)
+    pass.setVertexBuffer(0, visibleFlowers)
+    pass.setIndexBuffer(flowerIndices, 'uint16')
     pass.drawIndexedIndirect(flowersDraw, 0)
     pass.setPipeline(grass)
     pass.setIndexBuffer(bladeIndices, 'uint32')
