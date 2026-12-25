@@ -47,7 +47,22 @@ const ORIGINAL = {
   ],
   closeUp: 17.82,
   explosion: 35.36,
-  beat: { first: 1.89, every: 1.101, fills: [0.42, 0.72, 10.49, 10.59] },
+  beat: {
+    first: 1.89,
+    every: 1.101,
+    fills: [0.42, 0.72, 10.49, 10.59],
+    // Where the track has no kick, so nothing should jump
+    breaks: [
+      [51, 53],
+      [68.8, 70.5],
+      [86.3, 88.1],
+      [106, 158],
+      [174.3, 176.2],
+      [192.2, 194],
+      [211.7, 213.8],
+      [228.5, Infinity],
+    ],
+  },
 }
 const FLASH = 0.05
 
@@ -179,7 +194,8 @@ function moveIdleLight(delta) {
   ]
 }
 
-function isFlashing({ first, every, fills }, time) {
+function isFlashing({ first, every, fills, breaks }, time) {
+  if (breaks.some(([start, end]) => time >= start && time < end)) return false
   const since = [(time - first) % every, ...fills.map((fill) => time - fill)]
   return since.some((elapsed) => elapsed >= 0 && elapsed < FLASH)
 }
