@@ -168,7 +168,7 @@ export function createSound(volume) {
       // It rises fast and falls slowly
       wind += (blow - wind) * (1 - Math.exp(-delta * (blow > wind ? 6 : 1.4)))
       if (!isOn) return
-      graph.gust.gain.setTargetAtTime(wind * 0.35, context.currentTime, 0.05)
+      graph.gust.gain.setTargetAtTime(wind * 0.1, context.currentTime, 0.05)
       graph.gustTone.frequency.setTargetAtTime(350 + wind * 650, context.currentTime, 0.05)
       untilBird -= delta
       if (untilBird > 0) return
