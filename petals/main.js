@@ -88,7 +88,10 @@ function onVolume() {
 }
 
 async function init() {
-  const draw = await createField(canvas)
+  const { draw, count, isBlowing } = await createField(canvas)
+  let debug
+  // Never in production
+  if (IS_LOCAL) import('./debug.js').then(({ createDebugger }) => (debug = createDebugger(sound, count)))
   const lenis = new Lenis({ infinite: true, syncTouch: true, touchMultiplier: TOUCH, smoothKeyboard: true })
   let scroll = lenis.scroll
   let travelled = 0
@@ -108,11 +111,12 @@ async function init() {
     for (const tween of [look.x, look.y]) tween.update(delta)
     const step = getScrollStep() * SCROLL
     travelled += delta * DRIFT + step
-    const gust = getGust(now / 1000)
-    sound.update(
-      Math.max(gust?.strength ?? 0, Math.min(Math.abs(step) / Math.max(delta, 0.001) / 60, 1)),
-      delta,
-    )
+    const view = debug?.getView()
+    // From another camera, the pointer is not where it seems to be
+    const gust = view ? undefined : getGust(now / 1000)
+    // The pointer is silent in the sky
+    const blown = gust && isBlowing() ? gust.strength : 0
+    sound.update(Math.max(blown, Math.min(Math.abs(step) / Math.max(delta, 0.001) / 60, 1)), delta)
 
     draw({
       time: now / 1000,
@@ -120,7 +124,8 @@ async function init() {
       eye: [getRiver(travelled + 6) * 0.8 + look.x.value * LOOK.x, HEIGHT + look.y.value * LOOK.y, 0],
       target: [(getRiver(travelled + 30) + getRiver(travelled + 60)) * 0.4, 3.8, -AHEAD],
       gust,
-      stone,
+      stone: view ? undefined : stone,
+      view,
     })
     stone = undefined
     requestAnimationFrame(frame)
@@ -136,9 +141,6 @@ window.addEventListener('pointerup', startSound)
 window.addEventListener('keydown', startSound)
 button.addEventListener('click', toggleSound)
 slider.addEventListener('input', onVolume)
-
-// Never in production
-if (IS_LOCAL) import('./debug.js').then(({ createDebugger }) => createDebugger(sound))
 
 init().catch((error) => {
   console.error(error)
