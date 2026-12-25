@@ -1,0 +1,367 @@
+// Draws the valley: maps of the land around the camera, then everything that stands on it.
+
+const SIZE = 200 // of the maps. Keep in sync with scene.wgsl
+const MAP_TEXELS = 400
+const BEHIND = 4 // where the maps start, behind the camera
+const GROUND_VERTICES = 200 * 200 * 6
+const BLADES = 1400000
+const BLADE_BYTES = 32
+// Three pairs of triangles up the blade, then its tip
+const BLADE = [0, 2, 4].flatMap((i) => [0, 1, 2, 2, 1, 3].map((corner) => i + corner)).concat(6, 7, 8)
+const FLOWERS = 50 * 36 * 64 // columns, rows, then flowers in each cell
+const INSECTS = 350
+const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
+
+const GUSTS = 64
+const GUST_BYTES = 32
+const STONES = 8
+
+const SAMPLES = 4
+const FOV = (42 * Math.PI) / 180
+const NEAR = 0.5
+const FAR = 220
+const MAP_FORMAT = 'rgba16float'
+const DEPTH_FORMAT = 'depth24plus'
+const SHADOW_TEXELS = 1024 // keep in sync with scene.wgsl
+const SHADOW_FORMAT = 'r8unorm'
+
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0)
+const normalize = (v) => v.map((x) => x / Math.hypot(...v))
+
+function getCamera(eye, target, aspect) {
+  const back = normalize(eye.map((v, i) => v - target[i]))
+  const right = normalize(cross([0, 1, 0], back))
+  const up = cross(back, right)
+  // As wide as it is on a square screen when the screen is tall, or the river would be all there is
+  const tan = Math.tan(FOV / 2) * Math.max(1, 0.8 / aspect)
+  const range = FAR / (NEAR - FAR)
+  const rows = [
+    [...right, -dot(right, eye)].map((v) => v / (tan * aspect)),
+    [...up, -dot(up, eye)].map((v) => v / tan),
+    [...back, -dot(back, eye)].map((v, i) => v * range + (i === 3 ? range * NEAR : 0)),
+    [...back, -dot(back, eye)].map((v) => -v),
+  ]
+  return [
+    ...[0, 1, 2, 3].flatMap((column) => rows.map((row) => row[column])),
+    ...right.map((v) => v * tan * aspect),
+    0,
+    ...up.map((v) => v * tan),
+    0,
+    ...back.map((v) => -v),
+    0,
+    ...eye,
+  ]
+}
+
+// Where a place on screen meets the level of the river: x, and how far ahead of the camera
+function findWater(camera, eye, [x, y]) {
+  const [right, up, forward] = [16, 20, 24].map((i) => camera.slice(i, i + 3))
+  const ray = forward.map((v, i) => v + right[i] * x + up[i] * y)
+  if (ray[1] >= 0) return
+  const far = -eye[1] / ray[1]
+  return [eye[0] + ray[0] * far, -eye[2] - ray[2] * far]
+}
+
+function createBuffer(device, data, usage) {
+  const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
+  device.queue.writeBuffer(buffer, 0, data)
+  return buffer
+}
+
+export async function createField(canvas) {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
+  if (!adapter) throw new Error('WebGPU is not available')
+  const device = await adapter.requestDevice()
+  const format = navigator.gpu.getPreferredCanvasFormat()
+  const context = canvas.getContext('webgpu')
+  context.configure({ device, format, alphaMode: 'opaque' })
+
+  const response = await fetch(new URL('./scene.wgsl', import.meta.url))
+  if (!response.ok) throw new Error('Could not load scene.wgsl')
+  const module = device.createShaderModule({ label: 'scene', code: await response.text() })
+
+  const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE
+  const sceneLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility, buffer: {} },
+      { binding: 1, visibility, sampler: {} },
+    ],
+  })
+  // The light is made from the land, before there is any light to read
+  const landLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility, texture: {} }] })
+  const mapsLayout = device.createBindGroupLayout({
+    entries: [0, 1, 2].map((binding) => ({ binding, visibility, texture: {} })),
+  })
+  const listLayout = device.createBindGroupLayout({
+    entries: [0, 1].map((binding) => ({
+      binding,
+      visibility: GPUShaderStage.COMPUTE,
+      buffer: { type: 'storage' },
+    })),
+  })
+  const gustsLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'storage' },
+      },
+    ],
+  })
+  const createLayout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
+
+  const createMapPipeline = (fragment, ...layouts) =>
+    device.createRenderPipelineAsync({
+      layout: createLayout(...layouts),
+      vertex: { module, entryPoint: 'screenVertex' },
+      fragment: { module, entryPoint: fragment, targets: [{ format: MAP_FORMAT }] },
+    })
+  // The last one is the map of the shadows
+  const fieldLayout = createLayout(sceneLayout, mapsLayout, landLayout)
+  const createComputePipeline = (compute, ...layouts) =>
+    device.createComputePipelineAsync({
+      layout: createLayout(...layouts),
+      compute: { module, entryPoint: compute },
+    })
+  const createPipeline = (vertex, fragment, { buffers, blend } = {}) =>
+    device.createRenderPipelineAsync({
+      layout: fieldLayout,
+      vertex: { module, entryPoint: vertex, buffers },
+      fragment: { module, entryPoint: fragment, targets: [{ format, blend }] },
+      depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less-equal', depthWriteEnabled: !blend },
+      multisample: { count: SAMPLES },
+    })
+
+  const flowerBuffers = [
+    {
+      arrayStride: 4,
+      stepMode: 'instance',
+      attributes: [{ shaderLocation: 0, offset: 0, format: 'uint32' }],
+    },
+  ]
+
+  // Over what is already there, with the transparency already in the colour
+  const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+
+  const bladeBuffers = [
+    {
+      arrayStride: BLADE_BYTES,
+      stepMode: 'instance',
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x4' },
+        { shaderLocation: 1, offset: 16, format: 'float32x2' },
+        { shaderLocation: 2, offset: 24, format: 'snorm16x2' },
+        { shaderLocation: 3, offset: 28, format: 'unorm8x4' },
+      ],
+    },
+  ]
+
+  const [
+    land,
+    light,
+    sky,
+    ground,
+    grass,
+    flowers,
+    water,
+    insects,
+    shadow,
+    listFlowers,
+    listBlades,
+    wind,
+    blow,
+  ] = await Promise.all([
+    createMapPipeline('landFragment', sceneLayout),
+    createMapPipeline('lightFragment', sceneLayout, landLayout),
+    createPipeline('screenVertex', 'skyFragment'),
+    createPipeline('groundVertex', 'groundFragment'),
+    createPipeline('grassVertex', 'grassFragment', { buffers: bladeBuffers }),
+    createPipeline('flowerVertex', 'flowerFragment', { buffers: flowerBuffers }),
+    createPipeline('waterVertex', 'waterFragment'),
+    createPipeline('insectVertex', 'insectFragment', { blend: { color: over, alpha: over } }),
+    device.createRenderPipelineAsync({
+      layout: createLayout(sceneLayout, mapsLayout),
+      vertex: { module, entryPoint: 'shadowVertex', buffers: flowerBuffers },
+      fragment: {
+        module,
+        entryPoint: 'shadowFragment',
+        targets: [{ format: SHADOW_FORMAT, blend: { color: over, alpha: over } }],
+      },
+    }),
+    createComputePipeline('listFlowers', sceneLayout, mapsLayout, listLayout),
+    createComputePipeline('listBlades', sceneLayout, mapsLayout, listLayout),
+    createMapPipeline('windFragment', sceneLayout, landLayout, gustsLayout),
+    createComputePipeline('blow', sceneLayout, landLayout, gustsLayout),
+  ])
+
+  const { VERTEX, INDEX, UNIFORM, STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage
+  // Two triangles between each point of a petal and the next ones
+  const petalIndices = Array.from({ length: PETALS }, (_, petal) =>
+    [0, 1, 3, 4, 6, 7, 9, 10].flatMap((i) => [0, 1, 3, 3, 1, 4].map((corner) => petal * 15 + i + corner)),
+  ).flat()
+  const flowerIndices = createBuffer(device, new Uint16Array(petalIndices), INDEX)
+  const bladeIndices = createBuffer(device, new Uint16Array([...BLADE, 0]), INDEX) // by four bytes
+  const sceneBuffer = device.createBuffer({ size: 160 + STONES * 16, usage: UNIFORM | COPY_DST })
+
+  // The arguments of the draws. The shaders count the instances.
+  const noFlowers = new Uint32Array([petalIndices.length, 0, 0, 0, 0])
+  const flowersDraw = createBuffer(device, noFlowers, STORAGE | INDIRECT | COPY_SRC)
+  const shadowsDraw = createBuffer(device, new Uint32Array([6, 0, 0, 0]), INDIRECT)
+  const noBlades = new Uint32Array([BLADE.length, 0, 0, 0, 0])
+  const bladesDraw = createBuffer(device, noBlades, STORAGE | INDIRECT)
+  const visibleBlades = device.createBuffer({ size: BLADES * BLADE_BYTES, usage: STORAGE | VERTEX })
+  const visibleFlowers = device.createBuffer({ size: FLOWERS * 4, usage: STORAGE | VERTEX })
+
+  const createMap = (size = MAP_TEXELS, format = MAP_FORMAT) =>
+    device
+      .createTexture({
+        size: [size, size],
+        format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      })
+      .createView()
+  const landMap = createMap()
+  const lightMap = createMap()
+  const windMap = createMap()
+  const shadowMap = createMap(SHADOW_TEXELS, SHADOW_FORMAT)
+
+  const bind = (layout, ...resources) =>
+    device.createBindGroup({
+      layout,
+      entries: resources.map((resource, binding) => ({ binding, resource })),
+    })
+  const sceneGroup = bind(
+    sceneLayout,
+    { buffer: sceneBuffer },
+    device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }),
+  )
+  const landGroup = bind(landLayout, landMap)
+  const shadowsGroup = bind(landLayout, shadowMap)
+  const mapsGroup = bind(mapsLayout, landMap, lightMap, windMap)
+  const bladesGroup = bind(listLayout, { buffer: bladesDraw }, { buffer: visibleBlades })
+  const flowersGroup = bind(listLayout, { buffer: flowersDraw }, { buffer: visibleFlowers })
+
+  const gustsGroup = bind(gustsLayout, {
+    buffer: device.createBuffer({ size: GUSTS * GUST_BYTES, usage: STORAGE }),
+  })
+
+  // The last stones thrown: x, s, and when
+  const stones = Array.from({ length: STONES }, () => [0, 0, -100, 0])
+  let gusts = 0
+  let color
+  let depth
+
+  function resize() {
+    const ratio = Math.min(window.devicePixelRatio, 2)
+    const limit = device.limits.maxTextureDimension2D
+    const [width, height] = [canvas.clientWidth, canvas.clientHeight].map((size) =>
+      Math.max(1, Math.min(Math.round(size * ratio), limit)),
+    )
+    if (color && canvas.width === width && canvas.height === height) return
+    canvas.width = width
+    canvas.height = height
+    color?.destroy()
+    depth?.destroy()
+    const target = { size: [width, height], sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
+    color = device.createTexture({ ...target, format })
+    depth = device.createTexture({ ...target, format: DEPTH_FORMAT })
+  }
+
+  // `eye` and `target` are relative to where the camera is along the valley. `gust` is there when the
+  // pointer blows, from a place on screen to another one, from -1 to 1.
+  // `stone` is there when one is thrown, at a place on screen.
+  return function draw({ time, travelled, eye, target, gust, stone }) {
+    resize()
+    const camera = getCamera(eye, target, canvas.width / canvas.height)
+    // By whole steps, or the land would shiver as the maps move
+    const start = Math.floor(travelled - BEHIND)
+    const pointer = gust ? [gusts++ % GUSTS, gust.strength, ...gust.to, ...gust.from] : [0, 0, 0, 0, 0, 0]
+    const splash = stone && findWater(camera, eye, stone)
+    if (splash) {
+      stones.shift()
+      stones.push([splash[0], travelled + splash[1], time, 0])
+    }
+    device.queue.writeBuffer(
+      sceneBuffer,
+      0,
+      new Float32Array([...camera, time, travelled, start, ...pointer, ...stones.flat()]),
+    )
+
+    const encoder = device.createCommandEncoder()
+    const drawMap = (view, pipeline, ...groups) => {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+      })
+      pass.setPipeline(pipeline)
+      groups.forEach((group, i) => pass.setBindGroup(i, group))
+      pass.draw(3)
+      pass.end()
+    }
+    drawMap(landMap, land, sceneGroup)
+    drawMap(lightMap, light, sceneGroup, landGroup)
+
+    const compute = (pipeline, count, ...groups) => {
+      const pass = encoder.beginComputePass()
+      pass.setPipeline(pipeline)
+      groups.forEach((group, i) => pass.setBindGroup(i, group))
+      pass.dispatchWorkgroups(count)
+      pass.end()
+    }
+    if (gust) compute(blow, 1, sceneGroup, landGroup, gustsGroup)
+    drawMap(windMap, wind, sceneGroup, landGroup, gustsGroup)
+    device.queue.writeBuffer(flowersDraw, 0, noFlowers)
+    compute(listFlowers, Math.ceil(FLOWERS / 64), sceneGroup, mapsGroup, flowersGroup)
+    // One shadow for each flower on screen
+    encoder.copyBufferToBuffer(flowersDraw, 4, shadowsDraw, 4, 4)
+    const shadowPass = encoder.beginRenderPass({
+      colorAttachments: [{ view: shadowMap, loadOp: 'clear', storeOp: 'store' }],
+    })
+    shadowPass.setPipeline(shadow)
+    shadowPass.setBindGroup(0, sceneGroup)
+    shadowPass.setBindGroup(1, mapsGroup)
+    shadowPass.setVertexBuffer(0, visibleFlowers)
+    shadowPass.drawIndirect(shadowsDraw, 0)
+    shadowPass.end()
+    device.queue.writeBuffer(bladesDraw, 0, noBlades)
+    compute(listBlades, Math.ceil(BLADES / 64), sceneGroup, mapsGroup, bladesGroup)
+
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: color.createView(),
+          resolveTarget: context.getCurrentTexture().createView(),
+          loadOp: 'clear',
+          storeOp: 'discard',
+        },
+      ],
+      depthStencilAttachment: {
+        view: depth.createView(),
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'discard',
+      },
+    })
+    pass.setBindGroup(0, sceneGroup)
+    pass.setBindGroup(1, mapsGroup)
+    pass.setBindGroup(2, shadowsGroup)
+    pass.setPipeline(flowers)
+    pass.setVertexBuffer(0, visibleFlowers)
+    pass.setIndexBuffer(flowerIndices, 'uint16')
+    pass.drawIndexedIndirect(flowersDraw, 0)
+    pass.setPipeline(grass)
+    pass.setVertexBuffer(0, visibleBlades)
+    pass.setIndexBuffer(bladeIndices, 'uint16')
+    pass.drawIndexedIndirect(bladesDraw, 0)
+    pass.setPipeline(ground)
+    pass.draw(GROUND_VERTICES)
+    pass.setPipeline(water)
+    pass.draw(6)
+    pass.setPipeline(sky)
+    pass.draw(3)
+    pass.setPipeline(insects)
+    pass.draw(INSECTS * 6)
+    pass.end()
+    device.queue.submit([encoder.finish()])
+  }
+}

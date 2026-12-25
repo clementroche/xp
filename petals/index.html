@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>petals</title>
+    <style>
+      html {
+        overscroll-behavior: none;
+        scrollbar-width: none;
+      }
+
+      /* Long enough for Lenis to scroll, and loop */
+      body {
+        height: 20000px;
+        margin: 0;
+        background: #faf8f2;
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+      }
+
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        touch-action: none;
+        transition: opacity 2s;
+      }
+
+      .ready canvas {
+        opacity: 1;
+      }
+
+      .sound {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        display: flex;
+        align-items: center;
+        color: #4c5a4a;
+        opacity: 0;
+        transition: opacity 2s;
+      }
+
+      .ready .sound {
+        opacity: 1;
+      }
+
+      input {
+        width: 96px;
+        height: 40px;
+        margin: 0;
+        appearance: none;
+        background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+        color: inherit;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      input::-webkit-slider-thumb {
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        border: 0;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      input::-moz-range-thumb {
+        width: 12px;
+        height: 12px;
+        border: 0;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      button {
+        width: 92px;
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        text-align: right;
+        cursor: pointer;
+      }
+
+      p {
+        display: none;
+        margin: 0;
+        padding: 24px;
+      }
+
+      .unsupported {
+        height: auto;
+      }
+
+      .unsupported canvas,
+      .unsupported .sound {
+        display: none;
+      }
+
+      .unsupported p {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <div class="sound" data-lenis-prevent>
+      <input type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Volume" />
+      <button type="button" aria-pressed="false">Sound off</button>
+    </div>
+    <p>This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
