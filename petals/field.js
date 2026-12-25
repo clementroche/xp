@@ -1,23 +1,21 @@
-// Draws the field: a land that never repeats, its grass, the poppies and the butterflies.
+// Draws the valley: maps of the land around the camera, then everything that stands on it.
 
-const FIELD = 64 // keep in sync with scene.wgsl
-const LAND_SIZE = FIELD * 2 // texels
-const GROUND_VERTICES = FIELD * FIELD * 6
-const BLADES = FIELD * 5000
+const SIZE = 200 // of the maps. Keep in sync with scene.wgsl
+const MAP_TEXELS = 400
+const BEHIND = 4 // where the maps start, behind the camera
+const GROUND_VERTICES = 200 * 200 * 6
+const BLADES = 450000
 const BLADE_VERTICES = 5
 const BLADE = [0, 1, 2, 2, 4, 3, 3, 0, 2]
-export const POPPIES = FIELD * 30
-const BUTTERFLIES = FIELD
-const FLUTTER = 0.002 // how far a butterfly wanders in one frame at 60 per second
+const POPPIES = 2000
+const DOTS = 100000
 
 const SAMPLES = 4
-const SKY = [235 / 255, 230 / 255, 224 / 255, 1]
-const FOV = (37 * Math.PI) / 180
-const NEAR = 1
-const FAR = FIELD
-const LAND_FORMAT = 'rg16float'
+const FOV = (42 * Math.PI) / 180
+const NEAR = 0.5
+const FAR = 220
+const MAP_FORMAT = 'rgba16float'
 const DEPTH_FORMAT = 'depth24plus'
-const PICK_FORMAT = 'r32uint'
 
 async function load(name) {
   const response = await fetch(new URL(name, import.meta.url))
@@ -25,59 +23,37 @@ async function load(name) {
   return response
 }
 
-const loadImage = async (name) =>
-  createImageBitmap(await (await load(name)).blob(), { colorSpaceConversion: 'none' })
-
-const cross = (a, b) => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-]
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0)
 const normalize = (v) => v.map((x) => x / Math.hypot(...v))
 
-// Both matrices of a camera that looks at the centre of the field
-function getMatrices(position, aspect) {
-  const back = normalize(position)
+function getCamera(eye, target, aspect) {
+  const back = normalize(eye.map((v, i) => v - target[i]))
   const right = normalize(cross([0, 1, 0], back))
   const up = cross(back, right)
-  const axes = [right, up, back]
-  const view = [0, 1, 2].flatMap((i) => [...axes.map((axis) => axis[i]), 0])
-  view.push(...axes.map((axis) => -dot(axis, position)), 1)
-
-  const scale = 1 / Math.tan(FOV / 2)
+  // As wide as it is on a square screen when the screen is tall, or the river would be all there is
+  const tan = Math.tan(FOV / 2) * Math.max(1, 0.8 / aspect)
   const range = FAR / (NEAR - FAR)
-  const viewProjection = [0, 4, 8, 12].flatMap((i) => [
-    (view[i] * scale) / aspect,
-    view[i + 1] * scale,
-    view[i + 2] * range + view[i + 3] * range * NEAR,
-    -view[i + 2],
-  ])
-  return [...viewProjection, ...view]
-}
-
-function createTexture(device, layers) {
-  const { width, height } = layers[0][0]
-  const texture = device.createTexture({
-    size: [width, height, layers.length],
-    mipLevelCount: layers[0].length,
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-  })
-  layers.forEach((levels, layer) =>
-    levels.forEach((source, mipLevel) =>
-      device.queue.copyExternalImageToTexture(
-        { source },
-        { texture, mipLevel, origin: [0, 0, layer] },
-        [source.width, source.height],
-      ),
-    ),
-  )
-  return texture
+  const rows = [
+    [...right, -dot(right, eye)].map((v) => v / (tan * aspect)),
+    [...up, -dot(up, eye)].map((v) => v / tan),
+    [...back, -dot(back, eye)].map((v, i) => v * range + (i === 3 ? range * NEAR : 0)),
+    [...back, -dot(back, eye)].map((v) => -v),
+  ]
+  return [
+    ...[0, 1, 2, 3].flatMap((column) => rows.map((row) => row[column])),
+    ...right.map((v) => v * tan * aspect),
+    0,
+    ...up.map((v) => v * tan),
+    0,
+    ...back.map((v) => -v),
+    0,
+    ...eye,
+  ]
 }
 
 // The image, then half of it, down to a pixel
-async function createMipmaps(image) {
+async function createTexture(device, image) {
   const levels = [image]
   for (let size = image.width / 2; size >= 1; size /= 2) {
     levels.push(
@@ -88,7 +64,16 @@ async function createMipmaps(image) {
       }),
     )
   }
-  return levels
+  const texture = device.createTexture({
+    size: [image.width, image.height],
+    mipLevelCount: levels.length,
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  })
+  levels.forEach((source, mipLevel) =>
+    device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, [source.width, source.height]),
+  )
+  return texture
 }
 
 function createBuffer(device, data, usage) {
@@ -105,30 +90,46 @@ export async function createField(canvas) {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [code, gltf, model, petals, hoveredPetals, butterflyImage] = await Promise.all([
+  const [code, gltf, model, image] = await Promise.all([
     load('./scene.wgsl').then((response) => response.text()),
     load('./poppy/poppy.gltf').then((response) => response.json()),
     load('./poppy/poppy.bin').then((response) => response.arrayBuffer()),
-    loadImage('./poppy/petals.png').then(createMipmaps),
-    loadImage('./poppy/petals-hover.png').then(createMipmaps),
-    loadImage('./butterfly.png'),
+    load('./poppy/petals.png')
+      .then((response) => response.blob())
+      .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none' })),
   ])
   const module = device.createShaderModule({ label: 'scene', code })
 
-  const { VERTEX, FRAGMENT } = GPUShaderStage
+  const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
   const sceneLayout = device.createBindGroupLayout({
-    entries: [{ binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} }],
-  })
-  const layout = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
-      { binding: 1, visibility: VERTEX | FRAGMENT, sampler: {} },
-      { binding: 2, visibility: FRAGMENT, sampler: {} },
-      { binding: 3, visibility: VERTEX, texture: {} },
-      { binding: 4, visibility: FRAGMENT, texture: { viewDimension: '2d-array' } },
-      { binding: 5, visibility: FRAGMENT, texture: {} },
+      { binding: 0, visibility, buffer: {} },
+      { binding: 1, visibility, sampler: {} },
     ],
   })
+  // The light is made from the land, before there is any light to read
+  const landLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility, texture: {} }] })
+  const mapsLayout = device.createBindGroupLayout({
+    entries: [0, 1, 2].map((binding) => ({ binding, visibility, texture: {} })),
+  })
+  const createLayout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
+
+  const createMapPipeline = (fragment, ...layouts) =>
+    device.createRenderPipelineAsync({
+      layout: createLayout(...layouts),
+      vertex: { module, entryPoint: 'screenVertex' },
+      fragment: { module, entryPoint: fragment, targets: [{ format: MAP_FORMAT }] },
+    })
+  const fieldLayout = createLayout(sceneLayout, mapsLayout)
+  const createPipeline = (vertex, fragment, { buffers, cullMode } = {}) =>
+    device.createRenderPipelineAsync({
+      layout: fieldLayout,
+      vertex: { module, entryPoint: vertex, buffers },
+      fragment: { module, entryPoint: fragment, targets: [{ format }] },
+      primitive: { cullMode },
+      depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less-equal', depthWriteEnabled: true },
+      multisample: { count: SAMPLES },
+    })
 
   // From the glTF file, one buffer for the vertices and the indices
   const [vertexView, indexView] = gltf.bufferViews
@@ -140,77 +141,21 @@ export async function createField(canvas) {
         { shaderLocation: 1, offset: gltf.accessors[1].byteOffset, format: 'float32x2' },
       ],
     },
-    {
-      arrayStride: 20,
-      stepMode: 'instance',
-      attributes: [
-        { shaderLocation: 2, offset: 0, format: 'float32x4' },
-        { shaderLocation: 3, offset: 16, format: 'float32' },
-      ],
-    },
   ]
-  const butterflyBuffers = [
-    {
-      arrayStride: 16,
-      stepMode: 'instance',
-      attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }],
-    },
-  ]
-  const blend = {
-    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
-    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-  }
 
-  const createPipeline = (vertex, fragment, { buffers, cullMode, blend, picks } = {}) =>
-    device.createRenderPipelineAsync({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module, entryPoint: vertex, buffers },
-      fragment: {
-        module,
-        entryPoint: fragment,
-        targets: [picks ? { format: PICK_FORMAT } : { format, blend }],
-      },
-      primitive: { cullMode },
-      depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less-equal', depthWriteEnabled: true },
-      multisample: { count: picks ? 1 : SAMPLES },
-    })
+  const [land, light, sky, ground, grass, poppies, dots, water] = await Promise.all([
+    createMapPipeline('landFragment', sceneLayout),
+    createMapPipeline('lightFragment', sceneLayout, landLayout),
+    createPipeline('screenVertex', 'skyFragment'),
+    createPipeline('groundVertex', 'groundFragment'),
+    createPipeline('grassVertex', 'grassFragment'),
+    createPipeline('poppyVertex', 'poppyFragment', { buffers: poppyBuffers, cullMode: 'back' }),
+    createPipeline('dotVertex', 'dotFragment'),
+    createPipeline('waterVertex', 'waterFragment'),
+  ])
 
-  const poppyOptions = { buffers: poppyBuffers, cullMode: 'back' }
-  const [land, ground, grass, poppies, butterflies, pickGround, pickGrass, pickPoppies] =
-    await Promise.all([
-      device.createRenderPipelineAsync({
-        layout: device.createPipelineLayout({ bindGroupLayouts: [sceneLayout] }),
-        vertex: { module, entryPoint: 'landVertex' },
-        fragment: { module, entryPoint: 'landFragment', targets: [{ format: LAND_FORMAT }] },
-      }),
-      createPipeline('groundVertex', 'groundFragment'),
-      createPipeline('grassVertex', 'grassFragment'),
-      createPipeline('poppyVertex', 'poppyFragment', poppyOptions),
-      createPipeline('butterflyVertex', 'butterflyFragment', { buffers: butterflyBuffers, blend }),
-      createPipeline('groundVertex', 'pickNothing', { picks: true }),
-      createPipeline('grassVertex', 'pickNothing', { picks: true }),
-      createPipeline('poppyVertex', 'pickPoppy', { ...poppyOptions, picks: true }),
-    ])
-
-  const { VERTEX: VERTICES, INDEX, UNIFORM, COPY_DST, MAP_READ } = GPUBufferUsage
-  const poppyModel = createBuffer(device, model, VERTICES | INDEX)
-  const poppyPlaces = createBuffer(
-    device,
-    new Float32Array(
-      Array.from({ length: POPPIES }, () => [
-        Math.random(),
-        Math.random(),
-        Math.random() * Math.PI * 0.7,
-        1.5 + Math.random() * 0.5,
-        0.75 + Math.random() * 0.2,
-      ]).flat(),
-    ),
-    VERTICES,
-  )
-  const butterflyData = new Float32Array(BUTTERFLIES * 4).map((_, i) =>
-    i % 4 === 3 ? Math.random() * Math.PI : Math.random(),
-  )
-  const butterflyPlaces = createBuffer(device, butterflyData, VERTICES)
+  const { VERTEX, INDEX, UNIFORM, COPY_DST } = GPUBufferUsage
+  const poppyModel = createBuffer(device, model, VERTEX | INDEX)
   const bladeIndices = createBuffer(
     device,
     new Uint32Array(BLADES * BLADE.length).map(
@@ -218,56 +163,31 @@ export async function createField(canvas) {
     ),
     INDEX,
   )
+  const sceneBuffer = device.createBuffer({ size: 144, usage: UNIFORM | COPY_DST })
 
-  const landTexture = device.createTexture({
-    size: [LAND_SIZE, LAND_SIZE],
-    format: LAND_FORMAT,
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-  })
-  const filters = { magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' }
-  const resources = [
-    device.createSampler(filters),
-    device.createSampler({ ...filters, mipmapFilter: 'linear' }),
-    landTexture.createView(),
-    createTexture(device, [petals, hoveredPetals]).createView(),
-    createTexture(device, [[butterflyImage]]).createView(),
-  ]
+  const createMap = () =>
+    device
+      .createTexture({
+        size: [MAP_TEXELS, MAP_TEXELS],
+        format: MAP_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      })
+      .createView()
+  const landMap = createMap()
+  const lightMap = createMap()
 
-  // One for the screen, one for the pixel under the pointer
-  const createScene = () => {
-    const buffer = device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST })
-    return {
-      buffer,
-      landGroup: device.createBindGroup({
-        layout: sceneLayout,
-        entries: [{ binding: 0, resource: { buffer } }],
-      }),
-      group: device.createBindGroup({
-        layout,
-        entries: [{ buffer }, ...resources].map((resource, binding) => ({ binding, resource })),
-      }),
-    }
-  }
-  const screen = createScene()
-  const picker = createScene()
-
-  function writeScene({ buffer }, matrices, { centre, zoom, time, offset, hovered }) {
-    const data = new ArrayBuffer(160)
-    new Float32Array(data).set([...matrices, ...centre, ...zoom, time, offset])
-    new Uint32Array(data)[38] = hovered
-    device.queue.writeBuffer(buffer, 0, data)
-  }
-
-  const createTarget = (size, format, sampleCount, usage = 0) =>
-    device.createTexture({
-      size,
-      format,
-      sampleCount,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | usage,
+  const bind = (layout, ...resources) =>
+    device.createBindGroup({
+      layout,
+      entries: resources.map((resource, binding) => ({ binding, resource })),
     })
-  const pickColor = createTarget([1, 1], PICK_FORMAT, 1, GPUTextureUsage.COPY_SRC)
-  const pickDepth = createTarget([1, 1], DEPTH_FORMAT, 1)
-  const pickResult = device.createBuffer({ size: 4, usage: COPY_DST | MAP_READ })
+  const sceneGroup = bind(
+    sceneLayout,
+    { buffer: sceneBuffer },
+    device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }),
+  )
+  const landGroup = bind(landLayout, landMap)
+  const mapsGroup = bind(mapsLayout, landMap, lightMap, (await createTexture(device, image)).createView())
 
   let color
   let depth
@@ -283,106 +203,66 @@ export async function createField(canvas) {
     canvas.height = height
     color?.destroy()
     depth?.destroy()
-    color = createTarget([width, height], format, SAMPLES)
-    depth = createTarget([width, height], DEPTH_FORMAT, SAMPLES)
+    const target = { size: [width, height], sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
+    color = device.createTexture({ ...target, format })
+    depth = device.createTexture({ ...target, format: DEPTH_FORMAT })
   }
 
-  function drawField(pass, { group }, pipelines) {
-    pass.setBindGroup(0, group)
-    pass.setPipeline(pipelines.poppies)
-    pass.setVertexBuffer(0, poppyModel, vertexView.byteOffset ?? 0, vertexView.byteLength)
-    pass.setVertexBuffer(1, poppyPlaces)
-    pass.setIndexBuffer(poppyModel, 'uint16', indexView.byteOffset, indexView.byteLength)
-    pass.drawIndexed(gltf.accessors[2].count, POPPIES)
-    pass.setPipeline(pipelines.grass)
-    pass.setIndexBuffer(bladeIndices, 'uint32')
-    pass.drawIndexed(BLADES * BLADE.length)
-    pass.setPipeline(pipelines.ground)
-    pass.draw(GROUND_VERTICES)
-  }
-
-  const depthAttachment = (texture) => ({
-    view: texture.createView(),
-    depthClearValue: 1,
-    depthLoadOp: 'clear',
-    depthStoreOp: 'discard',
-  })
-
-  let hovered = 0
-  let picking = false
-
-  async function readPick() {
-    await pickResult.mapAsync(GPUMapMode.READ)
-    const [id] = new Uint32Array(pickResult.getMappedRange())
-    pickResult.unmap()
-    picking = false
-    // the pointer may have left in the meantime
-    if (hovered !== undefined) hovered = id
-  }
-
-  // `pointer` goes from -1 to 1, or is missing when it points at nothing
-  function draw({ time, delta, offset, camera, pointer }) {
+  // `eye` and `target` are relative to where the camera is along the valley
+  return function draw({ time, travelled, eye, target }) {
     resize()
-    if (!pointer) hovered = undefined
-    else hovered ??= 0
-
-    const step = FLUTTER * Math.sqrt(delta * 60)
-    for (let i = 0; i < butterflyData.length; i++) {
-      if (i % 4 !== 3) butterflyData[i] += (Math.random() - 0.5) * step
-    }
-    device.queue.writeBuffer(butterflyPlaces, 0, butterflyData)
-
-    const matrices = getMatrices(camera, canvas.width / canvas.height)
-    const shared = { time, offset, hovered: hovered ?? 0 }
-    writeScene(screen, matrices, { ...shared, centre: [0, 0], zoom: [1, 1] })
+    const camera = getCamera(eye, target, canvas.width / canvas.height)
+    // By whole steps, or the land would shiver as the maps move
+    const start = Math.floor(travelled - BEHIND)
+    device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([...camera, time, travelled, start, 0, 0]))
 
     const encoder = device.createCommandEncoder()
-    const landPass = encoder.beginRenderPass({
-      colorAttachments: [{ view: landTexture.createView(), loadOp: 'clear', storeOp: 'store' }],
-    })
-    landPass.setPipeline(land)
-    landPass.setBindGroup(0, screen.landGroup)
-    landPass.draw(3)
-    landPass.end()
+    const drawMap = (view, pipeline, ...groups) => {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+      })
+      pass.setPipeline(pipeline)
+      groups.forEach((group, i) => pass.setBindGroup(i, group))
+      pass.draw(3)
+      pass.end()
+    }
+    drawMap(landMap, land, sceneGroup)
+    drawMap(lightMap, light, sceneGroup, landGroup)
 
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
           view: color.createView(),
           resolveTarget: context.getCurrentTexture().createView(),
-          clearValue: SKY,
           loadOp: 'clear',
           storeOp: 'discard',
         },
       ],
-      depthStencilAttachment: depthAttachment(depth),
+      depthStencilAttachment: {
+        view: depth.createView(),
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'discard',
+      },
     })
-    drawField(pass, screen, { poppies, grass, ground })
-    pass.setPipeline(butterflies)
-    pass.setVertexBuffer(0, butterflyPlaces)
-    pass.draw(12, BUTTERFLIES)
+    pass.setBindGroup(0, sceneGroup)
+    pass.setBindGroup(1, mapsGroup)
+    pass.setPipeline(poppies)
+    pass.setVertexBuffer(0, poppyModel, vertexView.byteOffset ?? 0, vertexView.byteLength)
+    pass.setIndexBuffer(poppyModel, 'uint16', indexView.byteOffset, indexView.byteLength)
+    pass.drawIndexed(gltf.accessors[2].count, POPPIES)
+    pass.setPipeline(grass)
+    pass.setIndexBuffer(bladeIndices, 'uint32')
+    pass.drawIndexed(BLADES * BLADE.length)
+    pass.setPipeline(dots)
+    pass.draw(12, DOTS)
+    pass.setPipeline(ground)
+    pass.draw(GROUND_VERTICES)
+    pass.setPipeline(water)
+    pass.draw(6)
+    pass.setPipeline(sky)
+    pass.draw(3)
     pass.end()
-
-    const picks = pointer && !picking
-    if (picks) {
-      const zoom = [canvas.width, canvas.height]
-      writeScene(picker, matrices, { ...shared, centre: pointer, zoom })
-      const pickPass = encoder.beginRenderPass({
-        colorAttachments: [{ view: pickColor.createView(), loadOp: 'clear', storeOp: 'store' }],
-        depthStencilAttachment: depthAttachment(pickDepth),
-      })
-      drawField(pickPass, picker, { poppies: pickPoppies, grass: pickGrass, ground: pickGround })
-      pickPass.end()
-      encoder.copyTextureToBuffer({ texture: pickColor }, { buffer: pickResult }, [1, 1])
-    }
-
     device.queue.submit([encoder.finish()])
-    if (picks) {
-      picking = true
-      readPick()
-    }
-    return (hovered ?? 0) - 1
   }
-
-  return { draw }
 }
