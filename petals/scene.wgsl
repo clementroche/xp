@@ -22,11 +22,13 @@ struct Scene {
 // Keep in sync with field.js
 const SIZE = 200.0; // of the maps
 const GROUND_CELLS = 200u;
+const DEPTH = 140.0; // how far grass and flowers go
 
 const TAU = 6.283185307179586;
 const SUN = vec3f(0.68, 0.53, -0.507); // from the right, ahead
 const HAZE = vec3f(0.98, 0.972, 0.95);
 const GRASS_HEIGHT = 0.9;
+const BLADE_WIDTH = 0.12;
 
 fn project(position: vec3f) -> vec4f {
   return scene.viewProjection * vec4f(position, 1.0);
@@ -50,15 +52,16 @@ fn sampleLight(uv: vec2f) -> f32 {
 }
 
 fn getSky(direction: vec3f) -> vec3f {
-  let low = mix(HAZE, vec3f(0.80, 0.90, 0.96), smoothstep(0.02, 0.42, direction.y));
+  let low = mix(HAZE, vec3f(0.80, 0.90, 0.96), smoothstep(0.1, 0.45, direction.y));
   let sky = mix(low, vec3f(0.36, 0.55, 0.78), smoothstep(0.3, 1.0, direction.y));
   let glow = pow(max(dot(direction, SUN), 0.0), 6.0);
   return mix(sky, vec3f(1.0, 0.985, 0.93), glow * 0.6);
 }
 
-fn applyHaze(color: vec3f, depth: f32) -> vec3f {
-  let far = depth / 125.0;
-  return mix(saturate(color), HAZE, max(1.0 - exp(-far * far), smoothstep(130.0, 188.0, depth)));
+fn applyHaze(color: vec3f, distance: f32) -> vec3f {
+  // Nothing is left to see at DEPTH, where things appear
+  let far = distance / 100.0;
+  return mix(saturate(color), HAZE, max(1.0 - exp(-far * far), smoothstep(80.0, DEPTH - 6.0, distance)));
 }
 
 fn getGrassColor(tint: f32, sun: f32) -> vec3f {
@@ -134,9 +137,9 @@ fn landFragment(screen: Screen) -> @location(0) vec4f {
   let shore = getShore(x, s) + noise(p * 0.22) * 0.5 + noise(p * 0.6) * 0.2;
 
   let bank = smoothstep(-1.2, 1.4, shore) * 1.3 - 0.8;
-  let hills = smoothstep(3.0, 52.0, shore) * (6.0 + 16.0 * (noise(p * vec2f(0.021, 0.017)) * 0.5 + 0.5));
-  let mounds = smoothstep(0.5, 20.0, shore) *
-    (4.6 * (noise(p * 0.052 + 40.0) * 0.5 + 0.5) + 0.7 * noise(p * 0.15) + 0.16 * noise(p * 0.5));
+  // Only wide shapes, so the hills are round
+  let hills = smoothstep(2.0, 62.0, shore) * (6.0 + 12.0 * (noise(p * vec2f(0.013, 0.011)) * 0.5 + 0.5));
+  let mounds = smoothstep(0.5, 26.0, shore) * 3.2 * (noise(p * 0.027 + 40.0) * 0.5 + 0.5);
 
   let bare = smoothstep(0.62, 0.9, noise(p * vec2f(0.085, 0.07) + 90.0) + noise(p * 0.4) * 0.2 + noise(p * 1.1) * 0.12);
   let grass = smoothstep(0.1, 1.0, shore) * (1.0 - bare);
@@ -163,7 +166,7 @@ fn lightFragment(screen: Screen) -> @location(0) vec4f {
     let far = f32(i) * 0.4 + f32(i * i) * 0.022;
     let ray = vec3f(0.0, height, 0.0) + sun * far;
     let under = sampleLand(saturate(screen.uv + ray.xz / SIZE)).x;
-    open = min(open, 0.5 + (ray.y - under + 0.25) * 5.0 / far);
+    open = min(open, 0.5 + (ray.y - under + 0.4) * 3.0 / far);
   }
   let facing = smoothstep(0.0, 0.62, dot(normal, sun));
   return vec4f(normal.xz, smoothstep(0.0, 1.0, open) * facing, 1.0);
@@ -184,6 +187,7 @@ struct GroundVertex {
   @builtin(position) position: vec4f,
   @location(0) uv: vec2f,
   @location(1) spot: vec2f,
+  @location(2) point: vec3f,
 }
 
 @vertex
@@ -192,59 +196,23 @@ fn groundVertex(@builtin(vertex_index) index: u32) -> GroundVertex {
   let corner = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1), vec2u(1, 0))[index % 6u];
   let uv = vec2f(vec2u(cell % GROUND_CELLS, cell / GROUND_CELLS) + corner) / f32(GROUND_CELLS);
   let spot = vec2f((uv.x - 0.5) * SIZE, scene.start + uv.y * SIZE);
-  return GroundVertex(project(place(spot.x, sampleLand(uv).x, spot.y)), uv, spot);
+  let point = place(spot.x, sampleLand(uv).x, spot.y);
+  return GroundVertex(project(point), uv, spot, point);
 }
 
 @fragment
 fn groundFragment(vertex: GroundVertex) -> @location(0) vec4f {
   let map = sampleLand(vertex.uv);
   let sun = sampleLight(vertex.uv);
-  let depth = 1.0 / vertex.position.w;
-  let grain = noise(vertex.spot * 1.7) * 0.5 + noise(vertex.spot * 6.0) * 0.5 * exp(-depth / 40.0);
+  let far = distance(vertex.point, scene.eye);
+  let grain = noise(vertex.spot * 1.7) * 0.5 + noise(vertex.spot * 6.0) * 0.5 * exp(-far / 40.0);
   // Between the blades up close, over them from afar
-  let grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, depth)) + grain * 0.07);
+  let grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, far)) + grain * 0.07);
   let sand = getSandColor(sun) * (0.95 + grain * 0.09);
-  return vec4f(applyHaze(mix(sand, grass, smoothstep(0.15, 0.6, map.y)), depth), 1.0);
+  return vec4f(applyHaze(mix(sand, grass, smoothstep(0.15, 0.6, map.y)), far), 1.0);
 }
 
-// Grass. Many thin blades around the camera, then fewer and wider ones.
-
-struct GrassTier {
-  first: u32, // blade
-  depth: f32,
-  width: f32,
-  blade: f32, // how wide a blade is
-  near: vec2f, // where blades grow from nothing
-  far: vec2f, // where they go back to nothing
-}
-
-const GRASS = array(
-  GrassTier(0u, 26.0, 52.0, 0.075, vec2f(-2.0, -1.0), vec2f(18.0, 26.0)),
-  GrassTier(130000u, 74.0, 132.0, 0.17, vec2f(15.0, 24.0), vec2f(58.0, 74.0)),
-  GrassTier(300000u, 184.0, 200.0, 0.42, vec2f(52.0, 72.0), vec2f(165.0, 184.0)),
-);
-
-struct Spot {
-  x: f32,
-  s: f32,
-  ahead: f32, // of the camera
-  seed: u32,
-}
-
-// Something that grows in a box that follows the camera. It leaves on one side and comes back on
-// the other, somewhere else.
-fn getSpot(id: u32, depth: f32, width: f32) -> Spot {
-  var seed = id * 1664525u + 1013904223u;
-  _ = random(&seed);
-  let phase = random(&seed);
-  let turn = ceil((scene.travelled - 2.0) / depth - phase);
-  let s = (turn + phase) * depth;
-  seed ^= bitcast<u32>(i32(turn)) * 2654435761u;
-  _ = random(&seed);
-  let across = random(&seed) * width;
-  let x = across + floor((scene.eye.x - across) / width + 0.5) * width;
-  return Spot(x, s, s - scene.travelled, seed);
-}
+// Grass. The same everywhere, up to where the haze hides it.
 
 fn getWind(x: f32, s: f32) -> f32 {
   let gust = sin(x * 0.13 + s * 0.09 + scene.time * 1.1) + 0.6 * sin(x * 0.31 - s * 0.17 + scene.time * 1.9);
@@ -261,41 +229,44 @@ struct GrassVertex {
 fn grassVertex(@builtin(vertex_index) index: u32) -> GrassVertex {
   let id = index / 5u;
   let corner = index % 5u;
-  let tier = GRASS[select(select(0u, 1u, id >= GRASS[1].first), 2u, id >= GRASS[2].first)];
-  let spot = getSpot(id, tier.depth, tier.width);
-  var seed = spot.seed;
+  var seed = id * 1664525u + 1013904223u;
+  _ = random(&seed);
+  // A blade that the camera has passed comes back at the other end, somewhere else
+  let phase = random(&seed);
+  let turn = ceil((scene.travelled - 2.0) / DEPTH - phase);
+  let s = (turn + phase) * DEPTH;
+  seed ^= bitcast<u32>(i32(turn)) * 2654435761u;
+  _ = random(&seed);
+  let x = (random(&seed) - 0.5) * SIZE;
   let angle = random(&seed) * TAU;
   let bend = random(&seed) * TAU;
   let variation = random(&seed);
 
-  let uv = getUV(spot.x, spot.s);
+  let uv = getUV(x, s);
   let map = sampleLand(uv);
-  let size = smoothstep(0.1, 0.7, map.y) *
-    smoothstep(tier.near.x, tier.near.y, spot.ahead) *
-    (1.0 - smoothstep(tier.far.x, tier.far.y, spot.ahead));
-  if (size < 0.02 || abs(spot.x) > SIZE / 2.0) {
+  let size = smoothstep(0.1, 0.7, map.y);
+  if (size < 0.02) {
     return GrassVertex(vec4f(0.0, 0.0, 2.0, 1.0), vec3f(0.0));
   }
 
   let height = GRASS_HEIGHT * (0.6 + 0.7 * variation) * (0.75 + 0.6 * map.z) * size;
   let level = array(0.0, 0.0, 0.5, 0.5, 1.0)[corner];
-  let side = array(1.0, -1.0, -0.7, 0.7, 0.0)[corner] * tier.blade / 2.0;
+  let side = array(1.0, -1.0, -0.7, 0.7, 0.0)[corner] * BLADE_WIDTH / 2.0;
   // It leans with its neighbours, down the slope, and with the wind
   let slope = textureSampleLevel(light, bilinear, uv, 0.0).xyz;
   let lean = vec2f(cos(bend), sin(bend)) * 0.28 + slope.xy * 0.8 +
-    vec2f(0.3 + 0.28 * getWind(spot.x, spot.s), 0.1 * sin(scene.time * 2.3 + bend));
+    vec2f(0.3 + 0.28 * getWind(x, s), 0.1 * sin(scene.time * 2.3 + bend));
   let reach = lean * level * level * height;
 
   let position = place(
-    spot.x + cos(angle) * side + reach.x,
+    x + cos(angle) * side + reach.x,
     map.x - 0.04 + level * height * (1.0 - 0.25 * dot(lean, lean)),
-    spot.s + sin(angle) * side + reach.y,
+    s + sin(angle) * side + reach.y,
   );
   let sun = slope.z;
   let color = getGrassColor(saturate(map.z + (variation - 0.5) * 0.3), sun) *
     mix(0.58, 1.02 + 0.12 * sun, level) * (0.92 + 0.16 * fract(variation * 7.0));
-  let projected = project(position);
-  return GrassVertex(projected, applyHaze(color, projected.w));
+  return GrassVertex(project(position), applyHaze(color, distance(position, scene.eye)));
 }
 
 @fragment
@@ -303,13 +274,84 @@ fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
   return vec4f(vertex.color, 1.0);
 }
 
-// Flowers. Poppies up close, and only their petals from afar.
+// Flowers. Each has its place and its size for good.
 
-const POPPY_DEPTH = 36.0;
-const POPPY_WIDTH = 52.0;
-const DOT_DEPTH = 184.0;
-const DOT_WIDTH = 200.0;
-const SWAP = vec2f(26.0, 36.0); // where one becomes the other
+// Keep in sync with field.js
+const FLOWER_CELL = 4.0;
+const FLOWER_COLUMNS = 50u;
+const FLOWERS_PER_CELL = 48u;
+const FLOWERS = 86400u;
+
+struct Flower {
+  x: f32,
+  s: f32,
+  height: f32, // of the land
+  exists: bool,
+  scale: f32,
+  angle: f32,
+  sun: f32,
+  color: vec3f,
+}
+
+// The land is cut in cells, and each always holds the same flowers
+fn getFlower(id: u32) -> Flower {
+  let index = id / FLOWERS_PER_CELL;
+  let cell = vec2i(
+    i32(index % FLOWER_COLUMNS) - i32(FLOWER_COLUMNS / 2u),
+    i32(index / FLOWER_COLUMNS) + i32(floor(scene.travelled / FLOWER_CELL)),
+  );
+  var seed = (bitcast<u32>(cell.x) * 73856093u) ^ (bitcast<u32>(cell.y) * 2654435761u) ^
+    ((id % FLOWERS_PER_CELL) * 83492791u);
+  _ = random(&seed);
+  let x = (f32(cell.x) + random(&seed)) * FLOWER_CELL;
+  let s = (f32(cell.y) + random(&seed)) * FLOWER_CELL;
+  let uv = getUV(x, s);
+  let map = sampleLand(uv);
+  var flower: Flower;
+  flower.x = x;
+  flower.s = s;
+  flower.height = map.x;
+  flower.exists = random(&seed) < map.w;
+  flower.scale = 1.25 + random(&seed) * 0.6;
+  flower.angle = (random(&seed) - 0.5) * 2.4;
+  flower.color = getPetalColor(x, s, random(&seed));
+  flower.sun = sampleLight(uv);
+  return flower;
+}
+
+// From the space of the poppy
+fn placeFlower(flower: Flower, point: vec3f) -> vec3f {
+  var p = point;
+  p.x += (0.12 + 0.12 * getWind(flower.x, flower.s)) * p.y * p.y;
+  p *= flower.scale;
+  let c = cos(flower.angle);
+  let s = sin(flower.angle);
+  return place(flower.x + c * p.x + s * p.z, flower.height + p.y, flower.s + s * p.x - c * p.z);
+}
+
+// Lists the flowers on screen, to not draw the others
+
+struct Draw {
+  indices: u32,
+  flowers: atomic<u32>,
+  firsts: array<u32, 3>,
+}
+
+@group(2) @binding(0) var<storage, read_write> poppies: Draw;
+@group(2) @binding(1) var<storage, read_write> visible: array<u32>;
+
+@compute @workgroup_size(64)
+fn listFlowers(@builtin(global_invocation_id) invocation: vec3u) {
+  let id = invocation.x;
+  if (id >= FLOWERS) {
+    return;
+  }
+  let flower = getFlower(id);
+  let head = project(place(flower.x, flower.height + 1.0, flower.s));
+  if (flower.exists && head.w > -1.0 && all(abs(head.xy) < vec2f(head.w * 1.05 + 4.0))) {
+    visible[atomicAdd(&poppies.flowers, 1u)] = id;
+  }
+}
 
 // Drifts of the same colour, and a few that got lost
 fn getPetalColor(x: f32, s: f32, chance: f32) -> vec3f {
@@ -326,42 +368,24 @@ fn getPetalColor(x: f32, s: f32, chance: f32) -> vec3f {
   return vec3f(0.95, 0.10, 0.07);
 }
 
-struct Poppy {
-  @location(0) position: vec3f,
-  @location(1) uv: vec2f,
-  @builtin(instance_index) index: u32,
-}
-
 struct PoppyVertex {
   @builtin(position) position: vec4f,
   @location(0) uv: vec2f,
   @location(1) @interpolate(flat) petals: vec3f,
   @location(2) @interpolate(flat) sun: f32,
+  @location(3) @interpolate(flat) far: f32,
 }
 
 @vertex
-fn poppyVertex(poppy: Poppy) -> PoppyVertex {
-  let spot = getSpot(poppy.index + 7000000u, POPPY_DEPTH, POPPY_WIDTH);
-  var seed = spot.seed;
-  let map = sampleLand(getUV(spot.x, spot.s));
-  let size = 1.0 - smoothstep(SWAP.x, SWAP.y, spot.ahead);
-  if (random(&seed) > map.w || size < 0.02) {
-    return PoppyVertex(vec4f(0.0, 0.0, 2.0, 1.0), vec2f(0.0), vec3f(0.0), 0.0);
-  }
-  let angle = (random(&seed) - 0.5) * 2.4;
-  let scale = (1.25 + random(&seed) * 0.6) * size;
-
-  var p = poppy.position;
-  p.x += (0.12 + 0.12 * getWind(spot.x, spot.s)) * p.y * p.y;
-  p *= scale;
-  let c = cos(angle);
-  let s = sin(angle);
-  return PoppyVertex(
-    project(place(spot.x + c * p.x + s * p.z, map.x + p.y, spot.s + s * p.x - c * p.z)),
-    poppy.uv,
-    getPetalColor(spot.x, spot.s, random(&seed)),
-    sampleLight(getUV(spot.x, spot.s)),
-  );
+fn poppyVertex(
+  @location(0) position: vec3f,
+  @location(1) uv: vec2f,
+  @location(2) id: u32,
+) -> PoppyVertex {
+  let flower = getFlower(id);
+  let point = placeFlower(flower, position);
+  let far = distance(place(flower.x, flower.height, flower.s), scene.eye);
+  return PoppyVertex(project(point), uv, flower.color, flower.sun, far);
 }
 
 @fragment
@@ -369,43 +393,10 @@ fn poppyFragment(vertex: PoppyVertex) -> @location(0) vec4f {
   let texel = textureSample(petals, bilinear, vertex.uv).rgb;
   // Only the petals are pure red
   let isPetal = saturate(1.0 - 4.0 * texel.g / max(texel.r, 0.01));
-  let color = mix(texel, vertex.petals * pow(texel.r, 0.7), isPetal) * mix(0.72, 1.12, vertex.sun);
-  return vec4f(applyHaze(color, 1.0 / vertex.position.w), 1.0);
-}
-
-struct DotVertex {
-  @builtin(position) position: vec4f,
-  @location(0) color: vec3f,
-}
-
-@vertex
-fn dotVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> DotVertex {
-  let spot = getSpot(id + 9000000u, DOT_DEPTH, DOT_WIDTH);
-  var seed = spot.seed;
-  let uv = getUV(spot.x, spot.s);
-  let map = sampleLand(uv);
-  let size = smoothstep(SWAP.x, SWAP.y, spot.ahead) * (1.0 - smoothstep(165.0, DOT_DEPTH, spot.ahead));
-  if (random(&seed) > map.w || size < 0.02) {
-    return DotVertex(vec4f(0.0, 0.0, 2.0, 1.0), vec3f(0.0));
-  }
-  let height = 1.25 + random(&seed) * 0.6;
-  // A fan of four triangles, that faces the camera
-  let corner = array(0u, 1u, 2u, 0u, 2u, 3u, 0u, 3u, 4u, 0u, 4u, 5u)[index];
-  let angle = f32(corner) * TAU / 6.0 + random(&seed) * TAU;
-  // From afar, a dot stands for its neighbours
-  let radius = (0.15 + 0.08 * random(&seed) + spot.ahead * 0.0009) * size;
-  let sway = (0.12 + 0.12 * getWind(spot.x, spot.s)) * height;
-  let centre = place(spot.x + sway, map.x + height, spot.s);
-  let position = centre + (normalize(scene.right.xyz) * cos(angle) + normalize(scene.up.xyz) * sin(angle) * 0.8) * radius;
-  let color = getPetalColor(spot.x, spot.s, random(&seed)) * mix(0.55, 1.0, sampleLight(uv)) *
-    (0.88 + 0.12 * random(&seed));
-  let projected = project(position);
-  return DotVertex(projected, applyHaze(color, projected.w));
-}
-
-@fragment
-fn dotFragment(vertex: DotVertex) -> @location(0) vec4f {
-  return vec4f(vertex.color, 1.0);
+  // From afar the texture blends with the black around the petals, so make up for it
+  let shade = pow(texel.r, mix(0.7, 0.25, smoothstep(15.0, 70.0, vertex.far)));
+  let color = mix(texel, vertex.petals * shade, isPetal) * mix(0.72, 1.12, vertex.sun);
+  return vec4f(applyHaze(color, vertex.far), 1.0);
 }
 
 // River
@@ -429,10 +420,10 @@ fn getRipple(p: vec2f) -> f32 {
 
 @fragment
 fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
-  let depth = 1.0 / vertex.position.w;
   let p = vertex.spot;
   let position = place(p.x, 0.0, p.y);
-  let calm = 0.013 * exp(-depth / 45.0);
+  let away = distance(position, scene.eye);
+  let calm = 0.013 * exp(-away / 45.0);
   let ripple = getRipple(p);
   let normal = normalize(vec3f(
     (ripple - getRipple(p + vec2f(0.1, 0.0))) * calm * 10.0,
@@ -454,7 +445,7 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
     let map = sampleLand(uv);
     if (ray.y * far < map.x + map.y * GRASS_HEIGHT * 0.8) {
       let ground = mix(getSandColor(sampleLight(uv)), getGrassColor(map.z, sampleLight(uv)) * 0.9, map.y);
-      reflection = applyHaze(ground, depth + far);
+      reflection = applyHaze(ground, away + far);
       break;
     }
   }
@@ -463,5 +454,5 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let bottom = mix(vec3f(0.13, 0.25, 0.27), vec3f(0.52, 0.50, 0.38), smoothstep(-0.75, -0.05, sampleLand(uv).x));
   let fresnel = 0.35 + 0.65 * pow(1.0 - max(dot(-view, normal), 0.0), 3.0);
   let glitter = pow(max(dot(ray, SUN), 0.0), 300.0) * sampleLight(uv);
-  return vec4f(applyHaze(mix(bottom, reflection, fresnel) + glitter * 0.6, depth), 1.0);
+  return vec4f(applyHaze(mix(bottom, reflection, fresnel) + glitter * 0.6, away), 1.0);
 }
