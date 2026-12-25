@@ -1,7 +1,7 @@
 // The sound of the valley, made from noise and sine waves: a breeze, the river, and birds.
 
 const LOOP = 11 // seconds of noise and of river before they repeat
-const VOLUME = 0.8
+const VOLUME = 0.3
 
 const random = (min, max) => min + Math.random() * (max - min)
 
