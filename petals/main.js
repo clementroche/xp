@@ -15,15 +15,19 @@ const LOOK = { x: 1.6, y: 1 } // how far the pointer moves the camera
 const expoOut = (t) => (t === 1 ? 1 : 1 - 2 ** (-10 * t))
 
 const canvas = document.querySelector('canvas')
-const button = document.querySelector('button')
-const sound = createSound()
+const controls = document.querySelector('.sound')
+const button = controls.querySelector('button')
+const slider = controls.querySelector('input')
+slider.value = localStorage.getItem('petals-volume') ?? slider.value
+const sound = createSound(slider.valueAsNumber)
 const pointer = { x: 0, y: 0, last: undefined, time: 0 }
 const look = { x: new Tween(0), y: new Tween(0) }
 
 // The bends of the river, without the small ones. Keep in sync with scene.wgsl
 const getRiver = (s) => 7 * Math.sin(s * 0.045) + 4 * Math.sin(s * 0.0273 + 1.3)
 
-function onPointer({ type, pointerType, clientX, clientY }) {
+function onPointer({ type, target, pointerType, clientX, clientY }) {
+  if (target === slider) return
   pointer.x = (clientX / window.innerWidth) * 2 - 1
   pointer.y = 1 - (clientY / window.innerHeight) * 2
   // A finger that lands somewhere else did not blow all the way there
@@ -60,7 +64,13 @@ function toggleSound() {
 function startSound({ target }) {
   window.removeEventListener('pointerup', startSound)
   window.removeEventListener('keydown', startSound)
-  if (target !== button && !sound.isOn) toggleSound()
+  if (!controls.contains(target) && !sound.isOn) toggleSound()
+}
+
+function onVolume() {
+  sound.setVolume(slider.valueAsNumber)
+  localStorage.setItem('petals-volume', slider.value)
+  if (!sound.isOn) toggleSound()
 }
 
 async function init() {
@@ -108,6 +118,7 @@ window.addEventListener('pointerdown', onPointer)
 window.addEventListener('pointerup', startSound)
 window.addEventListener('keydown', startSound)
 button.addEventListener('click', toggleSound)
+slider.addEventListener('input', onVolume)
 
 init().catch((error) => {
   console.error(error)

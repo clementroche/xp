@@ -188,6 +188,8 @@ struct Gust {
 // Keep in sync with field.js
 const GUSTS = 64u;
 
+const GUST_FORCE = 0.3; // how much the pointer pushes, from 0 to 1
+
 @group(2) @binding(0) var<storage, read_write> gusts: array<Gust, GUSTS>;
 
 // Where the pointer touches the land: x, s, and how far it is, negative when it is in the sky
@@ -240,7 +242,7 @@ fn windFragment(screen: Screen) -> @location(0) vec4f {
     push += direction * gust.strength * fade * exp(-dot(near, near) / (radius * radius));
   }
   let force = length(push);
-  return vec4f(push / max(force, 0.0001) * (1.0 - exp(-force * 0.7)), 0.0, 1.0);
+  return vec4f(push / max(force, 0.0001) * (1.0 - exp(-force * 0.7)) * GUST_FORCE, 0.0, 1.0);
 }
 
 fn samplePush(uv: vec2f) -> vec2f {

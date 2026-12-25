@@ -34,23 +34,59 @@
         opacity: 1;
       }
 
-      button {
+      .sound {
         position: fixed;
-        right: 12px;
         top: 12px;
-        padding: 12px;
-        border: 0;
-        background: none;
+        right: 12px;
+        display: flex;
+        align-items: center;
         color: #4c5a4a;
-        font: inherit;
-        font-size: 14px;
-        cursor: pointer;
         opacity: 0;
         transition: opacity 2s;
       }
 
-      .ready button {
+      .ready .sound {
         opacity: 1;
+      }
+
+      input {
+        width: 96px;
+        height: 40px;
+        margin: 0;
+        appearance: none;
+        background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+        color: inherit;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      input::-webkit-slider-thumb {
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        border: 0;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      input::-moz-range-thumb {
+        width: 12px;
+        height: 12px;
+        border: 0;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      button {
+        width: 92px;
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        text-align: right;
+        cursor: pointer;
       }
 
       p {
@@ -64,7 +100,7 @@
       }
 
       .unsupported canvas,
-      .unsupported button {
+      .unsupported .sound {
         display: none;
       }
 
@@ -75,7 +111,10 @@
   </head>
   <body>
     <canvas></canvas>
-    <button type="button" aria-pressed="false">Sound off</button>
+    <div class="sound" data-lenis-prevent>
+      <input type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Volume" />
+      <button type="button" aria-pressed="false">Sound off</button>
+    </div>
     <p>This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>

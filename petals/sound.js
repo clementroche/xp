@@ -1,7 +1,7 @@
 // The sound of the valley, made from noise and sine waves: a breeze, the river, and birds.
 
 const LOOP = 11 // seconds of noise and of river before they repeat
-const VOLUME = 0.3
+const LOUDEST = 0.5 // with the slider at its end
 
 const random = (min, max) => min + Math.random() * (max - min)
 
@@ -131,12 +131,17 @@ export function createGraph(context) {
   return { output, gust, gustTone, sing }
 }
 
-export function createSound() {
+// `volume` goes from 0 to 1
+export function createSound(volume) {
   let context
   let graph
   let isOn = false
   let wind = 0
   let untilBird = 2
+
+  // Squared, because ears hear small volumes better
+  const fadeTo = (value, duration) =>
+    graph.output.gain.setTargetAtTime(value ** 2 * LOUDEST, context.currentTime, duration)
 
   // Quiet while the page is hidden
   document.addEventListener('visibilitychange', () => {
@@ -156,7 +161,12 @@ export function createSound() {
         graph = createGraph(context)
       }
       context.resume()
-      graph.output.gain.setTargetAtTime(isOn ? VOLUME : 0, context.currentTime, isOn ? 1 : 0.2)
+      fadeTo(isOn ? volume : 0, isOn ? 1 : 0.2)
+    },
+
+    setVolume(value) {
+      volume = value
+      if (isOn) fadeTo(volume, 0.05)
     },
 
     // `blow` is how strong the wind is now, from 0 to 1
@@ -164,7 +174,7 @@ export function createSound() {
       // It rises fast and falls slowly
       wind += (blow - wind) * (1 - Math.exp(-delta * (blow > wind ? 6 : 1.4)))
       if (!isOn) return
-      graph.gust.gain.setTargetAtTime(wind * 0.9, context.currentTime, 0.05)
+      graph.gust.gain.setTargetAtTime(wind * 0.35, context.currentTime, 0.05)
       graph.gustTone.frequency.setTargetAtTime(350 + wind * 650, context.currentTime, 0.05)
       untilBird -= delta
       if (untilBird > 0) return
