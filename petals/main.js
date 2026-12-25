@@ -1,4 +1,5 @@
 import { createField } from './field.js'
+import { createSound } from './sound.js'
 import Lenis from './lenis/lenis.js' // 1.3.32, https://lenis.dev
 import { Tween } from './tween.js'
 
@@ -7,19 +8,59 @@ const SCROLL = 0.02 // per pixel
 const TOUCH = 3 // how much further a swipe goes than the finger
 const HEIGHT = 7.2
 const AHEAD = 44 // where the camera looks
+const GUST_EVERY = 1 / 30 // seconds
+const GUST_SPEED = 2.5 // of the pointer for a full gust, in half screens per second
 const LOOK = { x: 1.6, y: 1 } // how far the pointer moves the camera
 
 const expoOut = (t) => (t === 1 ? 1 : 1 - 2 ** (-10 * t))
 
 const canvas = document.querySelector('canvas')
+const button = document.querySelector('button')
+const sound = createSound()
+const pointer = { x: 0, y: 0, last: undefined, time: 0 }
 const look = { x: new Tween(0), y: new Tween(0) }
 
 // The bends of the river, without the small ones. Keep in sync with scene.wgsl
 const getRiver = (s) => 7 * Math.sin(s * 0.045) + 4 * Math.sin(s * 0.0273 + 1.3)
 
-function onMouseMove({ clientX, clientY }) {
-  look.x.to((clientX / window.innerWidth) * 2 - 1, 4, expoOut)
-  look.y.to(1 - (clientY / window.innerHeight) * 2, 4, expoOut)
+function onPointer({ type, pointerType, clientX, clientY }) {
+  pointer.x = (clientX / window.innerWidth) * 2 - 1
+  pointer.y = 1 - (clientY / window.innerHeight) * 2
+  // A finger that lands somewhere else did not blow all the way there
+  if (type === 'pointerdown' || !pointer.last) pointer.last = [pointer.x, pointer.y]
+  if (pointerType !== 'mouse') return
+  look.x.to(pointer.x, 4, expoOut)
+  look.y.to(pointer.y, 4, expoOut)
+}
+
+// The wind that the pointer made since the last gust, if it moved
+function getGust(time) {
+  const elapsed = time - pointer.time
+  if (!pointer.last || elapsed < GUST_EVERY) return
+  const from = pointer.last
+  const to = [pointer.x, pointer.y]
+  pointer.last = to
+  pointer.time = time
+  const distance = Math.hypot((to[0] - from[0]) * (window.innerWidth / window.innerHeight), to[1] - from[1])
+  if (!distance) return
+  return { from, to, strength: Math.min(distance / Math.min(elapsed, 0.1) / GUST_SPEED, 1) }
+}
+
+function updateButton() {
+  button.textContent = sound.isOn ? 'Sound on' : 'Sound off'
+  button.setAttribute('aria-pressed', sound.isOn)
+}
+
+function toggleSound() {
+  sound.toggle()
+  updateButton()
+}
+
+// Browsers only allow sound after a click, a tap or a key
+function startSound({ target }) {
+  window.removeEventListener('pointerup', startSound)
+  window.removeEventListener('keydown', startSound)
+  if (target !== button && !sound.isOn) toggleSound()
 }
 
 async function init() {
@@ -41,13 +82,20 @@ async function init() {
     last = now
     lenis.raf(now)
     for (const tween of [look.x, look.y]) tween.update(delta)
-    travelled += delta * DRIFT + getScrollStep() * SCROLL
+    const step = getScrollStep() * SCROLL
+    travelled += delta * DRIFT + step
+    const gust = getGust(now / 1000)
+    sound.update(
+      Math.max(gust?.strength ?? 0, Math.min(Math.abs(step) / Math.max(delta, 0.001) / 60, 1)),
+      delta,
+    )
 
     draw({
       time: now / 1000,
       travelled,
       eye: [getRiver(travelled + 6) * 0.8 + look.x.value * LOOK.x, HEIGHT + look.y.value * LOOK.y, 0],
       target: [(getRiver(travelled + 30) + getRiver(travelled + 60)) * 0.4, 3.8, -AHEAD],
+      gust,
     })
     requestAnimationFrame(frame)
   }
@@ -55,7 +103,11 @@ async function init() {
   document.body.classList.add('ready')
 }
 
-window.addEventListener('mousemove', onMouseMove)
+window.addEventListener('pointermove', onPointer)
+window.addEventListener('pointerdown', onPointer)
+window.addEventListener('pointerup', startSound)
+window.addEventListener('keydown', startSound)
+button.addEventListener('click', toggleSound)
 
 init().catch((error) => {
   console.error(error)

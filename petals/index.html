@@ -34,6 +34,25 @@
         opacity: 1;
       }
 
+      button {
+        position: fixed;
+        right: 12px;
+        top: 12px;
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: #4c5a4a;
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity 2s;
+      }
+
+      .ready button {
+        opacity: 1;
+      }
+
       p {
         display: none;
         margin: 0;
@@ -44,7 +63,8 @@
         height: auto;
       }
 
-      .unsupported canvas {
+      .unsupported canvas,
+      .unsupported button {
         display: none;
       }
 
@@ -55,6 +75,7 @@
   </head>
   <body>
     <canvas></canvas>
+    <button type="button" aria-pressed="false">Sound off</button>
     <p>This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>

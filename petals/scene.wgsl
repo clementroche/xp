@@ -11,12 +11,16 @@ struct Scene {
   time: f32,
   travelled: f32, // where the camera is along the valley
   start: f32, // where the maps begin, just behind it
+  gust: f32, // the one that the pointer blows now
+  strength: f32, // of that gust
+  pointer: vec4f, // where it is on screen, and where it was
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var bilinear: sampler;
 @group(1) @binding(0) var land: texture_2d<f32>; // height, grass, tint, flowers
 @group(1) @binding(1) var light: texture_2d<f32>; // normal along x and s, sunlight
+@group(1) @binding(2) var wind: texture_2d<f32>; // push along x and s, from the pointer
 
 // Keep in sync with field.js
 const SIZE = 200.0; // of the maps
@@ -171,6 +175,83 @@ fn lightFragment(screen: Screen) -> @location(0) vec4f {
   return vec4f(normal.xz, smoothstep(0.0, 1.0, open) * facing, 1.0);
 }
 
+// Wind, that the pointer leaves behind it
+
+struct Gust {
+  origin: vec2f, // x and s
+  end: vec2f,
+  strength: f32,
+  radius: f32,
+  time: f32,
+}
+
+// Keep in sync with field.js
+const GUSTS = 64u;
+
+@group(2) @binding(0) var<storage, read_write> gusts: array<Gust, GUSTS>;
+
+// Where the pointer touches the land: x, s, and how far it is, negative when it is in the sky
+fn findLand(pointer: vec2f) -> vec3f {
+  let ray = normalize(scene.forward.xyz + scene.right.xyz * pointer.x + scene.up.xyz * pointer.y);
+  var before = 0.0;
+  var far = 2.0;
+  for (var i = 0; i < 90; i++) {
+    let point = scene.eye + ray * far;
+    let spot = vec2f(point.x, scene.travelled - point.z);
+    if (point.y < max(sampleLand(getUV(spot.x, spot.y)).x + 0.6, 0.0)) {
+      return vec3f(spot, (before + far) / 2.0);
+    }
+    before = far;
+    far += 0.3 + far * 0.03;
+  }
+  return vec3f(0.0, 0.0, -1.0);
+}
+
+@compute @workgroup_size(1)
+fn blow() {
+  let origin = findLand(scene.pointer.zw);
+  let end = findLand(scene.pointer.xy);
+  let step = end.xy - origin.xy;
+  let isTouching = origin.z > 0.0 && end.z > 0.0 && dot(step, step) > 0.000001;
+  // From one hill to another, only the last one feels it
+  let start = select(origin.xy, end.xy - normalize(step), length(step) > end.z * 0.6);
+  // As wide on screen from afar as up close
+  let radius = 1.6 + end.z * 0.055;
+  gusts[u32(scene.gust)] = Gust(start, end.xy, select(0.0, scene.strength, isTouching), radius, scene.time);
+}
+
+@fragment
+fn windFragment(screen: Screen) -> @location(0) vec4f {
+  let spot = vec2f((screen.uv.x - 0.5) * SIZE, scene.start + screen.uv.y * SIZE);
+  var push = vec2f(0.0);
+  for (var i = 0u; i < GUSTS; i++) {
+    let gust = gusts[i];
+    let age = scene.time - gust.time;
+    if (gust.strength == 0.0 || age > 2.5) {
+      continue;
+    }
+    // It goes on after the pointer, wider and weaker
+    let along = gust.end - gust.origin;
+    let direction = normalize(along);
+    let p = spot - gust.origin - direction * gust.radius * 1.6 * (1.0 - exp(-age * 1.6));
+    let near = p - along * saturate(dot(p, along) / dot(along, along));
+    let radius = gust.radius * (1.0 + age * 0.5);
+    let fade = smoothstep(0.0, 0.12, age) * exp(-age * 2.2);
+    push += direction * gust.strength * fade * exp(-dot(near, near) / (radius * radius));
+  }
+  let force = length(push);
+  return vec4f(push / max(force, 0.0001) * (1.0 - exp(-force * 0.7)), 0.0, 1.0);
+}
+
+fn samplePush(uv: vec2f) -> vec2f {
+  return textureSampleLevel(wind, bilinear, uv, 0.0).xy;
+}
+
+// Things shiver while they are pushed
+fn getShiver(x: f32, s: f32) -> f32 {
+  return 1.0 + 0.22 * sin(scene.time * 11.0 + x * 1.7 + s * 1.3);
+}
+
 // Sky
 
 @fragment
@@ -253,18 +334,19 @@ fn grassVertex(@builtin(vertex_index) index: u32) -> GrassVertex {
   let side = array(1.0, -1.0, -0.7, 0.7, 0.0)[corner] * BLADE_WIDTH / 2.0;
   // It leans with its neighbours, down the slope, and with the wind
   let slope = textureSampleLevel(light, bilinear, uv, 0.0).xyz;
-  let lean = vec2f(cos(bend), sin(bend)) * 0.28 + slope.xy * 0.8 +
+  let push = samplePush(uv) * getShiver(x, s);
+  let lean = push * 1.6 + vec2f(cos(bend), sin(bend)) * 0.28 + slope.xy * 0.8 +
     vec2f(0.3 + 0.28 * getWind(x, s), 0.1 * sin(scene.time * 2.3 + bend));
   let reach = lean * level * level * height;
 
   let position = place(
     x + cos(angle) * side + reach.x,
-    map.x - 0.04 + level * height * (1.0 - 0.25 * dot(lean, lean)),
+    map.x - 0.04 + level * height * max(1.0 - 0.25 * dot(lean, lean), 0.25),
     s + sin(angle) * side + reach.y,
   );
   let sun = slope.z;
   let color = getGrassColor(saturate(map.z + (variation - 0.5) * 0.3), sun) *
-    mix(0.58, 1.02 + 0.12 * sun, level) * (0.92 + 0.16 * fract(variation * 7.0));
+    mix(0.58, 1.02 + 0.12 * sun, level) * (0.92 + 0.16 * fract(variation * 7.0)) * (1.0 + 0.2 * level * length(push));
   return GrassVertex(project(position), applyHaze(color, distance(position, scene.eye)));
 }
 
@@ -294,6 +376,7 @@ struct Flower {
   scale: f32,
   angle: f32,
   tilt: vec2f,
+  push: vec2f,
   sun: f32,
   color: vec3f,
 }
@@ -333,6 +416,7 @@ fn getFlower(id: u32) -> Flower {
     flower.kind = SPRIG;
     flower.color = vec3f(0.99, 0.98, 0.95);
   }
+  flower.push = samplePush(uv) * getShiver(x, s);
   flower.sun = sampleLight(uv);
   return flower;
 }
@@ -483,8 +567,10 @@ fn getPetal(flower: Flower, index: u32) -> Petal {
 }
 
 fn placeFlower(flower: Flower, point: vec3f) -> vec3f {
-  let p = point * flower.scale;
-  let sway = vec2f(0.1 + 0.09 * getWind(flower.x, flower.s), 0.04 * sin(scene.time * 1.7 + flower.angle)) * p.y * p.y;
+  var p = point * flower.scale;
+  let sway = vec2f(0.1 + 0.09 * getWind(flower.x, flower.s), 0.04 * sin(scene.time * 1.7 + flower.angle)) * p.y * p.y +
+    flower.push * 0.6 * p.y * p.y;
+  p.y *= 1.0 - 0.22 * length(flower.push);
   return place(flower.x + p.x + sway.x, flower.height + p.y, flower.s - p.z + sway.y);
 }
 
@@ -538,9 +624,18 @@ fn waterVertex(@builtin(vertex_index) index: u32) -> WaterVertex {
   return WaterVertex(project(place(spot.x, 0.0, spot.y)), spot);
 }
 
-fn getRipple(p: vec2f) -> f32 {
+fn getRipple(p: vec2f, push: vec2f) -> f32 {
   let t = scene.time;
-  return noise(p * vec2f(0.9, 0.5) + vec2f(0.0, t * 0.35)) + 0.5 * noise(p * vec2f(2.1, 1.3) + vec2f(t * 0.2, t * 0.6));
+  let slow = noise(p * vec2f(0.9, 0.5) + vec2f(0.0, t * 0.35)) +
+    0.5 * noise(p * vec2f(2.1, 1.3) + vec2f(t * 0.2, t * 0.6));
+  // Small waves, across the wind
+  let force = length(push);
+  if (force < 0.01) {
+    return slow;
+  }
+  let along = dot(p, push) / force;
+  let waves = sin(along * 5.0 - t * 9.0 + 3.0 * noise(p * 0.7)) * 0.35 + noise(p * 3.1 - vec2f(t, t * 1.4)) * 0.3;
+  return slow + waves * min(force * 2.0, 1.0);
 }
 
 @fragment
@@ -548,12 +643,14 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let p = vertex.spot;
   let position = place(p.x, 0.0, p.y);
   let away = distance(position, scene.eye);
-  let calm = 0.013 * exp(-away / 45.0);
-  let ripple = getRipple(p);
+  let push = samplePush(getUV(p.x, p.y));
+  let force = length(push);
+  let calm = (0.013 + 0.05 * force) * exp(-away / 45.0);
+  let ripple = getRipple(p, push);
   let normal = normalize(vec3f(
-    (ripple - getRipple(p + vec2f(0.1, 0.0))) * calm * 10.0,
+    (ripple - getRipple(p + vec2f(0.1, 0.0), push)) * calm * 10.0,
     1.0,
-    (getRipple(p + vec2f(0.0, 0.1)) - ripple) * calm * 10.0,
+    (getRipple(p + vec2f(0.0, 0.1), push) - ripple) * calm * 10.0,
   ));
   let view = normalize(position - scene.eye);
   var ray = reflect(view, normal);

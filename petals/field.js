@@ -10,6 +10,9 @@ const BLADE = [0, 1, 2, 2, 4, 3, 3, 0, 2]
 const FLOWERS = 50 * 36 * 64 // columns, rows, then flowers in each cell
 const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
 
+const GUSTS = 64
+const GUST_BYTES = 32
+
 const SAMPLES = 4
 const FOV = (42 * Math.PI) / 180
 const NEAR = 0.5
@@ -74,7 +77,7 @@ export async function createField(canvas) {
   // The light is made from the land, before there is any light to read
   const landLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility, texture: {} }] })
   const mapsLayout = device.createBindGroupLayout({
-    entries: [0, 1].map((binding) => ({ binding, visibility, texture: {} })),
+    entries: [0, 1, 2].map((binding) => ({ binding, visibility, texture: {} })),
   })
   const flowersLayout = device.createBindGroupLayout({
     entries: [0, 1].map((binding) => ({
@@ -82,6 +85,15 @@ export async function createField(canvas) {
       visibility: GPUShaderStage.COMPUTE,
       buffer: { type: 'storage' },
     })),
+  })
+  const gustsLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'storage' },
+      },
+    ],
   })
   const createLayout = (...bindGroupLayouts) => device.createPipelineLayout({ bindGroupLayouts })
 
@@ -92,6 +104,11 @@ export async function createField(canvas) {
       fragment: { module, entryPoint: fragment, targets: [{ format: MAP_FORMAT }] },
     })
   const fieldLayout = createLayout(sceneLayout, mapsLayout)
+  const createComputePipeline = (compute, ...layouts) =>
+    device.createComputePipelineAsync({
+      layout: createLayout(...layouts),
+      compute: { module, entryPoint: compute },
+    })
   const createPipeline = (vertex, fragment, { buffers } = {}) =>
     device.createRenderPipelineAsync({
       layout: fieldLayout,
@@ -109,7 +126,7 @@ export async function createField(canvas) {
     },
   ]
 
-  const [land, light, sky, ground, grass, flowers, water, list] = await Promise.all([
+  const [land, light, sky, ground, grass, flowers, water, list, wind, blow] = await Promise.all([
     createMapPipeline('landFragment', sceneLayout),
     createMapPipeline('lightFragment', sceneLayout, landLayout),
     createPipeline('screenVertex', 'skyFragment'),
@@ -117,10 +134,9 @@ export async function createField(canvas) {
     createPipeline('grassVertex', 'grassFragment'),
     createPipeline('flowerVertex', 'flowerFragment', { buffers: flowerBuffers }),
     createPipeline('waterVertex', 'waterFragment'),
-    device.createComputePipelineAsync({
-      layout: createLayout(sceneLayout, mapsLayout, flowersLayout),
-      compute: { module, entryPoint: 'listFlowers' },
-    }),
+    createComputePipeline('listFlowers', sceneLayout, mapsLayout, flowersLayout),
+    createMapPipeline('windFragment', sceneLayout, landLayout, gustsLayout),
+    createComputePipeline('blow', sceneLayout, landLayout, gustsLayout),
   ])
 
   const { VERTEX, INDEX, UNIFORM, STORAGE, INDIRECT, COPY_DST } = GPUBufferUsage
@@ -136,7 +152,7 @@ export async function createField(canvas) {
     ),
     INDEX,
   )
-  const sceneBuffer = device.createBuffer({ size: 144, usage: UNIFORM | COPY_DST })
+  const sceneBuffer = device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST })
 
   // The arguments of the draw. The shader counts the instances.
   const noFlowers = new Uint32Array([petalIndices.length, 0, 0, 0, 0])
@@ -153,6 +169,7 @@ export async function createField(canvas) {
       .createView()
   const landMap = createMap()
   const lightMap = createMap()
+  const windMap = createMap()
 
   const bind = (layout, ...resources) =>
     device.createBindGroup({
@@ -165,9 +182,14 @@ export async function createField(canvas) {
     device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }),
   )
   const landGroup = bind(landLayout, landMap)
-  const mapsGroup = bind(mapsLayout, landMap, lightMap)
+  const mapsGroup = bind(mapsLayout, landMap, lightMap, windMap)
   const flowersGroup = bind(flowersLayout, { buffer: flowersDraw }, { buffer: visibleFlowers })
 
+  const gustsGroup = bind(gustsLayout, {
+    buffer: device.createBuffer({ size: GUSTS * GUST_BYTES, usage: STORAGE }),
+  })
+
+  let gusts = 0
   let color
   let depth
 
@@ -187,13 +209,19 @@ export async function createField(canvas) {
     depth = device.createTexture({ ...target, format: DEPTH_FORMAT })
   }
 
-  // `eye` and `target` are relative to where the camera is along the valley
-  return function draw({ time, travelled, eye, target }) {
+  // `eye` and `target` are relative to where the camera is along the valley. `gust` is there when the
+  // pointer blows, from a place on screen to another one, from -1 to 1.
+  return function draw({ time, travelled, eye, target, gust }) {
     resize()
     const camera = getCamera(eye, target, canvas.width / canvas.height)
     // By whole steps, or the land would shiver as the maps move
     const start = Math.floor(travelled - BEHIND)
-    device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([...camera, time, travelled, start, 0, 0]))
+    const pointer = gust ? [gusts++ % GUSTS, gust.strength, ...gust.to, ...gust.from] : [0, 0, 0, 0, 0, 0]
+    device.queue.writeBuffer(
+      sceneBuffer,
+      0,
+      new Float32Array([...camera, time, travelled, start, ...pointer]),
+    )
 
     const encoder = device.createCommandEncoder()
     const drawMap = (view, pipeline, ...groups) => {
@@ -208,12 +236,17 @@ export async function createField(canvas) {
     drawMap(landMap, land, sceneGroup)
     drawMap(lightMap, light, sceneGroup, landGroup)
 
+    const compute = (pipeline, count, ...groups) => {
+      const pass = encoder.beginComputePass()
+      pass.setPipeline(pipeline)
+      groups.forEach((group, i) => pass.setBindGroup(i, group))
+      pass.dispatchWorkgroups(count)
+      pass.end()
+    }
+    if (gust) compute(blow, 1, sceneGroup, landGroup, gustsGroup)
+    drawMap(windMap, wind, sceneGroup, landGroup, gustsGroup)
     device.queue.writeBuffer(flowersDraw, 0, noFlowers)
-    const listing = encoder.beginComputePass()
-    listing.setPipeline(list)
-    ;[sceneGroup, mapsGroup, flowersGroup].forEach((group, i) => listing.setBindGroup(i, group))
-    listing.dispatchWorkgroups(Math.ceil(FLOWERS / 64))
-    listing.end()
+    compute(list, Math.ceil(FLOWERS / 64), sceneGroup, mapsGroup, flowersGroup)
 
     const pass = encoder.beginRenderPass({
       colorAttachments: [
