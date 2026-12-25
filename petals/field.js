@@ -33,9 +33,10 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0)
 const normalize = (v) => v.map((x) => x / Math.hypot(...v))
 
-function getCamera(eye, target, aspect) {
+// `roll` is in radians, and leans to the right
+function getCamera(eye, target, aspect, roll = 0) {
   const back = normalize(eye.map((v, i) => v - target[i]))
-  const right = normalize(cross([0, 1, 0], back))
+  const right = normalize(cross([Math.sin(roll), Math.cos(roll), 0], back))
   const up = cross(back, right)
   // As wide as it is on a square screen when the screen is tall, or the river would be all there is
   const tan = Math.tan(FOV / 2) * Math.max(1, 0.8 / aspect)
@@ -305,10 +306,10 @@ export async function createField(canvas) {
   // pointer blows, from a place on screen to another one, from -1 to 1.
   // `stone` is there when one is thrown, at a place on screen. `view` is there when the debugger looks
   // from somewhere else, at what this camera draws.
-  function draw({ time, travelled, eye, target, gust, stone, view }) {
+  function draw({ time, travelled, eye, target, roll, gust, stone, view }) {
     resize()
     const aspect = canvas.width / canvas.height
-    const camera = getCamera(eye, target, aspect)
+    const camera = getCamera(eye, target, aspect, roll)
     const seen = view ? [...getCamera(view.eye, view.target, aspect).slice(0, 28), ...eye] : camera
     // By whole steps, or the land would shiver as the maps move
     const start = Math.floor(travelled - BEHIND)
