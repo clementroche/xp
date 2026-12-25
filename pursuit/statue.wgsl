@@ -188,6 +188,9 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) ve
   let blurred = sqrt(alpha);
   color += studio(reflect(-v, n), 0.2 + blurred) * reflectance(gold, blurred, nv) * open * open;
 
+  // Thin shards seen from the side are a row of bright dots, without this
+  color *= select(1.0, smoothstep(0.02, 0.3, nv), scene.age > 0.0);
+
   // From amber in the dark to a pale yellow in the highlights
   let peak = max(max(color.r, color.g), max(color.b, 1e-4));
   color *= mix(vec3f(1.0, 0.86, 0.62), vec3f(1.0), smoothstep(0.0, 0.8, peak));
