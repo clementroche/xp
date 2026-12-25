@@ -22,7 +22,6 @@ const NEAR = 0.5
 const FAR = 220
 const MAP_FORMAT = 'rgba16float'
 const DEPTH_FORMAT = 'depth24plus'
-const SKY_TEXELS = 512
 const SHADOW_TEXELS = 1024 // keep in sync with scene.wgsl
 const SHADOW_FORMAT = 'r8unorm'
 
@@ -118,11 +117,8 @@ export async function createField(canvas) {
       vertex: { module, entryPoint: 'screenVertex' },
       fragment: { module, entryPoint: fragment, targets: [{ format: MAP_FORMAT }] },
     })
-  // The maps of the shadows and of the sky
-  const airLayout = device.createBindGroupLayout({
-    entries: [0, 1].map((binding) => ({ binding, visibility, texture: {} })),
-  })
-  const fieldLayout = createLayout(sceneLayout, mapsLayout, airLayout)
+  // The last one is the map of the shadows
+  const fieldLayout = createLayout(sceneLayout, mapsLayout, landLayout)
   const createComputePipeline = (compute, ...layouts) =>
     device.createComputePipelineAsync({
       layout: createLayout(...layouts),
@@ -171,7 +167,6 @@ export async function createField(canvas) {
     water,
     insects,
     shadow,
-    skyColors,
     listFlowers,
     listBlades,
     wind,
@@ -194,7 +189,6 @@ export async function createField(canvas) {
         targets: [{ format: SHADOW_FORMAT, blend: { color: over, alpha: over } }],
       },
     }),
-    createMapPipeline('skyMapFragment', sceneLayout),
     createComputePipeline('listFlowers', sceneLayout, mapsLayout, listLayout),
     createComputePipeline('listBlades', sceneLayout, mapsLayout, listLayout),
     createMapPipeline('windFragment', sceneLayout, landLayout, gustsLayout),
@@ -251,8 +245,7 @@ export async function createField(canvas) {
     device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }),
   )
   const landGroup = bind(landLayout, landMap)
-  const skyMap = createMap(SKY_TEXELS)
-  const airGroup = bind(airLayout, shadowMap, skyMap)
+  const shadowsGroup = bind(landLayout, shadowMap)
   const mapsGroup = bind(mapsLayout, landMap, lightMap, windMap)
   const bladesGroup = bind(listLayout, { buffer: bladesDraw }, { buffer: visibleBlades })
   const flowersGroup = bind(listLayout, { buffer: flowersDraw }, { buffer: visibleFlowers })
@@ -313,7 +306,6 @@ export async function createField(canvas) {
       pass.draw(3)
       pass.end()
     }
-    drawMap(skyMap, skyColors, sceneGroup)
     drawMap(landMap, land, sceneGroup)
     drawMap(lightMap, light, sceneGroup, landGroup)
 
@@ -363,7 +355,7 @@ export async function createField(canvas) {
     })
     pass.setBindGroup(0, sceneGroup)
     pass.setBindGroup(1, mapsGroup)
-    pass.setBindGroup(2, airGroup)
+    pass.setBindGroup(2, shadowsGroup)
     pass.setPipeline(flowers)
     pass.setVertexBuffer(0, visibleFlowers)
     pass.setIndexBuffer(flowerIndices, 'uint16')
