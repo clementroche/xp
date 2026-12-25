@@ -11,7 +11,6 @@ const PRINT_RADIUS = 0.1; // of the height of the picture
 const PAPER_RADIUS = 0.125;
 const ROUGHNESS = 0.2; // of the edges
 const NOISE_SCALE = 15.0;
-const SHIFT = vec2f(0.01, -0.01); // of the grey print
 
 struct Varyings {
   @builtin(position) position: vec4f,
@@ -28,7 +27,6 @@ fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
 fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
   let depth = textureSample(tear, linear, uv).r;
   let color = textureSample(picture, linear, uv).rgb;
-  let shifted = textureSample(picture, linear, uv + SHIFT).rgb;
   let sheet = textureSample(paper, linear, uv).rgb;
   let pixel = fwidth(uv.y);
   if (depth == 0) {
@@ -41,6 +39,6 @@ fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
   ));
   // Sharp at any size: the edges are one pixel wide
   let torn = saturate((vec2f(PRINT_RADIUS, PAPER_RADIUS) - distance) / pixel + 0.5);
-  let print = dot(shifted, vec3f(0.299, 0.587, 0.114)) * sheet;
+  let print = dot(color, vec3f(0.299, 0.587, 0.114)) * sheet;
   return vec4f(mix(color, mix(sheet, print, torn.r), torn.g), 1);
 }
