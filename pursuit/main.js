@@ -17,7 +17,7 @@ const FAR = 100
 const STATUE = { url: './statue/statue.gltf', height: 3, bottom: -0.7, shards: SHARDS }
 const REST = { scale: 3, position: [0, 0, 0] }
 const KICK = { scale: 8, position: [3, -10, -3] }
-const POSE = radians(-50) // the front of the statue: before the music, at its start and at the close-up
+const POSE = radians(-50) // the front of the statue, at each cut of the camera
 
 const FACE = { position: [5.8, 5.2, 4.2], target: [0.8, 5.2, -0.8] } // off-centre, like her head
 const BLAST = { position: [6, 2.4, 6], target: [0, 2.4, 0] } // as close, but on the middle of the statue
@@ -30,7 +30,7 @@ const LIGHT_EASING = 4 // per second, how fast the light catches up with the poi
 const TURN_SPEED = 0.1
 
 const FRAME = 1 / 60
-const AIM = 0.3 // seconds to recognise the statue before it explodes
+const AIM = 0.4 // seconds to see the whole statue before it explodes, from the end of the last flash
 const SHAKE = 0.35 // of the camera at the explosion
 const SHAKE_FADE = 5 // per second
 const BEAT_FADE = 5 // per second
@@ -233,9 +233,12 @@ function followCues() {
   if (!state.aiming && sound.time > cues.explosion - AIM) {
     state.aiming = true
     state.angle = POSE
+    moveCamera(LARGE, 0)
+  }
+  if (!state.exploded && sound.time > cues.explosion) {
+    state.exploded = true
     moveCamera(BLAST, 0)
   }
-  if (sound.time > cues.explosion) state.exploded = true
 }
 
 // The bass swells the cloud of shards, the synths make it whirl, and each hit of the hi-hat knocks a
