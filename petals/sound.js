@@ -1,6 +1,6 @@
-// The sound of the valley, made from noise and sine waves: a breeze, the river, and birds.
+// The sound of the valley, made from noise and sine waves: a breeze, gusts, and birds.
 
-const LOOP = 11 // seconds of noise and of river before they repeat
+const LOOP = 11 // seconds of noise before it repeats
 const LOUDEST = 0.5 // with the slider at its end
 
 const random = (min, max) => min + Math.random() * (max - min)
@@ -29,32 +29,7 @@ function createNoise(context) {
   return { buffer, end: LOOP - 0.25 }
 }
 
-// How strong a part of the river is over time: smooth, but never regular
-function createFlow(context) {
-  const rate = 8000
-  const buffer = context.createBuffer(1, LOOP * rate, rate)
-  const data = buffer.getChannelData(0)
-  const points = Array.from({ length: LOOP * 4 }, () => random(-1, 1))
-  for (let i = 0; i < data.length; i++) {
-    const at = (i / data.length) * points.length
-    const from = points[Math.floor(at)]
-    const to = points[(Math.floor(at) + 1) % points.length]
-    const t = at % 1
-    data[i] = from + (to - from) * t * t * (3 - 2 * t)
-  }
-  return buffer
-}
-
-// From the deep water to the spray: pitch, volume, how fast it changes, and where it is
-export const RIVER = {
-  deep: { name: 'Deep water', frequency: 260, volume: 0.2, speed: 0.35, pan: 0 },
-  current: { name: 'Current', frequency: 480, volume: 0.24, speed: 0.6, pan: -0.35 },
-  surface: { name: 'Surface', frequency: 820, volume: 0.26, speed: 0.9, pan: 0.4 },
-  ripples: { name: 'Ripples', frequency: 1400, volume: 0.26, speed: 1.3, pan: -0.5 },
-  splashes: { name: 'Splashes', frequency: 2400, volume: 0.24, speed: 1.8, pan: 0.5 },
-  spray: { name: 'Spray', frequency: 4200, volume: 0.2, speed: 2.4, pan: 0 },
-}
-const LAYERS = ['breeze', 'gust', 'birds', ...Object.keys(RIVER)]
+const LAYERS = ['breeze', 'gust', 'birds']
 
 export function createGraph(context) {
   const output = new GainNode(context, { gain: 0 })
@@ -94,17 +69,6 @@ export function createGraph(context) {
   const gust = new GainNode(context, { gain: 0 })
   const gustTone = new BiquadFilterNode(context, { type: 'bandpass', frequency: 500, Q: 0.7 })
   loop(noise, gustTone, gust, layers.gust)
-
-  // Only noise, in wide bands that come and go on their own. Notes would sound like bubbles.
-  const flow = createFlow(context)
-  for (const [key, { frequency, volume, speed, pan }] of Object.entries(RIVER)) {
-    const band = new GainNode(context, { gain: volume })
-    const tone = new BiquadFilterNode(context, { type: 'bandpass', frequency, Q: 0.8 })
-    loop(noise, tone, band, new StereoPannerNode(context, { pan }), layers[key])
-    const change = new AudioBufferSourceNode(context, { buffer: flow, loop: true, playbackRate: speed })
-    change.connect(new GainNode(context, { gain: volume * 0.55 })).connect(band.gain)
-    change.start(0, Math.random() * LOOP)
-  }
 
   // A few calls of the same bird, somewhere around
   function sing() {

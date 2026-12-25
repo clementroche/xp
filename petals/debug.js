@@ -1,23 +1,13 @@
 // A panel that takes apart the sound of the valley. Each layer has a switch, a graph of how loud it is,
 // and a solo that keeps only that layer. #debug in the address opens it. Only on a local address.
-import { RIVER } from './sound.js'
 
 const SECONDS = 4 // shown by the graphs
 const DECIBELS = [-70, -20]
 
-// A row can hold several layers
 const ROWS = [
-  { name: 'Breeze', detail: 'Low wind, always there', color: '#b9e35c', keys: ['breeze'] },
-  { name: 'Gusts', detail: 'Wind of the pointer and the scroll', color: '#fff', keys: ['gust'] },
-  { name: 'Birds', detail: 'A few calls every 2 to 9 seconds', color: '#ffc83d', keys: ['birds'] },
-  { name: 'River', detail: 'All of its layers', color: '#5cc2ff', keys: Object.keys(RIVER) },
-  ...Object.entries(RIVER).map(([key, { name, frequency }]) => ({
-    name,
-    detail: `Noise around ${frequency} Hz`,
-    color: '#5cc2ff',
-    keys: [key],
-    isPart: true,
-  })),
+  { key: 'breeze', name: 'Breeze', detail: 'Low wind, always there', color: '#b9e35c' },
+  { key: 'gust', name: 'Gusts', detail: 'Wind of the pointer and the scroll', color: '#fff' },
+  { key: 'birds', name: 'Birds', detail: 'A few calls every 2 to 9 seconds', color: '#ffc83d' },
 ]
 
 const STYLE = `
@@ -32,7 +22,6 @@ const STYLE = `
   }
   .panel[hidden] { display: none; }
   .row { padding-top: 12px; }
-  .part { margin-left: 24px; }
   .head { display: flex; align-items: center; gap: 8px; }
   label { display: flex; flex: 1; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
   input { width: 16px; height: 16px; margin: 0; accent-color: var(--color); }
@@ -52,8 +41,8 @@ export function createDebugger(sound) {
     <button type="button" class="toggle">Debug</button>
     <div class="panel">
       ${ROWS.map(
-        ({ name, detail, color, isPart }) => `
-        <div class="row ${isPart ? 'part' : ''}" style="--color: ${color}">
+        ({ name, detail, color }) => `
+        <div class="row" style="--color: ${color}">
           <div class="head">
             <label><input type="checkbox" />${name}</label>
             <button type="button" class="solo" aria-label="Solo ${name}">Solo</button>
@@ -76,28 +65,23 @@ export function createDebugger(sound) {
     canvas: elements[i].querySelector('canvas'),
     history: [],
   }))
-  const keys = new Set(ROWS.flatMap((row) => row.keys))
-  const on = new Set(keys)
+  const on = new Set(rows)
   let solo = null
 
   function update() {
-    const isHeard = (key) => (solo ? solo.keys.includes(key) : on.has(key))
-    for (const key of keys) sound.setLayer(key, isHeard(key))
     for (const row of rows) {
-      const count = row.keys.filter((key) => on.has(key)).length
-      row.checkbox.checked = count === row.keys.length
-      row.checkbox.indeterminate = count > 0 && count < row.keys.length
+      const isHeard = solo ? solo === row : on.has(row)
+      sound.setLayer(row.key, isHeard)
+      row.checkbox.checked = on.has(row)
       row.button.setAttribute('aria-pressed', solo === row)
-      row.element.classList.toggle('off', !row.keys.some(isHeard))
+      row.element.classList.toggle('off', !isHeard)
     }
   }
 
   for (const row of rows) {
     row.checkbox.addEventListener('change', () => {
-      for (const key of row.keys) {
-        if (row.checkbox.checked) on.add(key)
-        else on.delete(key)
-      }
+      if (row.checkbox.checked) on.add(row)
+      else on.delete(row)
       update()
     })
     row.button.addEventListener('click', () => {
@@ -110,10 +94,10 @@ export function createDebugger(sound) {
   function getLevel(row) {
     if (!sound.isOn) return 0
     if (!row.analyser) {
-      const { context } = sound.layers.breeze
-      row.analyser = new AnalyserNode(context, { fftSize: 2048 })
+      const layer = sound.layers[row.key]
+      row.analyser = new AnalyserNode(layer.context, { fftSize: 2048 })
       row.samples = new Float32Array(row.analyser.fftSize)
-      for (const key of row.keys) sound.layers[key].connect(row.analyser)
+      layer.connect(row.analyser)
     }
     row.analyser.getFloatTimeDomainData(row.samples)
     const power = row.samples.reduce((sum, sample) => sum + sample * sample, 0) / row.samples.length
