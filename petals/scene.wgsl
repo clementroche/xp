@@ -304,7 +304,6 @@ const GUSTS = 64u;
 
 // How much the pointer pushes, from 0 to 1
 const PUSH_PLANTS = 0.3;
-const PUSH_WATER = 0.85;
 
 @group(2) @binding(0) var<storage, read_write> gusts: array<Gust, GUSTS>;
 
@@ -1027,18 +1026,23 @@ fn waterVertex(@builtin(vertex_index) index: u32) -> WaterVertex {
   return WaterVertex(project(place(spot.x, 0.0, spot.y)), spot);
 }
 
-fn getRipple(p: vec2f, push: vec2f) -> f32 {
+// What the pointer stirs, from fluid.wgsl
+@group(2) @binding(0) var flow: texture_2d<f32>;
+
+const FLOW_SIZE = vec2f(40.0, 64.0); // keep in sync with fluid.js
+
+fn sampleFlow(p: vec2f) -> vec2f {
+  let uv = vec2f(p.x / FLOW_SIZE.x + 0.5, (p.y - scene.start) / FLOW_SIZE.y);
+  return textureSampleLevel(flow, bilinear, uv, 0.0).xy * (1.0 - smoothstep(0.8, 0.97, uv.y));
+}
+
+// The waves, carried by the flow, with a crest where it is strong
+fn getRipple(p: vec2f) -> f32 {
   let t = scene.time;
-  let slow = noise(p * vec2f(0.9, 0.5) + vec2f(0.0, t * 0.35)) +
-    0.5 * noise(p * vec2f(2.1, 1.3) + vec2f(t * 0.2, t * 0.6));
-  // Small waves, across the wind
-  let force = length(push);
-  if (force < 0.01) {
-    return slow;
-  }
-  let along = dot(p, push) / force;
-  let waves = sin(along * 5.0 - t * 9.0 + 3.0 * noise(p * 0.7)) * 0.35 + noise(p * 3.1 - vec2f(t, t * 1.4)) * 0.3;
-  return slow + waves * min(force * 2.0, 1.0);
+  let pull = sampleFlow(p);
+  let q = p - pull * 0.9;
+  return noise(q * vec2f(0.9, 0.5) + vec2f(0.0, t * 0.35)) +
+    0.5 * noise(q * vec2f(2.1, 1.3) + vec2f(t * 0.2, t * 0.6)) + length(pull) * 2.2;
 }
 
 // The slope of the rings that the stones make
@@ -1067,15 +1071,15 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let p = vertex.spot;
   let position = place(p.x, 0.0, p.y);
   let away = distance(position, scene.eye);
-  let push = samplePush(getUV(p.x, p.y)) * PUSH_WATER;
-  let force = length(push);
-  let calm = (0.013 + 0.05 * force) * exp(-away / 45.0);
-  let ripple = getRipple(p, push);
-  let rings = getRings(p);
+  let pull = sampleFlow(p);
+  let calm = (0.013 + 0.045 * length(pull)) * exp(-away / 45.0);
+  let ripple = getRipple(p);
+  // The flow bends the reflection too
+  let slope = getRings(p) - pull * 0.09 * exp(-away / 45.0);
   let normal = normalize(vec3f(
-    (ripple - getRipple(p + vec2f(0.1, 0.0), push)) * calm * 10.0 - rings.x,
+    (ripple - getRipple(p + vec2f(0.1, 0.0))) * calm * 10.0 - slope.x,
     1.0,
-    (getRipple(p + vec2f(0.0, 0.1), push) - ripple) * calm * 10.0 + rings.y,
+    (getRipple(p + vec2f(0.0, 0.1)) - ripple) * calm * 10.0 + slope.y,
   ));
   let view = normalize(position - scene.eye);
   var ray = reflect(view, normal);

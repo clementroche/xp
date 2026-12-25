@@ -1,5 +1,7 @@
 // Draws the valley: maps of the land around the camera, then everything that stands on it.
 
+import { createFluid } from './fluid.js'
+
 // Keep in sync with scene.wgsl
 const MAP_TEXELS = 800
 const WIND_TEXELS = 400
@@ -260,9 +262,20 @@ export async function createField(canvas) {
   const bladesGroup = bind(listLayout, { buffer: bladesDraw }, { buffer: visibleBlades })
   const flowersGroup = bind(listLayout, { buffer: flowersDraw }, { buffer: visibleFlowers })
 
-  const gustsGroup = bind(gustsLayout, {
-    buffer: device.createBuffer({ size: GUSTS * GUST_BYTES, usage: STORAGE }),
-  })
+  const gustsBuffer = device.createBuffer({ size: GUSTS * GUST_BYTES, usage: STORAGE | COPY_SRC })
+  const gustsGroup = bind(gustsLayout, { buffer: gustsBuffer })
+  const fluid = await createFluid(device, gustsBuffer)
+  const flowGroup = bind(landLayout, fluid.view)
+
+  // The shader finds what the pointer touches, so it is read back, a few frames late
+  const lastGust = device.createBuffer({ size: GUST_BYTES, usage: COPY_DST | GPUBufferUsage.MAP_READ })
+  let isBlowing = false // on the land or the river, not in the sky
+
+  async function readGust() {
+    await lastGust.mapAsync(GPUMapMode.READ)
+    isBlowing = new Float32Array(lastGust.getMappedRange())[4] > 0
+    lastGust.unmap()
+  }
 
   // The last stones thrown: x, s, and when
   const stones = Array.from({ length: STONES }, () => [0, 0, -100, 0])
@@ -299,7 +312,8 @@ export async function createField(canvas) {
     const seen = view ? [...getCamera(view.eye, view.target, aspect).slice(0, 28), ...eye] : camera
     // By whole steps, or the land would shiver as the maps move
     const start = Math.floor(travelled - BEHIND)
-    const pointer = gust ? [gusts++ % GUSTS, gust.strength, ...gust.to, ...gust.from] : [0, 0, 0, 0, 0, 0]
+    const index = gust && gusts++ % GUSTS
+    const pointer = gust ? [index, gust.strength, ...gust.to, ...gust.from] : [0, 0, 0, 0, 0, 0]
     const splash = stone && findWater(camera, eye, stone)
     if (splash) {
       stones.shift()
@@ -342,7 +356,10 @@ export async function createField(canvas) {
       pass.end()
     }
     if (gust) compute(blow, 1, sceneGroup, landGroup, gustsGroup)
+    const isReading = gust && lastGust.mapState === 'unmapped'
+    if (isReading) encoder.copyBufferToBuffer(gustsBuffer, index * GUST_BYTES, lastGust, 0, GUST_BYTES)
     drawMap(windMap, wind, sceneGroup, landGroup, gustsGroup)
+    drawCalls += fluid.update(encoder, { time, start, gust: index })
     device.queue.writeBuffer(flowersDraw, 0, noFlowers)
     compute(listFlowers, Math.ceil(FLOWERS / 64), sceneGroup, mapsGroup, flowersGroup)
     // One shadow for each flower that is close enough
@@ -398,6 +415,7 @@ export async function createField(canvas) {
     pass.setPipeline(farLand)
     pass.draw(FAR_VERTICES)
     pass.setPipeline(water)
+    pass.setBindGroup(2, flowGroup)
     pass.draw(6)
     pass.setPipeline(sky)
     pass.draw(3)
@@ -405,6 +423,7 @@ export async function createField(canvas) {
     pass.draw(INSECTS * 6)
     pass.end()
     device.queue.submit([encoder.finish()])
+    if (isReading) readGust()
   }
 
   // What the last frame drew. Only for the debugger.
@@ -421,5 +440,5 @@ export async function createField(canvas) {
     return counts
   }
 
-  return { draw, count }
+  return { draw, count, isBlowing: () => isBlowing }
 }

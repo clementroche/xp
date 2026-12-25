@@ -88,7 +88,7 @@ function onVolume() {
 }
 
 async function init() {
-  const { draw, count } = await createField(canvas)
+  const { draw, count, isBlowing } = await createField(canvas)
   let debug
   // Never in production
   if (IS_LOCAL) import('./debug.js').then(({ createDebugger }) => (debug = createDebugger(sound, count)))
@@ -114,10 +114,9 @@ async function init() {
     const view = debug?.getView()
     // From another camera, the pointer is not where it seems to be
     const gust = view ? undefined : getGust(now / 1000)
-    sound.update(
-      Math.max(gust?.strength ?? 0, Math.min(Math.abs(step) / Math.max(delta, 0.001) / 60, 1)),
-      delta,
-    )
+    // The pointer is silent in the sky
+    const blown = gust && isBlowing() ? gust.strength : 0
+    sound.update(Math.max(blown, Math.min(Math.abs(step) / Math.max(delta, 0.001) / 60, 1)), delta)
 
     draw({
       time: now / 1000,
