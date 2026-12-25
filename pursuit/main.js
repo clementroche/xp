@@ -564,6 +564,7 @@ async function init() {
   canvas.addEventListener('click', toggle)
   button.addEventListener('click', toggle)
   volume.addEventListener('input', () => {
+    volume.style.setProperty('--level', `${(volume.valueAsNumber / volume.max) * 100}%`)
     if (sound) sound.volume = volume.valueAsNumber
   })
 

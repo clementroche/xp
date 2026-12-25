@@ -31,16 +31,6 @@
         opacity: 1;
       }
 
-      input {
-        position: absolute;
-        top: 24px;
-        left: 24px;
-        width: 100px;
-        margin: 0;
-        accent-color: #fff;
-        cursor: grab;
-      }
-
       button {
         position: absolute;
         bottom: 12px;
@@ -51,6 +41,55 @@
         background: none;
         color: inherit;
         cursor: pointer;
+      }
+
+      input {
+        position: absolute;
+        bottom: 12px;
+        left: 64px;
+        width: 80px;
+        height: 48px;
+        margin: 0;
+        appearance: none;
+        background: linear-gradient(
+            to right,
+            #fff var(--level, 20%),
+            rgb(255 255 255 / 0.3) var(--level, 20%)
+          )
+          center / 100% 2px no-repeat;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      /* Only the line shows, until the pointer or the keyboard is on it */
+      input::-webkit-slider-thumb {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        appearance: none;
+        background: #fff;
+        opacity: 0;
+      }
+
+      input::-moz-range-thumb {
+        width: 10px;
+        height: 10px;
+        border: 0;
+        border-radius: 50%;
+        background: #fff;
+        opacity: 0;
+      }
+
+      input:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+        opacity: 1;
+      }
+
+      input:is(:hover, :active, :focus-visible)::-moz-range-thumb {
+        opacity: 1;
+      }
+
+      input:focus-visible {
+        outline: none;
       }
 
       svg {
@@ -81,11 +120,11 @@
   </head>
   <body>
     <canvas></canvas>
-    <input type="range" min="0" max="0.5" step="0.01" value="0.1" aria-label="Volume" />
     <button type="button" aria-label="Play" aria-pressed="false">
       <svg class="play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
       <svg class="pause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg>
     </button>
+    <input type="range" min="0" max="0.5" step="0.01" value="0.1" aria-label="Volume" />
     <p>This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>
