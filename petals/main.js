@@ -6,8 +6,11 @@ import { Tween } from './tween.js'
 const DRIFT = 1.4 // per second, how fast the camera flies
 const SCROLL = 0.02 // per pixel
 const TOUCH = 3 // how much further a swipe goes than the finger
+const BANK = 6 // how far the camera leans in the turns, about 6 degrees in the sharpest ones
 const HEIGHT = 7.2
 const AHEAD = 44 // where the camera looks
+const TURN_AHEAD = 26 // how far along the river it looks to turn, so it turns before the bend
+const BEND_AHEAD = 12 // same, to lean
 const GUST_EVERY = 1 / 30 // seconds
 const GUST_SPEED = 2.5 // of the pointer for a full gust, in half screens per second
 const LOOK = { x: 1.6, y: 1 } // how far the pointer moves the camera
@@ -118,11 +121,21 @@ async function init() {
     const blown = gust && isBlowing() ? gust.strength : 0
     sound.update(Math.max(blown, Math.min(Math.abs(step) / Math.max(delta, 0.001) / 60, 1)), delta)
 
+    // Over the river, and turned the way it goes
+    const x = getRiver(travelled + 3) * 0.9
+    const turn = (getRiver(travelled + TURN_AHEAD) - getRiver(travelled)) / TURN_AHEAD
+
+    // It leans into the turns, like a car on a banked track. Positive to the right.
+    const bend =
+      (getRiver(travelled + 2 * BEND_AHEAD) - 2 * getRiver(travelled + BEND_AHEAD) + getRiver(travelled)) /
+      BEND_AHEAD ** 2
+
     draw({
       time: now / 1000,
       travelled,
-      eye: [getRiver(travelled + 6) * 0.8 + look.x.value * LOOK.x, HEIGHT + look.y.value * LOOK.y, 0],
-      target: [(getRiver(travelled + 30) + getRiver(travelled + 60)) * 0.4, 3.8, -AHEAD],
+      eye: [x + look.x.value * LOOK.x, HEIGHT + look.y.value * LOOK.y, 0],
+      target: [x + turn * AHEAD, 3.8, -AHEAD],
+      roll: bend * BANK,
       gust,
       stone: view ? undefined : stone,
       view,
