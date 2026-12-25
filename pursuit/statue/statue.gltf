@@ -1,0 +1,139 @@
+{
+  "asset": {
+    "version": "2.0",
+    "copyright": "CC BY 4.0, Satyr And Nymph Statue by artfletch, https://sketchfab.com/3d-models/satyr-and-nymph-statue-10a13a5defbe4873a9ce677b6d33c7f2, converted: meshes merged, texture turned into relief, smoothed, occlusion added"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "satyr_and_nymph"
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 4,
+            "_OCCLUSION": 3
+          },
+          "indices": 2,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 75247,
+      "type": "VEC3",
+      "min": [
+        -4.651892185211182,
+        0.06746099889278412,
+        -6.535761833190918
+      ],
+      "max": [
+        4.360074996948242,
+        14.792682647705078,
+        6.985785007476807
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 75247,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5125,
+      "count": 342192,
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5121,
+      "normalized": true,
+      "count": 75247,
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5123,
+      "normalized": true,
+      "count": 75247,
+      "type": "VEC2"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 902964,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 902964,
+      "byteLength": 902964,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1805928,
+      "byteLength": 1368768,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3174696,
+      "byteLength": 300988,
+      "byteStride": 4,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3475684,
+      "byteLength": 300988,
+      "target": 34962
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 3776672,
+      "uri": "statue.bin"
+    }
+  ],
+  "materials": [
+    {
+      "name": "gold",
+      "extras": {
+        "relief": {
+          "index": 0
+        }
+      }
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    }
+  ],
+  "images": [
+    {
+      "uri": "relief.jpg"
+    }
+  ]
+}
