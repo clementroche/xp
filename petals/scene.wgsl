@@ -34,7 +34,6 @@ const TAU = 6.283185307179586;
 const SUN = vec3f(0.68, 0.53, -0.507); // from the right, ahead
 const HAZE = vec3f(0.98, 0.972, 0.95);
 const GRASS_HEIGHT = 0.9;
-const BLADE_WIDTH = 0.12;
 
 fn project(position: vec3f) -> vec4f {
   return scene.viewProjection * vec4f(position, 1.0);
@@ -308,60 +307,179 @@ fn getWind(x: f32, s: f32) -> f32 {
   return gust * 0.5 * BREEZE;
 }
 
-struct GrassVertex {
-  @builtin(position) position: vec4f,
-  @location(0) color: vec3f,
+// Keep in sync with field.js
+const BLADES = 1400000u;
+
+const CLUMP = 1.15; // how far apart the tufts are
+const BLADE_WIDTH = 0.085;
+
+// What a draw needs. The shaders count the instances.
+struct Draw {
+  indices: u32,
+  instances: atomic<u32>,
+  firsts: array<u32, 3>,
 }
 
-// Five vertices for each blade: two at the bottom, two in the middle, then the tip
-@vertex
-fn grassVertex(@builtin(vertex_index) index: u32) -> GrassVertex {
-  let id = index / 5u;
-  let corner = index % 5u;
+struct Blade {
+  root: vec3f, // x, height, s
+  length: f32,
+  lean: vec2f, // of the tip, along x and s, as a part of the length
+  across: u32, // direction of its width
+  look: u32, // tint, sunlight, force of the pointer, thickness of the grass around
+}
+
+@group(2) @binding(0) var<storage, read_write> grassDraw: Draw;
+@group(2) @binding(1) var<storage, read_write> blades: array<Blade>;
+
+struct Clump {
+  centre: vec2f,
+  chance: vec3f,
+}
+
+// The nearest tuft. There is one somewhere in each cell of a grid.
+fn getClump(p: vec2f) -> Clump {
+  let cell = floor(p / CLUMP);
+  var clump: Clump;
+  var nearest = 1000.0;
+  for (var i = 0; i < 9; i++) {
+    let at = cell + vec2f(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+    var seed = (bitcast<u32>(i32(at.x)) * 73856093u) ^ (bitcast<u32>(i32(at.y)) * 2654435761u);
+    _ = random(&seed);
+    let centre = (at + vec2f(random(&seed), random(&seed))) * CLUMP;
+    let away = distance(p, centre);
+    if (away < nearest) {
+      nearest = away;
+      clump = Clump(centre, vec3f(random(&seed), random(&seed), random(&seed)));
+    }
+  }
+  return clump;
+}
+
+// Lists the blades on screen, with everything that their vertices share
+@compute @workgroup_size(64)
+fn listBlades(@builtin(global_invocation_id) invocation: vec3u) {
+  let id = invocation.x;
+  if (id >= BLADES) {
+    return;
+  }
   var seed = id * 1664525u + 1013904223u;
   _ = random(&seed);
   // A blade that the camera has passed comes back at the other end, somewhere else
   let phase = random(&seed);
   let turn = ceil((scene.travelled - 2.0) / DEPTH - phase);
-  let s = (turn + phase) * DEPTH;
   seed ^= bitcast<u32>(i32(turn)) * 2654435761u;
   _ = random(&seed);
-  let x = (random(&seed) - 0.5) * SIZE;
-  let angle = random(&seed) * TAU;
-  let bend = random(&seed) * TAU;
-  let variation = random(&seed);
+  var spot = vec2f((random(&seed) - 0.5) * SIZE, (turn + phase) * DEPTH);
+  let head = project(place(spot.x, sampleLand(getUV(spot.x, spot.y)).x + 0.5, spot.y));
+  if (head.w < -1.0 || any(abs(head.xy) > vec2f(head.w * 1.02 + 3.0))) {
+    return;
+  }
 
-  let uv = getUV(x, s);
+  // The blades of a tuft gather, share a size and a tint, and open around its centre
+  let clump = getClump(spot);
+  let out = spot - clump.centre;
+  spot -= out * 0.22;
+  let uv = getUV(spot.x, spot.y);
   let map = sampleLand(uv);
   let size = smoothstep(0.1, 0.7, map.y);
   if (size < 0.02) {
-    return GrassVertex(vec4f(0.0, 0.0, 2.0, 1.0), vec3f(0.0));
+    return;
   }
+  let variation = random(&seed);
+  let angle = random(&seed) * TAU;
+  let twist = (random(&seed) - 0.5) * 2.6;
 
-  let height = GRASS_HEIGHT * (0.6 + 0.7 * variation) * (0.75 + 0.6 * map.z) * size;
-  let level = array(0.0, 0.0, 0.5, 0.5, 1.0)[corner];
-  let side = array(1.0, -1.0, -0.7, 0.7, 0.0)[corner] * BLADE_WIDTH / 2.0;
-  // It leans with its neighbours, down the slope, and with the wind
+  // It leans with its tuft, down the slope, and with the wind
   let slope = textureSampleLevel(light, bilinear, uv, 0.0).xyz;
-  let push = samplePush(uv) * getShiver(x, s) * PUSH_PLANTS;
-  let lean = push * 1.6 + vec2f(cos(bend), sin(bend)) * 0.28 + slope.xy * 0.8 +
-    vec2f(0.3 + 0.28 * getWind(x, s), 0.1 * BREEZE * sin(scene.time * 2.3 + bend));
-  let reach = lean * level * level * height;
+  let push = samplePush(uv) * getShiver(spot.x, spot.y) * PUSH_PLANTS;
+  let swirl = (clump.chance.x - 0.5) * 2.4;
+  var lean = vec2f(cos(swirl), sin(swirl)) * 0.26 + out * 0.42 + vec2f(cos(angle), sin(angle)) * 0.2 + slope.xy * 0.6 +
+    vec2f(0.12 + 0.28 * getWind(spot.x, spot.y), 0.1 * BREEZE * sin(scene.time * 2.3 + angle)) + push * 1.6;
+  lean *= 0.95 / max(length(lean), 0.95);
 
-  let position = place(
-    x + cos(angle) * side + reach.x,
-    map.x - 0.04 + level * height * max(1.0 - 0.25 * dot(lean, lean), 0.25),
-    s + sin(angle) * side + reach.y,
-  );
-  let sun = slope.z;
-  let color = getGrassColor(saturate(map.z + (variation - 0.5) * 0.3), sun) *
-    mix(0.58, 1.02 + 0.12 * sun, level) * (0.92 + 0.16 * fract(variation * 7.0)) * (1.0 + 0.2 * level * length(push));
-  return GrassVertex(project(position), applyHaze(color, distance(position, scene.eye)));
+  let across = atan2(lean.y, lean.x) + TAU / 4.0 + twist;
+  let tint = saturate(map.z + (clump.chance.y - 0.5) * 0.42 + (variation - 0.5) * 0.26);
+  var blade: Blade;
+  blade.root = vec3f(spot.x, map.x - 0.04, spot.y);
+  blade.length = GRASS_HEIGHT * (0.7 + 0.6 * variation) * (0.72 + 0.62 * clump.chance.z) * (0.8 + 0.55 * map.z) * size;
+  blade.lean = lean;
+  blade.across = pack2x16snorm(vec2f(cos(across), sin(across)));
+  blade.look = pack4x8unorm(vec4f(tint, slope.z, length(push), size));
+  blades[atomicAdd(&grassDraw.instances, 1u)] = blade;
+}
+
+struct GrassVertex {
+  @builtin(position) position: vec4f,
+  @location(0) point: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) level: f32, // from the root to the tip
+  @location(3) @interpolate(flat) look: vec4f,
+}
+
+// Nine vertices along a curve: four pairs, then the tip
+@vertex
+fn grassVertex(
+  @builtin(vertex_index) index: u32,
+  @location(0) rootAndLength: vec4f,
+  @location(1) lean: vec2f,
+  @location(2) across: vec2f,
+  @location(3) look: vec4f,
+) -> GrassVertex {
+  let level = array(0.0, 0.3, 0.58, 0.82, 1.0)[index / 2u];
+  let edge = select(f32(index % 2u) * 2.0 - 1.0, 0.0, index == 8u);
+  let length = rootAndLength.w;
+
+  // It grows up, then its tip falls to the side
+  let middle = vec3f(lean.x * 0.18, 0.62, -lean.y * 0.18) * length;
+  let tip = vec3f(lean.x, sqrt(1.0 - dot(lean, lean)) * 0.98, -lean.y) * length;
+  let root = place(rootAndLength.x, rootAndLength.y, rootAndLength.z);
+  let spine = root + 2.0 * (1.0 - level) * level * middle + level * level * tip;
+  let along = normalize(mix(middle, tip - middle, level));
+
+  let far = distance(spine, scene.eye);
+  let view = (spine - scene.eye) / far;
+  // Never seen exactly from the side, where it would vanish
+  var side = vec3f(across.x, 0.0, -across.y);
+  let wide = normalize(cross(along, view));
+  side = normalize(side + wide * select(-0.6, 0.6, dot(side, wide) > 0.0));
+  // A little wider from afar, to not become thinner than a pixel
+  let width = BLADE_WIDTH * (1.0 + 0.5 * smoothstep(15.0, 80.0, far)) * (1.0 - 0.75 * level * level) / 2.0;
+  let position = spine + side * edge * width;
+
+  var normal = normalize(cross(side, along));
+  normal *= select(-1.0, 1.0, dot(normal, view) < 0.0);
+  // Round, as if the blade was folded
+  normal = normalize(normal + side * edge * 0.65);
+  return GrassVertex(project(position), position, normal, level, look);
 }
 
 @fragment
 fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
-  return vec4f(vertex.color, 1.0);
+  let tint = vertex.look.x;
+  let sun = vertex.look.y;
+  let level = vertex.level;
+  let far = distance(vertex.point, scene.eye);
+  let view = (vertex.point - scene.eye) / far;
+  // From afar blades are too small to be seen one by one, and shine like the ground
+  let detail = 1.0 - 0.75 * smoothstep(20.0, 90.0, far);
+  let normal = normalize(vertex.normal);
+
+  let facing = dot(normal, SUN);
+  let direct = mix(0.8, saturate(facing * 0.55 + 0.55), detail);
+  var color = getGrassColor(tint, sun * (0.4 + 0.72 * direct));
+  // Little light reaches the bottom of thick grass
+  color *= mix(mix(0.8, 0.46, vertex.look.w), 1.08, smoothstep(0.0, 0.7, level));
+  color *= 1.0 + 0.6 * level * vertex.look.z;
+
+  // The sun through the blade, when it is behind it
+  let through = saturate(-facing * 0.8 + 0.35) * pow(saturate(dot(view, SUN) * 0.7 + 0.3), 2.0);
+  color += vec3f(0.62, 0.55, 0.06) * through * sun * level * detail;
+  // And its reflection along the blade
+  let shine = pow(saturate(dot(normal, normalize(SUN - view))), 22.0);
+  color += vec3f(0.95, 1.0, 0.82) * shine * 0.28 * sun * level * detail;
+  // The sky, from above
+  color += vec3f(0.02, 0.045, 0.06) * saturate(normal.y) * (1.0 - sun) * level;
+  return vec4f(applyHaze(color, far), 1.0);
 }
 
 // Flowers. Each has its place and its size for good.
@@ -432,12 +550,6 @@ fn getFlower(id: u32) -> Flower {
 
 // Lists the flowers on screen, to not draw the others
 
-struct Draw {
-  indices: u32,
-  flowers: atomic<u32>,
-  firsts: array<u32, 3>,
-}
-
 @group(2) @binding(0) var<storage, read_write> flowerDraw: Draw;
 @group(2) @binding(1) var<storage, read_write> visible: array<u32>;
 
@@ -450,7 +562,7 @@ fn listFlowers(@builtin(global_invocation_id) invocation: vec3u) {
   let flower = getFlower(id);
   let head = project(place(flower.x, flower.height + 1.0, flower.s));
   if (flower.exists && head.w > -1.0 && all(abs(head.xy) < vec2f(head.w * 1.05 + 4.0))) {
-    visible[atomicAdd(&flowerDraw.flowers, 1u)] = id;
+    visible[atomicAdd(&flowerDraw.instances, 1u)] = id;
   }
 }
 
