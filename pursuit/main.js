@@ -164,8 +164,7 @@ const panel = new Debugger({ onSolo: solo, onSeek: seek })
 // Where dropped files are kept. An embedded page may not be allowed to use it.
 const openCache = async () => caches.open('pursuit')
 
-// The last file dropped on the page, else the original track, else the track of the experiment. The
-// original is not in the repository: it only plays where original.mp3 was put next to this file.
+// The last file dropped on the page, else the original track, else the replacement made by track.js.
 async function loadTrack() {
   const dropped = await openCache()
     .then((cache) => cache.match('./track'))
