@@ -267,6 +267,55 @@ fn skyFragment(screen: Screen) -> @location(0) vec4f {
   return vec4f(getSky(normalize(direction)), 1.0);
 }
 
+// Shadows of the flowers, on a map that follows the camera. Seen from the sun, so a place above the
+// ground is where its shadow would fall.
+
+const SHADOW_SIZE = 70.0;
+const SHADOW_TEXEL = SHADOW_SIZE / 1024.0; // keep in sync with field.js
+
+@group(2) @binding(0) var shadows: texture_2d<f32>;
+
+fn getShadowUV(point: vec2f, above: f32) -> vec2f {
+  // By whole texels, or the shadows would shiver as the map moves
+  let start = floor(vec2f(scene.eye.x - SHADOW_SIZE / 2.0, scene.travelled - 4.0) / SHADOW_TEXEL) * SHADOW_TEXEL;
+  let fallen = point - vec2f(SUN.x, -SUN.z) / SUN.y * above;
+  return (fallen - start) / SHADOW_SIZE;
+}
+
+// From 0 to 1, for a place in the space of the camera, `above` the ground
+fn getShadow(point: vec3f, above: f32, far: f32) -> f32 {
+  let uv = getShadowUV(vec2f(point.x, scene.travelled - point.z), above);
+  let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+  let shadow = textureSampleLevel(shadows, bilinear, uv, 0.0).x;
+  return shadow * (1.0 - smoothstep(0.45, 0.5, edge)) * (1.0 - smoothstep(35.0, 62.0, far));
+}
+
+struct ShadowVertex {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) petals: f32,
+}
+
+@vertex
+fn shadowVertex(@builtin(vertex_index) index: u32, @location(0) id: u32) -> ShadowVertex {
+  let flower = getFlower(id);
+  let corner = array(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[index];
+  let head = placeFlower(flower, vec3f(0.0, 1.5, 0.0));
+  let radius = array(0.27, 0.36, 0.27)[flower.kind] * flower.scale * mix(0.4, 1.0, flower.bloom);
+  let uv = getShadowUV(vec2f(head.x, scene.travelled - head.z), head.y - flower.height) + corner * radius / SHADOW_SIZE;
+  let turned = vec2f(
+    corner.x * cos(flower.angle) - corner.y * sin(flower.angle),
+    corner.x * sin(flower.angle) + corner.y * cos(flower.angle),
+  );
+  return ShadowVertex(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), turned, array(12.0, 8.0, 5.0)[flower.kind]);
+}
+
+@fragment
+fn shadowFragment(vertex: ShadowVertex) -> @location(0) vec4f {
+  let lobes = 0.82 + 0.18 * cos(atan2(vertex.uv.y, vertex.uv.x) * vertex.petals);
+  return vec4f(0.8 * (1.0 - smoothstep(0.45, 1.0, length(vertex.uv) / lobes)));
+}
+
 // Ground
 
 struct GroundVertex {
@@ -289,8 +338,8 @@ fn groundVertex(@builtin(vertex_index) index: u32) -> GroundVertex {
 @fragment
 fn groundFragment(vertex: GroundVertex) -> @location(0) vec4f {
   let map = sampleLand(vertex.uv);
-  let sun = sampleLight(vertex.uv);
   let far = distance(vertex.point, scene.eye);
+  let sun = sampleLight(vertex.uv) * (1.0 - 1.1 * getShadow(vertex.point, 0.0, far));
   let grain = noise(vertex.spot * 1.7) * 0.5 + noise(vertex.spot * 6.0) * 0.5 * exp(-far / 40.0);
   // Between the blades up close, over them from afar
   let grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, far)) + grain * 0.07);
@@ -414,6 +463,7 @@ struct GrassVertex {
   @location(1) normal: vec3f,
   @location(2) level: f32, // from the root to the tip
   @location(3) @interpolate(flat) look: vec4f,
+  @location(4) above: f32, // the ground
 }
 
 // Nine vertices along a curve: four pairs, then the tip
@@ -450,15 +500,16 @@ fn grassVertex(
   normal *= select(-1.0, 1.0, dot(normal, view) < 0.0);
   // Round, as if the blade was folded
   normal = normalize(normal + side * edge * 0.65);
-  return GrassVertex(project(position), position, normal, level, look);
+  return GrassVertex(project(position), position, normal, level, look, position.y - root.y);
 }
 
 @fragment
 fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
   let tint = vertex.look.x;
-  let sun = vertex.look.y;
   let level = vertex.level;
   let far = distance(vertex.point, scene.eye);
+  let shadow = getShadow(vertex.point, vertex.above, far);
+  let sun = vertex.look.y * (1.0 - 1.15 * shadow);
   let view = (vertex.point - scene.eye) / far;
   // From afar blades are too small to be seen one by one, and shine like the ground
   let detail = 1.0 - 0.75 * smoothstep(20.0, 90.0, far);
@@ -469,7 +520,7 @@ fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
   var color = getGrassColor(tint, sun * (0.4 + 0.72 * direct));
   // Little light reaches the bottom of thick grass
   color *= mix(mix(0.8, 0.46, vertex.look.w), 1.08, smoothstep(0.0, 0.7, level));
-  color *= 1.0 + 0.6 * level * vertex.look.z;
+  color *= (1.0 + 0.6 * level * vertex.look.z) * (1.0 - 0.2 * shadow * vertex.look.y);
 
   // The sun through the blade, when it is behind it
   let through = saturate(-facing * 0.8 + 0.35) * pow(saturate(dot(view, SUN) * 0.7 + 0.3), 2.0);
@@ -503,6 +554,9 @@ struct Flower {
   scale: f32,
   angle: f32,
   tilt: vec2f,
+  bend: vec2f, // of the stem
+  bloom: f32, // 0 is a bud, 1 is open
+  wilt: f32,
   push: vec2f,
   sun: f32,
   color: vec3f,
@@ -543,6 +597,13 @@ fn getFlower(id: u32) -> Flower {
     flower.kind = SPRIG;
     flower.color = vec3f(0.99, 0.98, 0.95);
   }
+  flower.bend = (vec2f(random(&seed), random(&seed)) - 0.5) * 0.3;
+  flower.tilt += flower.bend * 2.5;
+  // Most are open, some are not yet, a few are past it
+  let life = random(&seed);
+  flower.bloom = select(smoothstep(-0.03, 0.26, life), 1.0, flower.kind == SPRIG);
+  flower.wilt = smoothstep(0.9, 0.97, life);
+  flower.color = mix(flower.color, vec3f(0.84, 0.66, 0.44), flower.wilt * 0.65);
   flower.push = samplePush(uv) * getShiver(x, s) * PUSH_PLANTS;
   flower.sun = sampleLight(uv);
   return flower;
@@ -610,6 +671,8 @@ fn getPetal(flower: Flower, index: u32) -> Petal {
   let green = vec3f(0.20, 0.36, 0.13);
   var petal: Petal;
   petal.dark = 0.7;
+  // Buds are closed, and still small and green
+  let closed = 1.0 - flower.bloom;
 
   if (index == 0u) {
     petal.out = vec3f(0.0, 1.0, 0.0);
@@ -636,24 +699,26 @@ fn getPetal(flower: Flower, index: u32) -> Petal {
     let ring = select(select(0u, 1u, i >= 12u), 2u, i >= 22u);
     let count = array(12.0, 10.0, 6.0)[ring];
     let turn = flower.angle + (f32(i) + f32(ring) * 0.5 + chance * 0.4) * TAU / count;
-    petal = getHeadPetal(head, facing, turn, array(-0.04, 0.32, 0.66)[ring] + chance * 0.14, array(0.03, 0.02, 0.0)[ring]);
-    petal.size = vec2f(0.04, array(0.2, 0.21, 0.19)[ring] * (0.9 + 0.2 * chance));
-    petal.curl = array(-0.2, -0.3, -0.3)[ring];
+    let rise = mix(array(-0.04, 0.32, 0.66)[ring] + chance * 0.14, 0.9, closed) - flower.wilt * (0.25 + 0.3 * chance);
+    petal = getHeadPetal(head, facing, turn, rise, array(0.03, 0.02, 0.0)[ring]);
+    petal.size = vec2f(0.04, array(0.2, 0.21, 0.19)[ring] * (0.9 + 0.2 * chance)) * (1.0 - 0.3 * closed);
+    petal.curl = array(-0.2, -0.3, -0.3)[ring] - flower.wilt * 0.4;
     petal.fold = 0.35;
     petal.tip = 0.45;
-    petal.color = flower.color * array(0.9, 1.0, 1.1)[ring];
-    petal.dark = 0.62;
+    petal.color = mix(flower.color * array(0.9, 1.0, 1.1)[ring], green * 1.6, closed * 0.5);
+    petal.dark = array(0.42, 0.52, 0.66)[ring];
     return petal;
   }
   if (flower.kind == DAISY) {
     if (i < 8u) {
       let turn = flower.angle + (f32(i) + chance * 0.25) * TAU / 8.0;
-      petal = getHeadPetal(head, facing, turn, 0.14 + chance * 0.1, 0.008);
-      petal.size = vec2f(0.066, 0.34 * (0.92 + 0.16 * chance));
-      petal.curl = -0.12;
+      let rise = mix(0.14 + chance * 0.1, 0.88, closed) - flower.wilt * (0.3 + 0.4 * chance);
+      petal = getHeadPetal(head, facing, turn, rise, 0.008);
+      petal.size = vec2f(0.066, 0.34 * (0.92 + 0.16 * chance)) * (1.0 - 0.3 * closed);
+      petal.curl = -0.12 - flower.wilt * 0.45;
       petal.fold = 0.3;
-      petal.color = flower.color;
-      petal.dark = 0.74;
+      petal.color = mix(flower.color, green * 2.0, closed * 0.4);
+      petal.dark = 0.6;
       return petal;
     }
     // Then its heart
@@ -690,20 +755,26 @@ fn getPetal(flower: Flower, index: u32) -> Petal {
 fn placeFlower(flower: Flower, point: vec3f) -> vec3f {
   var p = point * flower.scale;
   let sway = vec2f(0.1 + 0.09 * getWind(flower.x, flower.s), 0.04 * BREEZE * sin(scene.time * 1.7 + flower.angle)) * p.y * p.y +
-    flower.push * 0.6 * p.y * p.y;
+    (flower.push * 0.6 + flower.bend) * p.y * p.y;
   p.y *= 1.0 - 0.22 * length(flower.push);
   return place(flower.x + p.x + sway.x, flower.height + p.y, flower.s - p.z + sway.y);
 }
 
 struct FlowerVertex {
   @builtin(position) position: vec4f,
-  @location(0) color: vec3f,
+  @location(0) point: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) uv: vec2f, // across the petal from -1 to 1, along it from 0 to 1
+  @location(3) above: f32, // the ground
+  @location(4) @interpolate(flat) color: vec3f,
+  @location(5) @interpolate(flat) look: vec3f, // sunlight, light at the base, 1 for a petal and 0 for a leaf
 }
 
 @vertex
 fn flowerVertex(@builtin(vertex_index) index: u32, @location(0) id: u32) -> FlowerVertex {
   let flower = getFlower(id);
-  let petal = getPetal(flower, index / 15u);
+  let part = index / 15u;
+  let petal = getPetal(flower, part);
   let side = f32(index % 3u) - 1.0;
   let along = array(0.0, 0.3, 0.6, 0.86, 1.0)[index % 15u / 3u];
   let point = getPetalPoint(petal, side, along);
@@ -716,19 +787,39 @@ fn flowerVertex(@builtin(vertex_index) index: u32, @location(0) id: u32) -> Flow
     getPetalPoint(petal, side + inside, along * 0.98 + 0.01) - getPetalPoint(petal, side, along * 0.98 + 0.01),
     getPetalPoint(petal, side, along + back) - point,
   ));
-  normal *= sign(dot(normal, scene.eye - position));
-
-  // Petals are thin: some light goes through
-  let facing = dot(normal, SUN);
-  let glow = 0.7 + 0.3 * saturate(facing) + 0.16 * saturate(-facing) + 0.12 * normal.y;
-  let shade = mix(vec3f(0.62, 0.66, 0.76), vec3f(1.08, 1.05, 1.0), flower.sun);
-  let color = petal.color * glow * shade * mix(petal.dark, 1.04, smoothstep(0.0, 0.7, along));
-  return FlowerVertex(project(position), applyHaze(color, distance(position, scene.eye)));
+  // On the same side for the whole petal
+  normal *= sign(dot(normal, petal.up));
+  let look = vec3f(flower.sun, petal.dark, select(0.0, 1.0, part > 2u));
+  return FlowerVertex(project(position), position, normal, vec2f(side, along), position.y - flower.height, petal.color, look);
 }
 
 @fragment
 fn flowerFragment(vertex: FlowerVertex) -> @location(0) vec4f {
-  return vec4f(vertex.color, 1.0);
+  let far = distance(vertex.point, scene.eye);
+  let view = (vertex.point - scene.eye) / far;
+  let along = vertex.uv.y;
+  let isPetal = vertex.look.z;
+  var normal = normalize(vertex.normal);
+  normal *= select(-1.0, 1.0, dot(normal, view) < 0.0);
+  // The heads are above the shadows
+  let sun = vertex.look.x * (1.0 - 0.7 * getShadow(vertex.point, vertex.above, far) * (1.0 - isPetal));
+
+  // Deeper near the heart, with thin veins up close
+  var color = mix(vertex.color * vertex.color, vertex.color, max(smoothstep(0.0, 0.55, along), 1.0 - isPetal));
+  let vein = pow(0.5 + 0.5 * cos(vertex.uv.x * 21.0), 3.0) * smoothstep(0.05, 0.3, along) * (1.0 - smoothstep(0.6, 1.0, along));
+  color *= 1.0 - 0.08 * vein * isPetal * (1.0 - smoothstep(8.0, 16.0, far));
+
+  let facing = dot(normal, SUN);
+  let shade = mix(vec3f(0.60, 0.65, 0.77), vec3f(1.08, 1.05, 1.0), sun);
+  let light = 0.7 + 0.36 * saturate(facing) * sun + 0.12 * normal.y;
+  var lit = color * light * shade * mix(vertex.look.y, 1.04, smoothstep(0.0, 0.65, along));
+  // Petals are thin: the sun behind them shines through, in their own colour
+  let through = saturate(0.25 - facing) * pow(saturate(dot(view, SUN) * 0.7 + 0.3), 1.5);
+  lit += color * color * through * sun * 0.75 * smoothstep(0.0, 0.5, along);
+  // Velvet: tiny hairs catch the light on the edges
+  let velvet = pow(1.0 - abs(dot(normal, view)), 4.0);
+  lit += mix(color, vec3f(1.0), 0.4) * shade * velvet * 0.2 * isPetal;
+  return vec4f(applyHaze(lit, far), 1.0);
 }
 
 // River
