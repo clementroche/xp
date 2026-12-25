@@ -85,10 +85,16 @@ fn applyHaze(color: vec3f, point: vec3f) -> vec3f {
   return mix(haze, getSky(ray / distance), smoothstep(230.0, 530.0, distance));
 }
 
-// Grass and flowers get smaller towards the end of the maps, and the ground takes their colour, so
-// they never appear at once. From 0 to 1.
-fn getPresence(x: f32, far: f32) -> f32 {
-  return (1.0 - smoothstep(100.0, DEPTH - 6.0, far)) * (1.0 - smoothstep(72.0, 97.0, abs(x)));
+// Grass and flowers keep their size. Towards the end of the maps they take the colour of the ground,
+// each at its own distance, and are gone once nobody can tell. From 0 to 1.
+fn getPresence(x: f32, far: f32, chance: f32) -> f32 {
+  let end = mix(DEPTH - 36.0, DEPTH - 4.0, chance);
+  let side = mix(82.0, 98.0, chance);
+  return (1.0 - smoothstep(end - 50.0, end, far)) * (1.0 - smoothstep(side - 20.0, side, abs(x)));
+}
+
+fn getChance(x: f32) -> f32 {
+  return fract(x * 37.0);
 }
 
 // Clouds of a fine day. They all have their flat base at the same height, so they make rows on the sky,
@@ -444,13 +450,16 @@ fn groundFragment(vertex: GroundVertex) -> @location(0) vec4f {
   return vec4f(getGroundColor(vertex.spot, vertex.point, map, sun, far), 1.0);
 }
 
+fn addPetals(grass: vec3f, amount: f32, sun: f32) -> vec3f {
+  return mix(grass, vec3f(0.95, 0.84, 0.72) * mix(0.62, 1.0, sun), 0.22 * amount);
+}
+
 fn getGroundColor(spot: vec2f, point: vec3f, map: vec4f, sun: f32, far: f32) -> vec3f {
   let grain = (noise(spot * 1.7) * 0.5 + noise(spot * 6.0) * 0.5 * exp(-far / 40.0)) * (1.0 - smoothstep(100.0, 200.0, far));
   // Between the blades up close, over them from afar
   var grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, far)) + grain * 0.07);
   // Where flowers are too far to be drawn, only their colour is left
-  let petals = vec3f(0.95, 0.84, 0.72) * mix(0.62, 1.0, sun);
-  grass = mix(grass, petals, 0.22 * map.w * (1.0 - getPresence(spot.x, far)));
+  grass = addPetals(grass, map.w * (1.0 - getPresence(spot.x, far, 0.5)), sun);
   let sand = getSandColor(sun) * (0.95 + grain * 0.09);
   return applyHaze(mix(sand, grass, smoothstep(0.15, 0.6, map.y)), point);
 }
@@ -587,8 +596,8 @@ fn listBlades(@builtin(global_invocation_id) invocation: vec3u) {
   let uv = getUV(spot.x, spot.y);
   let map = sampleLand(uv);
   let root = place(spot.x, map.x, spot.y);
-  let size = smoothstep(0.1, 0.7, map.y) * getPresence(spot.x, distance(root, scene.eye));
-  if (size < 0.02) {
+  let size = smoothstep(0.1, 0.7, map.y);
+  if (size < 0.02 || getPresence(spot.x, distance(root, scene.eye), getChance(spot.x)) == 0.0) {
     return;
   }
   let variation = random(&seed);
@@ -621,6 +630,7 @@ struct GrassVertex {
   @location(2) level: f32, // from the root to the tip
   @location(3) @interpolate(flat) look: vec4f,
   @location(4) above: f32, // the ground
+  @location(5) @interpolate(flat) presence: f32,
 }
 
 // Nine vertices along a curve: four pairs, then the tip
@@ -657,7 +667,8 @@ fn grassVertex(
   normal *= select(-1.0, 1.0, dot(normal, view) < 0.0);
   // Round, as if the blade was folded
   normal = normalize(normal + side * edge * 0.65);
-  return GrassVertex(project(position), position, normal, level, look, position.y - root.y);
+  let presence = getPresence(root.x, distance(root, scene.eye), getChance(root.x));
+  return GrassVertex(project(position), position, normal, level, look, position.y - root.y, presence);
 }
 
 @fragment
@@ -687,9 +698,8 @@ fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
   color += vec3f(0.95, 1.0, 0.82) * shine * 0.28 * sun * level * detail;
   // The sky, from above
   color += vec3f(0.02, 0.045, 0.06) * saturate(normal.y) * (1.0 - sun) * level;
-  // Like the ground, before they are gone
   let ground = getGrassColor(tint, vertex.look.y) * 0.92;
-  color = mix(ground, color, getPresence(vertex.point.x, far));
+  color = mix(ground, color, vertex.presence);
   return vec4f(applyHaze(color, vertex.point), 1.0);
 }
 
@@ -721,6 +731,8 @@ struct Flower {
   push: vec2f,
   sun: f32,
   color: vec3f,
+  ground: vec3f, // colour of the land from afar
+  presence: f32,
 }
 
 // The land is cut in cells, and each always holds the same flowers
@@ -741,9 +753,9 @@ fn getFlower(id: u32) -> Flower {
   flower.x = x;
   flower.s = s;
   flower.height = map.x;
-  let presence = getPresence(x, distance(place(x, map.x, s), scene.eye));
-  flower.exists = random(&seed) < map.w && presence > 0.02;
-  flower.scale = (0.8 + random(&seed) * 0.5) * presence;
+  flower.presence = getPresence(x, distance(place(x, map.x, s), scene.eye), getChance(x));
+  flower.exists = random(&seed) < map.w && flower.presence > 0.0;
+  flower.scale = 0.8 + random(&seed) * 0.5;
   flower.angle = random(&seed) * TAU;
   // Leaning towards the camera, more or less
   flower.tilt = vec2f((random(&seed) - 0.5) * 1.1, 0.15 + random(&seed) * 0.8);
@@ -768,6 +780,7 @@ fn getFlower(id: u32) -> Flower {
   flower.color = mix(flower.color, vec3f(0.84, 0.66, 0.44), flower.wilt * 0.65);
   flower.push = samplePush(uv) * getShiver(x, s) * PUSH_PLANTS;
   flower.sun = sampleLight(uv);
+  flower.ground = addPetals(getGrassColor(map.z, flower.sun) * 0.92, map.w, flower.sun);
   return flower;
 }
 
@@ -935,6 +948,7 @@ struct FlowerVertex {
   @location(3) above: f32, // the ground
   @location(4) @interpolate(flat) color: vec3f,
   @location(5) @interpolate(flat) look: vec3f, // sunlight, light at the base, 1 for a petal and 0 for a leaf
+  @location(6) @interpolate(flat) ground: vec4f, // its colour, and how much of the flower is left
 }
 
 @vertex
@@ -957,7 +971,8 @@ fn flowerVertex(@builtin(vertex_index) index: u32, @location(0) id: u32) -> Flow
   // On the same side for the whole petal
   normal *= sign(dot(normal, petal.up));
   let look = vec3f(flower.sun, petal.dark, select(0.0, 1.0, part > 2u));
-  return FlowerVertex(project(position), position, normal, vec2f(side, along), position.y - flower.height, petal.color, look);
+  return FlowerVertex(project(position), position, normal, vec2f(side, along), position.y - flower.height, petal.color, look,
+    vec4f(flower.ground, flower.presence));
 }
 
 @fragment
@@ -986,6 +1001,7 @@ fn flowerFragment(vertex: FlowerVertex) -> @location(0) vec4f {
   // Velvet: tiny hairs catch the light on the edges
   let velvet = pow(1.0 - abs(dot(normal, view)), 4.0);
   lit += mix(color, vec3f(1.0), 0.4) * shade * velvet * 0.2 * isPetal;
+  lit = mix(vertex.ground.rgb, lit, vertex.ground.a);
   return vec4f(applyHaze(lit, vertex.point), 1.0);
 }
 
