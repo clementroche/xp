@@ -2,6 +2,8 @@
 // Everything follows from them, so the valley never repeats, and scrolling back finds the same one.
 // Colours are the ones on screen.
 
+const STONES = 8; // keep in sync with field.js
+
 struct Scene {
   viewProjection: mat4x4f,
   right: vec4f, // of the camera, as long as half of the screen
@@ -14,6 +16,7 @@ struct Scene {
   gust: f32, // the one that the pointer blows now
   strength: f32, // of that gust
   pointer: vec4f, // where it is on screen, and where it was
+  stones: array<vec4f, STONES>, // thrown in the river: x, s, and when
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -644,6 +647,27 @@ fn getRipple(p: vec2f, push: vec2f) -> f32 {
   return slow + waves * min(force * 2.0, 1.0);
 }
 
+// The slope of the rings that the stones make
+fn getRings(p: vec2f) -> vec2f {
+  var slope = vec2f(0.0);
+  for (var i = 0; i < STONES; i++) {
+    let stone = scene.stones[i];
+    let age = scene.time - stone.z;
+    // One that falls on land makes none
+    if (age > 6.0 || sampleLand(getUV(stone.x, stone.y)).x > 0.0) {
+      continue;
+    }
+    let away = p - stone.xy;
+    let far = length(away);
+    // A few waves behind the first one, that spread and weaken as they go
+    let behind = 1.9 * age - far;
+    let width = 0.5 + 0.35 * age;
+    let rings = smoothstep(-0.25, 0.1, behind) * exp(-max(behind, 0.0) / width) * sin(behind * 8.5);
+    slope += away / max(far, 0.05) * rings * 0.42 * exp(-age * 0.55) / (1.0 + far * 0.15);
+  }
+  return slope;
+}
+
 @fragment
 fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let p = vertex.spot;
@@ -653,10 +677,11 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let force = length(push);
   let calm = (0.013 + 0.05 * force) * exp(-away / 45.0);
   let ripple = getRipple(p, push);
+  let rings = getRings(p);
   let normal = normalize(vec3f(
-    (ripple - getRipple(p + vec2f(0.1, 0.0), push)) * calm * 10.0,
+    (ripple - getRipple(p + vec2f(0.1, 0.0), push)) * calm * 10.0 - rings.x,
     1.0,
-    (getRipple(p + vec2f(0.0, 0.1), push) - ripple) * calm * 10.0,
+    (getRipple(p + vec2f(0.0, 0.1), push) - ripple) * calm * 10.0 + rings.y,
   ));
   let view = normalize(position - scene.eye);
   var ray = reflect(view, normal);
@@ -683,4 +708,122 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let fresnel = 0.35 + 0.65 * pow(1.0 - max(dot(-view, normal), 0.0), 3.0);
   let glitter = pow(max(dot(ray, SUN), 0.0), 300.0) * sampleLight(uv);
   return vec4f(applyHaze(mix(bottom, reflection, fresnel) + glitter * 0.6, away), 1.0);
+}
+
+// Insects. Bees above the flowers, flies that dart around, and midges that shine in the sun.
+
+const INSECT_DEPTH = 55.0; // how far they go. Further away they are too small to see
+const INSECT_WIDTH = 64.0;
+const BEE = 0u;
+const FLY = 1u;
+const MIDGE = 2u;
+
+struct InsectVertex {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f, // from -1 to 1, flying towards x
+  @location(1) @interpolate(flat) kind: u32,
+  @location(2) @interpolate(flat) far: f32,
+  @location(3) @interpolate(flat) opacity: f32,
+  @location(4) @interpolate(flat) sun: f32,
+}
+
+// Where an insect is around its home at a time. Sines that never line up, so it never does the same twice.
+fn fly(kind: u32, seed: vec3f, time: f32) -> vec3f {
+  let t = time + seed * 100.0;
+  if (kind == BEE) {
+    // From flower to flower, slowly, and trembling a little
+    return vec3f(1.5, 0.28, 1.5) * sin(t * vec3f(0.53, 0.9, 0.47)) +
+      vec3f(0.5, 0.16, 0.5) * sin(t * vec3f(1.37, 2.1, 1.61)) + 0.025 * sin(t * vec3f(17.0, 23.0, 19.0));
+  }
+  if (kind == FLY) {
+    // Still, then suddenly somewhere else
+    let turns = t * vec3f(0.55, 0.7, 0.6);
+    let dash = floor(turns) + smoothstep(vec3f(0.55), vec3f(1.0), fract(turns));
+    return vec3f(1.6, 0.5, 1.6) * sin(dash * 2.4) + 0.05 * sin(t * vec3f(9.0, 11.0, 8.0));
+  }
+  return vec3f(0.35, 0.45, 0.35) * sin(t * vec3f(2.3, 1.7, 2.9)) + 0.12 * sin(t * vec3f(6.1, 7.3, 5.3));
+}
+
+@vertex
+fn insectVertex(@builtin(vertex_index) index: u32) -> InsectVertex {
+  let id = index / 6u;
+  let corner = array(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[index % 6u];
+  var seed = id * 1664525u + 22695477u;
+  _ = random(&seed);
+  // Like the grass, the ones that the camera has passed come back at the other end
+  let phase = random(&seed);
+  let turn = ceil(scene.travelled / INSECT_DEPTH - phase);
+  seed ^= bitcast<u32>(i32(turn)) * 2654435761u;
+  _ = random(&seed);
+  let x = (random(&seed) - 0.5) * INSECT_WIDTH;
+  let s = (turn + phase) * INSECT_DEPTH;
+  let pick = random(&seed);
+  let height = random(&seed);
+  let chance = random(&seed);
+  let path = vec3f(random(&seed), random(&seed), random(&seed));
+  let kind = select(select(MIDGE, FLY, pick < 0.6), BEE, pick < 0.35);
+
+  let uv = getUV(x, s);
+  let map = sampleLand(uv);
+  let low = array(1.6, 1.3, 1.2)[kind];
+  let high = array(0.7, 1.2, 2.6)[kind];
+  let offset = fly(kind, path, scene.time);
+  let push = samplePush(uv) * 1.5;
+  let home = place(x, max(map.x, 0.0) + low + height * high, s);
+  let point = home + offset + vec3f(push.x, 0.0, -push.y);
+  let far = distance(point, scene.eye);
+
+  let right = normalize(scene.right.xyz);
+  let up = normalize(scene.up.xyz);
+  let next = fly(kind, path, scene.time + 0.15) - offset;
+  let ahead = select(-1.0, 1.0, dot(next, right) > 0.0);
+  let size = array(0.13, 0.06, 0.035)[kind] * (0.8 + 0.4 * chance);
+  // Never thinner than a pixel or so, or they would blink
+  let radius = max(size, far * 0.0018);
+  let position = point + (right * corner.x * ahead + up * corner.y) * radius;
+
+  var vertex: InsectVertex;
+  vertex.position = project(position);
+  vertex.uv = corner;
+  vertex.kind = kind;
+  vertex.far = far;
+  // Bees stay where there are flowers
+  let exists = kind != BEE || chance < map.w;
+  let near = smoothstep(2.0, 5.0, far) * (1.0 - smoothstep(INSECT_DEPTH * 0.6, INSECT_DEPTH * 0.9, far));
+  vertex.opacity = select(0.0, near * size / radius, exists);
+  vertex.sun = sampleLight(uv);
+  if (vertex.opacity == 0.0) {
+    vertex.position = vec4f(0.0, 0.0, 2.0, 1.0);
+  }
+  return vertex;
+}
+
+// 1 inside an ellipse, softer towards its edge
+fn getEllipse(p: vec2f, radius: vec2f) -> f32 {
+  return 1.0 - smoothstep(0.7, 1.0, length(p / radius));
+}
+
+@fragment
+fn insectFragment(vertex: InsectVertex) -> @location(0) vec4f {
+  let p = vertex.uv;
+  let shade = 0.65 + 0.35 * vertex.sun;
+  if (vertex.kind == MIDGE) {
+    let glow = 1.0 - smoothstep(0.0, 1.0, length(p));
+    let opacity = glow * vertex.opacity * (0.35 + 0.5 * vertex.sun);
+    return vec4f(vec3f(1.0, 0.98, 0.86), 1.0) * opacity;
+  }
+  // The wings beat too fast to be seen, only their blur is
+  let wings = max(
+    getEllipse(p - vec2f(-0.2, 0.42), vec2f(0.3, 0.5)),
+    getEllipse(p - vec2f(0.18, 0.42), vec2f(0.26, 0.5)),
+  ) * 0.4;
+  let body = getEllipse(p + vec2f(0.0, 0.12), vec2f(0.72, 0.36));
+  var color = vec3f(0.27, 0.27, 0.25);
+  if (vertex.kind == BEE) {
+    let stripe = smoothstep(-0.3, 0.3, sin(p.x * 15.0)) * step(p.x, 0.3);
+    color = mix(vec3f(0.20, 0.13, 0.06), vec3f(0.96, 0.66, 0.14), stripe);
+  }
+  let opacity = max(body, wings) * select(0.75, 1.0, vertex.kind == BEE);
+  let mixed = applyHaze(mix(vec3f(1.0), color, body) * shade, vertex.far);
+  return vec4f(mixed, 1.0) * opacity * vertex.opacity;
 }

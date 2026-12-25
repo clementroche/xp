@@ -8,10 +8,12 @@ const BLADES = 1400000
 const BLADE_VERTICES = 5
 const BLADE = [0, 1, 2, 2, 4, 3, 3, 0, 2]
 const FLOWERS = 50 * 36 * 64 // columns, rows, then flowers in each cell
+const INSECTS = 1200
 const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
 
 const GUSTS = 64
 const GUST_BYTES = 32
+const STONES = 8
 
 const SAMPLES = 4
 const FOV = (42 * Math.PI) / 180
@@ -47,6 +49,15 @@ function getCamera(eye, target, aspect) {
     0,
     ...eye,
   ]
+}
+
+// Where a place on screen meets the level of the river: x, and how far ahead of the camera
+function findWater(camera, eye, [x, y]) {
+  const [right, up, forward] = [16, 20, 24].map((i) => camera.slice(i, i + 3))
+  const ray = forward.map((v, i) => v + right[i] * x + up[i] * y)
+  if (ray[1] >= 0) return
+  const far = -eye[1] / ray[1]
+  return [eye[0] + ray[0] * far, -eye[2] - ray[2] * far]
 }
 
 function createBuffer(device, data, usage) {
@@ -109,12 +120,12 @@ export async function createField(canvas) {
       layout: createLayout(...layouts),
       compute: { module, entryPoint: compute },
     })
-  const createPipeline = (vertex, fragment, { buffers } = {}) =>
+  const createPipeline = (vertex, fragment, { buffers, blend } = {}) =>
     device.createRenderPipelineAsync({
       layout: fieldLayout,
       vertex: { module, entryPoint: vertex, buffers },
-      fragment: { module, entryPoint: fragment, targets: [{ format }] },
-      depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less-equal', depthWriteEnabled: true },
+      fragment: { module, entryPoint: fragment, targets: [{ format, blend }] },
+      depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less-equal', depthWriteEnabled: !blend },
       multisample: { count: SAMPLES },
     })
 
@@ -126,7 +137,10 @@ export async function createField(canvas) {
     },
   ]
 
-  const [land, light, sky, ground, grass, flowers, water, list, wind, blow] = await Promise.all([
+  // Over what is already there, with the transparency already in the colour
+  const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+
+  const [land, light, sky, ground, grass, flowers, water, insects, list, wind, blow] = await Promise.all([
     createMapPipeline('landFragment', sceneLayout),
     createMapPipeline('lightFragment', sceneLayout, landLayout),
     createPipeline('screenVertex', 'skyFragment'),
@@ -134,6 +148,7 @@ export async function createField(canvas) {
     createPipeline('grassVertex', 'grassFragment'),
     createPipeline('flowerVertex', 'flowerFragment', { buffers: flowerBuffers }),
     createPipeline('waterVertex', 'waterFragment'),
+    createPipeline('insectVertex', 'insectFragment', { blend: { color: over, alpha: over } }),
     createComputePipeline('listFlowers', sceneLayout, mapsLayout, flowersLayout),
     createMapPipeline('windFragment', sceneLayout, landLayout, gustsLayout),
     createComputePipeline('blow', sceneLayout, landLayout, gustsLayout),
@@ -152,7 +167,7 @@ export async function createField(canvas) {
     ),
     INDEX,
   )
-  const sceneBuffer = device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST })
+  const sceneBuffer = device.createBuffer({ size: 160 + STONES * 16, usage: UNIFORM | COPY_DST })
 
   // The arguments of the draw. The shader counts the instances.
   const noFlowers = new Uint32Array([petalIndices.length, 0, 0, 0, 0])
@@ -189,6 +204,8 @@ export async function createField(canvas) {
     buffer: device.createBuffer({ size: GUSTS * GUST_BYTES, usage: STORAGE }),
   })
 
+  // The last stones thrown: x, s, and when
+  const stones = Array.from({ length: STONES }, () => [0, 0, -100, 0])
   let gusts = 0
   let color
   let depth
@@ -211,16 +228,22 @@ export async function createField(canvas) {
 
   // `eye` and `target` are relative to where the camera is along the valley. `gust` is there when the
   // pointer blows, from a place on screen to another one, from -1 to 1.
-  return function draw({ time, travelled, eye, target, gust }) {
+  // `stone` is there when one is thrown, at a place on screen.
+  return function draw({ time, travelled, eye, target, gust, stone }) {
     resize()
     const camera = getCamera(eye, target, canvas.width / canvas.height)
     // By whole steps, or the land would shiver as the maps move
     const start = Math.floor(travelled - BEHIND)
     const pointer = gust ? [gusts++ % GUSTS, gust.strength, ...gust.to, ...gust.from] : [0, 0, 0, 0, 0, 0]
+    const splash = stone && findWater(camera, eye, stone)
+    if (splash) {
+      stones.shift()
+      stones.push([splash[0], travelled + splash[1], time, 0])
+    }
     device.queue.writeBuffer(
       sceneBuffer,
       0,
-      new Float32Array([...camera, time, travelled, start, ...pointer]),
+      new Float32Array([...camera, time, travelled, start, ...pointer, ...stones.flat()]),
     )
 
     const encoder = device.createCommandEncoder()
@@ -279,6 +302,8 @@ export async function createField(canvas) {
     pass.draw(6)
     pass.setPipeline(sky)
     pass.draw(3)
+    pass.setPipeline(insects)
+    pass.draw(INSECTS * 6)
     pass.end()
     device.queue.submit([encoder.finish()])
   }

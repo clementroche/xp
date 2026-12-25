@@ -23,10 +23,14 @@ const slider = controls.querySelector('input')
 slider.value = localStorage.getItem('petals-volume') ?? slider.value
 const sound = createSound(slider.valueAsNumber)
 const pointer = { x: 0, y: 0, last: undefined, time: 0 }
+let stone // where the last click was, until it is drawn
 const look = { x: new Tween(0), y: new Tween(0) }
 
 // The bends of the river, without the small ones. Keep in sync with scene.wgsl
 const getRiver = (s) => 7 * Math.sin(s * 0.045) + 4 * Math.sin(s * 0.0273 + 1.3)
+
+// On screen, from -1 to 1
+const getPlace = (x, y) => [(x / window.innerWidth) * 2 - 1, 1 - (y / window.innerHeight) * 2]
 
 function onPointer({ type, target, pointerType, clientX, clientY }) {
   // The controls are not in the valley
@@ -34,13 +38,17 @@ function onPointer({ type, target, pointerType, clientX, clientY }) {
     pointer.last = undefined
     return
   }
-  pointer.x = (clientX / window.innerWidth) * 2 - 1
-  pointer.y = 1 - (clientY / window.innerHeight) * 2
+  ;[pointer.x, pointer.y] = getPlace(clientX, clientY)
   // A finger that lands somewhere else did not blow all the way there
   if (type === 'pointerdown' || !pointer.last) pointer.last = [pointer.x, pointer.y]
   if (pointerType !== 'mouse') return
   look.x.to(pointer.x, 4, expoOut)
   look.y.to(pointer.y, 4, expoOut)
+}
+
+// Throws a stone. Only the river makes something of it.
+function onClick({ clientX, clientY }) {
+  stone = getPlace(clientX, clientY)
 }
 
 // The wind that the pointer made since the last gust, if it moved
@@ -112,13 +120,16 @@ async function init() {
       eye: [getRiver(travelled + 6) * 0.8 + look.x.value * LOOK.x, HEIGHT + look.y.value * LOOK.y, 0],
       target: [(getRiver(travelled + 30) + getRiver(travelled + 60)) * 0.4, 3.8, -AHEAD],
       gust,
+      stone,
     })
+    stone = undefined
     requestAnimationFrame(frame)
   }
   requestAnimationFrame(frame)
   document.body.classList.add('ready')
 }
 
+canvas.addEventListener('click', onClick)
 window.addEventListener('pointermove', onPointer)
 window.addEventListener('pointerdown', onPointer)
 window.addEventListener('pointerup', startSound)

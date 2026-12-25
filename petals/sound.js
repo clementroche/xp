@@ -52,7 +52,7 @@ export function createGraph(context) {
   }
 
   const noise = createNoise(context)
-  const breeze = new GainNode(context, { gain: 0.34 })
+  const breeze = new GainNode(context, { gain: 0.1 })
   const breezeTone = new BiquadFilterNode(context, { type: 'lowpass', frequency: 420, Q: 0.6 })
   // Without the rumble that small speakers can't play
   loop(
@@ -62,7 +62,7 @@ export function createGraph(context) {
     breeze,
     layers.breeze,
   )
-  drift(breeze.gain, 0.07, 0.1)
+  drift(breeze.gain, 0.07, 0.03)
   drift(breezeTone.frequency, 0.11, 120)
 
   // What the pointer and the scroll blow
