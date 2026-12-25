@@ -6,7 +6,8 @@ const BAR = (60 / 109) * 4 // seconds, at the 109 bpm of the track
 export const CUES = { closeUp: BAR * 8, explosion: BAR * 16 }
 
 // What is heard in the track, in hertz
-const BANDS = { bass: [30, 100], synths: [400, 5000], hats: [6500, 11000] }
+export const BANDS = { bass: [30, 100], synths: [400, 5000], hats: [6500, 11000] }
+const MAKEUP = { bass: 1.5, synths: 1.5, hats: 4 } // of the volume, when heard alone
 
 export class Sound {
   constructor(volume) {
@@ -91,6 +92,36 @@ export class Sound {
   stop() {
     this.pause()
     this.position = 0
+  }
+
+  seek(time) {
+    this.pause()
+    this.position = time
+    this.play()
+  }
+
+  // Lets only one band be heard, or everything again without a name. The analysers still get it all.
+  solo(name) {
+    this.analyser.disconnect()
+    this.filters?.at(-1).disconnect()
+    this.filters = null
+    if (!name) {
+      this.analyser.connect(this.output)
+      return
+    }
+    const [from, to] = BANDS[name]
+    // Twice each, for a clean cut
+    this.filters = ['highpass', 'highpass', 'lowpass', 'lowpass'].map((type) => {
+      const filter = this.context.createBiquadFilter()
+      filter.type = type
+      filter.frequency.value = type === 'highpass' ? from : to
+      return filter
+    })
+    const makeup = this.context.createGain()
+    makeup.gain.value = MAKEUP[name]
+    this.filters.push(makeup)
+    this.filters.reduce((previous, node) => previous.connect(node), this.analyser)
+    makeup.connect(this.output)
   }
 
   getLevel(hertz) {

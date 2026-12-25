@@ -1,3 +1,4 @@
+import { Debugger } from './debug.js'
 import { CUES, HitDetector, KickDetector, Sound } from './sound.js'
 import { FLOATS_PER_VERTEX, loadStatue } from './statue.js'
 import { Tween } from './tween.js'
@@ -100,6 +101,10 @@ const pointerLight = { ...idleLight }
 
 const detector = new KickDetector({ threshold: 100, decay: 1 })
 const hatDetector = new HitDetector({ rise: 0.15, fade: 8 })
+// What is heard now, whether or not it moves the shards
+const heard = { beat: 0, bass: 0, synths: 0, hats: 0 }
+const hits = new Set()
+
 let sound
 let cues
 let rehearsal // the promise of a track, from the first click on
@@ -133,6 +138,7 @@ function updateButton() {
 async function toggle() {
   if (!rehearsal) {
     sound = new Sound(volume.valueAsNumber)
+    solo(panel.solo)
     rehearsal = firstTrack.then(async (response) =>
       setTrack(await sound.context.decodeAudioData(await response.arrayBuffer())),
     )
@@ -146,6 +152,22 @@ async function toggle() {
   } else return
   updateButton()
 }
+
+// The beat is heard in the kick, which is in the bass
+function solo(name) {
+  sound?.solo(name === 'beat' ? 'bass' : name)
+}
+
+function seek(time) {
+  restart()
+  state.time = time
+  state.age = Math.max(0, time - cues.explosion)
+  sound.seek(time)
+  followCues()
+  updateButton()
+}
+
+const panel = new Debugger({ onSolo: solo, onSeek: seek })
 
 // Where dropped files are kept. An embedded page may not be allowed to use it.
 const openCache = async () => caches.open('pursuit')
@@ -216,9 +238,13 @@ function listen(steps) {
     if (!state.exploded && state.kick && !(cues.beat && wasKick)) {
       state.light[1] = Math.random() * 20 - 10
     }
-    if (state.exploded && state.kick && !wasKick) {
-      state.beats++
-      state.pulse = 1
+    if (state.kick && !wasKick) {
+      heard.beat = 1
+      hits.add('beat')
+      if (state.exploded && panel.isOn('beat')) {
+        state.beats++
+        state.pulse = 1
+      }
     }
   }
   if (sound.ended) {
@@ -226,6 +252,10 @@ function listen(steps) {
     restart()
     sound.play()
   }
+  followCues()
+}
+
+function followCues() {
   if (!state.closeUp && sound.time > cues.closeUp) {
     state.closeUp = true
     state.angle = POSE
@@ -242,13 +272,13 @@ function listen(steps) {
 // The shards follow what is heard: the bass swells the cloud, the synths make it whirl, and each hit
 // of the hi-hat knocks a few shards out.
 function followBands(delta) {
-  const { bass, synths, hats } = sound.getBands()
-  const isHit = hatDetector.update(hats, delta)
+  Object.assign(heard, sound.getBands())
+  if (hatDetector.update(heard.hats, delta)) hits.add('hats')
   state.knock *= Math.exp(-delta * HAT_FADE)
   if (!state.exploded) return
-  state.bass = bass
-  state.whirl += synths ** 2 * WHIRL_SPEED * delta
-  if (isHit) {
+  state.bass = panel.isOn('bass') ? heard.bass : 0
+  if (panel.isOn('synths')) state.whirl += heard.synths ** 2 * WHIRL_SPEED * delta
+  if (hits.has('hats') && panel.isOn('hats')) {
     state.hats++
     state.knock = 1
   }
@@ -529,6 +559,9 @@ async function init() {
       listen(steps)
       state.pulse *= Math.exp(-delta * BEAT_FADE)
       followBands(delta)
+      panel.update(sound, heard, hits)
+      heard.beat *= Math.exp(-delta * BEAT_FADE)
+      hits.clear()
       const angle = LIGHT_START + state.time * LIGHT_SPEED
       state.light[0] = Math.cos(angle) * LIGHT_RADIUS
       state.light[2] = Math.sin(angle) * LIGHT_RADIUS
