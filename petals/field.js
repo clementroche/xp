@@ -4,11 +4,11 @@ const SIZE = 200 // of the maps. Keep in sync with scene.wgsl
 const MAP_TEXELS = 400
 const BEHIND = 4 // where the maps start, behind the camera
 const GROUND_VERTICES = 200 * 200 * 6
-const BLADES = 1400000
+const BLADES = 1800000
 const BLADE_BYTES = 32
 // Three pairs of triangles up the blade, then its tip
 const BLADE = [0, 2, 4].flatMap((i) => [0, 1, 2, 2, 1, 3].map((corner) => i + corner)).concat(6, 7, 8)
-const FLOWERS = 50 * 36 * 64 // columns, rows, then flowers in each cell
+const FLOWERS = 50 * 46 * 64 // columns, rows, then flowers in each cell
 const INSECTS = 350
 const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
 
@@ -22,6 +22,7 @@ const NEAR = 0.5
 const FAR = 220
 const MAP_FORMAT = 'rgba16float'
 const DEPTH_FORMAT = 'depth24plus'
+const SKY_TEXELS = 512
 const SHADOW_TEXELS = 1024 // keep in sync with scene.wgsl
 const SHADOW_FORMAT = 'r8unorm'
 
@@ -117,8 +118,11 @@ export async function createField(canvas) {
       vertex: { module, entryPoint: 'screenVertex' },
       fragment: { module, entryPoint: fragment, targets: [{ format: MAP_FORMAT }] },
     })
-  // The last one is the map of the shadows
-  const fieldLayout = createLayout(sceneLayout, mapsLayout, landLayout)
+  // The maps of the shadows and of the sky
+  const airLayout = device.createBindGroupLayout({
+    entries: [0, 1].map((binding) => ({ binding, visibility, texture: {} })),
+  })
+  const fieldLayout = createLayout(sceneLayout, mapsLayout, airLayout)
   const createComputePipeline = (compute, ...layouts) =>
     device.createComputePipelineAsync({
       layout: createLayout(...layouts),
@@ -167,6 +171,7 @@ export async function createField(canvas) {
     water,
     insects,
     shadow,
+    skyColors,
     listFlowers,
     listBlades,
     wind,
@@ -189,6 +194,7 @@ export async function createField(canvas) {
         targets: [{ format: SHADOW_FORMAT, blend: { color: over, alpha: over } }],
       },
     }),
+    createMapPipeline('skyMapFragment', sceneLayout),
     createComputePipeline('listFlowers', sceneLayout, mapsLayout, listLayout),
     createComputePipeline('listBlades', sceneLayout, mapsLayout, listLayout),
     createMapPipeline('windFragment', sceneLayout, landLayout, gustsLayout),
@@ -197,21 +203,29 @@ export async function createField(canvas) {
 
   const { VERTEX, INDEX, UNIFORM, STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage
   // Two triangles between each point of a petal and the next ones
-  const petalIndices = Array.from({ length: PETALS }, (_, petal) =>
-    [0, 1, 3, 4, 6, 7, 9, 10].flatMap((i) => [0, 1, 3, 3, 1, 4].map((corner) => petal * 15 + i + corner)),
-  ).flat()
-  const flowerIndices = createBuffer(device, new Uint16Array(petalIndices), INDEX)
+  const petals = Array.from({ length: PETALS }, (_, petal) => petal * 15)
+  const petalIndices = petals.flatMap((petal) =>
+    [0, 1, 3, 4, 6, 7, 9, 10].flatMap((i) => [0, 1, 3, 3, 1, 4].map((corner) => petal + i + corner)),
+  )
+  // From afar, only its edges at the base, the middle and the tip
+  const simpleIndices = petals.flatMap((petal) =>
+    [0, 6].flatMap((i) => [0, 2, 6, 6, 2, 8].map((corner) => petal + i + corner)),
+  )
+  const flowerIndices = createBuffer(device, new Uint16Array([...petalIndices, ...simpleIndices]), INDEX)
   const bladeIndices = createBuffer(device, new Uint16Array([...BLADE, 0]), INDEX) // by four bytes
   const sceneBuffer = device.createBuffer({ size: 160 + STONES * 16, usage: UNIFORM | COPY_DST })
 
   // The arguments of the draws. The shaders count the instances.
-  const noFlowers = new Uint32Array([petalIndices.length, 0, 0, 0, 0])
+  const noFlowers = new Uint32Array([
+    ...[petalIndices.length, 0, 0, 0, 0],
+    ...[simpleIndices.length, 0, petalIndices.length, 0, 0],
+  ])
   const flowersDraw = createBuffer(device, noFlowers, STORAGE | INDIRECT | COPY_SRC)
-  const shadowsDraw = createBuffer(device, new Uint32Array([6, 0, 0, 0]), INDIRECT)
+  const shadowsDraw = createBuffer(device, new Uint32Array([6, 0, 0, 0, 6, 0, 0, 0]), INDIRECT)
   const noBlades = new Uint32Array([BLADE.length, 0, 0, 0, 0])
   const bladesDraw = createBuffer(device, noBlades, STORAGE | INDIRECT)
   const visibleBlades = device.createBuffer({ size: BLADES * BLADE_BYTES, usage: STORAGE | VERTEX })
-  const visibleFlowers = device.createBuffer({ size: FLOWERS * 4, usage: STORAGE | VERTEX })
+  const visibleFlowers = device.createBuffer({ size: FLOWERS * 8, usage: STORAGE | VERTEX })
 
   const createMap = (size = MAP_TEXELS, format = MAP_FORMAT) =>
     device
@@ -237,7 +251,8 @@ export async function createField(canvas) {
     device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }),
   )
   const landGroup = bind(landLayout, landMap)
-  const shadowsGroup = bind(landLayout, shadowMap)
+  const skyMap = createMap(SKY_TEXELS)
+  const airGroup = bind(airLayout, shadowMap, skyMap)
   const mapsGroup = bind(mapsLayout, landMap, lightMap, windMap)
   const bladesGroup = bind(listLayout, { buffer: bladesDraw }, { buffer: visibleBlades })
   const flowersGroup = bind(listLayout, { buffer: flowersDraw }, { buffer: visibleFlowers })
@@ -298,6 +313,7 @@ export async function createField(canvas) {
       pass.draw(3)
       pass.end()
     }
+    drawMap(skyMap, skyColors, sceneGroup)
     drawMap(landMap, land, sceneGroup)
     drawMap(lightMap, light, sceneGroup, landGroup)
 
@@ -314,6 +330,7 @@ export async function createField(canvas) {
     compute(listFlowers, Math.ceil(FLOWERS / 64), sceneGroup, mapsGroup, flowersGroup)
     // One shadow for each flower on screen
     encoder.copyBufferToBuffer(flowersDraw, 4, shadowsDraw, 4, 4)
+    encoder.copyBufferToBuffer(flowersDraw, 24, shadowsDraw, 20, 4)
     const shadowPass = encoder.beginRenderPass({
       colorAttachments: [{ view: shadowMap, loadOp: 'clear', storeOp: 'store' }],
     })
@@ -322,6 +339,8 @@ export async function createField(canvas) {
     shadowPass.setBindGroup(1, mapsGroup)
     shadowPass.setVertexBuffer(0, visibleFlowers)
     shadowPass.drawIndirect(shadowsDraw, 0)
+    shadowPass.setVertexBuffer(0, visibleFlowers, FLOWERS * 4)
+    shadowPass.drawIndirect(shadowsDraw, 16)
     shadowPass.end()
     device.queue.writeBuffer(bladesDraw, 0, noBlades)
     compute(listBlades, Math.ceil(BLADES / 64), sceneGroup, mapsGroup, bladesGroup)
@@ -344,11 +363,13 @@ export async function createField(canvas) {
     })
     pass.setBindGroup(0, sceneGroup)
     pass.setBindGroup(1, mapsGroup)
-    pass.setBindGroup(2, shadowsGroup)
+    pass.setBindGroup(2, airGroup)
     pass.setPipeline(flowers)
     pass.setVertexBuffer(0, visibleFlowers)
     pass.setIndexBuffer(flowerIndices, 'uint16')
     pass.drawIndexedIndirect(flowersDraw, 0)
+    pass.setVertexBuffer(0, visibleFlowers, FLOWERS * 4)
+    pass.drawIndexedIndirect(flowersDraw, 20)
     pass.setPipeline(grass)
     pass.setVertexBuffer(0, visibleBlades)
     pass.setIndexBuffer(bladeIndices, 'uint16')

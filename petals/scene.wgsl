@@ -28,11 +28,10 @@ struct Scene {
 // Keep in sync with field.js
 const SIZE = 200.0; // of the maps
 const GROUND_CELLS = 200u;
-const DEPTH = 140.0; // how far grass and flowers go
+const DEPTH = 180.0; // how far grass and flowers go
 
 const TAU = 6.283185307179586;
 const SUN = vec3f(0.68, 0.53, -0.507); // from the right, ahead
-const HAZE = vec3f(0.98, 0.972, 0.95);
 const GRASS_HEIGHT = 0.9;
 
 fn project(position: vec3f) -> vec4f {
@@ -56,17 +55,65 @@ fn sampleLight(uv: vec2f) -> f32 {
   return textureSampleLevel(light, bilinear, uv, 0.0).z;
 }
 
-fn getSky(direction: vec3f) -> vec3f {
-  let low = mix(HAZE, vec3f(0.80, 0.90, 0.96), smoothstep(0.1, 0.45, direction.y));
-  let sky = mix(low, vec3f(0.36, 0.55, 0.78), smoothstep(0.3, 1.0, direction.y));
-  let glow = pow(max(dot(direction, SUN), 0.0), 6.0);
-  return mix(sky, vec3f(1.0, 0.985, 0.93), glow * 0.6);
+// The hills behind the valley, too far to ever get closer. From 0 below them to 1 above.
+fn getHills(turn: f32, height: f32, shift: f32) -> f32 {
+  let ridge = 0.5 + 0.27 * sin(turn * 3.1 + shift) + 0.15 * sin(turn * 7.3 + shift * 2.3) + 0.08 * sin(turn * 16.7 + shift * 4.1);
+  return ridge * height;
 }
 
-fn applyHaze(color: vec3f, distance: f32) -> vec3f {
-  // Nothing is left to see at DEPTH, where things appear
-  let far = distance / 100.0;
-  return mix(saturate(color), HAZE, max(1.0 - exp(-far * far), smoothstep(80.0, DEPTH - 6.0, distance)));
+// Everything behind the land, without the clouds. The haze fades into it, so the end of the land never shows.
+fn getSky(direction: vec3f) -> vec3f {
+  let up = direction.y;
+  var color = mix(vec3f(0.80, 0.91, 0.98), vec3f(0.53, 0.77, 0.96), smoothstep(0.0, 0.13, up));
+  color = mix(color, vec3f(0.27, 0.56, 0.90), smoothstep(0.08, 0.42, up));
+  color = mix(color, vec3f(0.13, 0.38, 0.77), smoothstep(0.35, 1.0, up));
+  let glow = pow(max(dot(direction, SUN), 0.0), 8.0);
+  color = mix(color, vec3f(1.0, 0.98, 0.90), glow * 0.45);
+
+  let turn = direction.x / max(-direction.z, 0.2);
+  let behind = mix(vec3f(0.70, 0.83, 0.93), vec3f(0.62, 0.77, 0.91), smoothstep(0.0, 0.06, up));
+  let front = mix(vec3f(0.69, 0.83, 0.84), vec3f(0.55, 0.73, 0.80), smoothstep(-0.03, 0.035, up));
+  color = mix(behind, color, smoothstep(-0.0015, 0.0015, up - getHills(turn, 0.075, 1.7)));
+  return mix(front, color, smoothstep(-0.0015, 0.0015, up - getHills(turn, 0.04, 4.6)));
+}
+
+// Small clouds of a fine day, that drift slowly
+// `sharpness` goes from 0 to 1
+fn addClouds(behind: vec3f, direction: vec3f, sharpness: f32) -> vec3f {
+  if (direction.y < 0.05) {
+    return behind;
+  }
+  let p = direction.xz / (direction.y + 0.16) * 0.95 + vec2f(scene.time * 0.004, 0.0);
+  let shape = noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.27 + noise(p * 4.6 + 3.0) * 0.14;
+  let cloud = shape + noise(p * 9.7) * 0.07 + noise(p * 21.0) * 0.035;
+  // Thinner towards the sun, so brighter there
+  let towards = noise(p + SUN.xz * 0.16) * 0.55 + noise((p + SUN.xz * 0.16) * 2.1 + 7.0) * 0.27;
+  let light = saturate(0.75 + (shape - towards) * 0.9);
+  let color = mix(vec3f(0.80, 0.87, 0.95), vec3f(1.0, 0.995, 0.98), light);
+  return mix(behind, color, smoothstep(mix(-0.1, 0.16, sharpness), mix(0.9, 0.52, sharpness), cloud) *
+    smoothstep(0.05, 0.14, direction.y) * 0.92);
+}
+
+@group(2) @binding(1) var sky: texture_2d<f32>; // what is behind the screen
+
+// The sky as it was drawn once for this frame, much cheaper than making it again for each blade
+fn sampleSky(direction: vec3f) -> vec3f {
+  let ahead = max(dot(direction, scene.forward.xyz), 0.01);
+  let p = vec2f(
+    dot(direction, scene.right.xyz) / dot(scene.right.xyz, scene.right.xyz),
+    -dot(direction, scene.up.xyz) / dot(scene.up.xyz, scene.up.xyz),
+  ) / ahead;
+  return textureSampleLevel(sky, bilinear, p * 0.5 + 0.5, 0.0).xyz;
+}
+
+// `direction` is where it is seen from the camera
+fn applyHaze(color: vec3f, distance: f32, direction: vec3f) -> vec3f {
+  // A light veil of air, then nothing is left to see at DEPTH, where things appear
+  let far = distance / 95.0;
+  // The sides of the land are hidden too, on very wide screens
+  let side = abs(scene.eye.x + direction.x * distance) / (SIZE / 2.0) * DEPTH;
+  let clear = (1.0 - 0.3 * (1.0 - exp(-far * far))) * (1.0 - smoothstep(105.0, DEPTH - 6.0, max(distance, side)));
+  return mix(sampleSky(direction), saturate(color), clear);
 }
 
 fn getGrassColor(tint: f32, sun: f32) -> vec3f {
@@ -260,11 +307,19 @@ fn getShiver(x: f32, s: f32) -> f32 {
 
 // Sky
 
+// Without the clouds, that are above the land
+@fragment
+fn skyMapFragment(screen: Screen) -> @location(0) vec4f {
+  let p = screen.uv * 2.0 - 1.0;
+  return vec4f(getSky(normalize(scene.forward.xyz + scene.right.xyz * p.x - scene.up.xyz * p.y)), 1.0);
+}
+
 @fragment
 fn skyFragment(screen: Screen) -> @location(0) vec4f {
   let p = screen.uv * 2.0 - 1.0;
   let direction = scene.forward.xyz + scene.right.xyz * p.x - scene.up.xyz * p.y;
-  return vec4f(getSky(normalize(direction)), 1.0);
+  let ray = normalize(direction);
+  return vec4f(addClouds(getSky(ray), ray, 1.0), 1.0);
 }
 
 // Shadows of the flowers, on a map that follows the camera. Seen from the sun, so a place above the
@@ -344,7 +399,7 @@ fn groundFragment(vertex: GroundVertex) -> @location(0) vec4f {
   // Between the blades up close, over them from afar
   let grass = getGrassColor(map.z, sun) * (mix(0.62, 0.92, smoothstep(10.0, 90.0, far)) + grain * 0.07);
   let sand = getSandColor(sun) * (0.95 + grain * 0.09);
-  return vec4f(applyHaze(mix(sand, grass, smoothstep(0.15, 0.6, map.y)), far), 1.0);
+  return vec4f(applyHaze(mix(sand, grass, smoothstep(0.15, 0.6, map.y)), far, (vertex.point - scene.eye) / far), 1.0);
 }
 
 // Grass. The same everywhere, up to where the haze hides it.
@@ -357,7 +412,7 @@ fn getWind(x: f32, s: f32) -> f32 {
 }
 
 // Keep in sync with field.js
-const BLADES = 1400000u;
+const BLADES = 1800000u;
 
 const CLUMP = 1.15; // how far apart the tufts are
 const BLADE_WIDTH = 0.085;
@@ -530,7 +585,7 @@ fn grassFragment(vertex: GrassVertex) -> @location(0) vec4f {
   color += vec3f(0.95, 1.0, 0.82) * shine * 0.28 * sun * level * detail;
   // The sky, from above
   color += vec3f(0.02, 0.045, 0.06) * saturate(normal.y) * (1.0 - sun) * level;
-  return vec4f(applyHaze(color, far), 1.0);
+  return vec4f(applyHaze(color, far, view), 1.0);
 }
 
 // Flowers. Each has its place and its size for good.
@@ -543,7 +598,8 @@ const SPRIG = 2u;
 const FLOWER_CELL = 4.0;
 const FLOWER_COLUMNS = 50u;
 const FLOWERS_PER_CELL = 64u;
-const FLOWERS = 115200u;
+const FLOWERS = 147200u;
+const SIMPLE_FROM = 45.0;
 
 struct Flower {
   x: f32,
@@ -611,7 +667,8 @@ fn getFlower(id: u32) -> Flower {
 
 // Lists the flowers on screen, to not draw the others
 
-@group(2) @binding(0) var<storage, read_write> flowerDraw: Draw;
+// The near ones, then the ones that are small enough to be simpler
+@group(2) @binding(0) var<storage, read_write> flowerDraws: array<Draw, 2>;
 @group(2) @binding(1) var<storage, read_write> visible: array<u32>;
 
 @compute @workgroup_size(64)
@@ -623,7 +680,11 @@ fn listFlowers(@builtin(global_invocation_id) invocation: vec3u) {
   let flower = getFlower(id);
   let head = project(place(flower.x, flower.height + 1.0, flower.s));
   if (flower.exists && head.w > -1.0 && all(abs(head.xy) < vec2f(head.w * 1.05 + 4.0))) {
-    visible[atomicAdd(&flowerDraw.instances, 1u)] = id;
+    if (head.w < SIMPLE_FROM) {
+      visible[atomicAdd(&flowerDraws[0].instances, 1u)] = id;
+    } else {
+      visible[FLOWERS + atomicAdd(&flowerDraws[1].instances, 1u)] = id;
+    }
   }
 }
 
@@ -819,7 +880,7 @@ fn flowerFragment(vertex: FlowerVertex) -> @location(0) vec4f {
   // Velvet: tiny hairs catch the light on the edges
   let velvet = pow(1.0 - abs(dot(normal, view)), 4.0);
   lit += mix(color, vec3f(1.0), 0.4) * shade * velvet * 0.2 * isPetal;
-  return vec4f(applyHaze(lit, far), 1.0);
+  return vec4f(applyHaze(lit, far, view), 1.0);
 }
 
 // River
@@ -891,7 +952,7 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   ray.y = max(ray.y, 0.01);
 
   // Follow the reflection until it meets a hill
-  var reflection = getSky(ray);
+  var reflection = addClouds(getSky(ray), ray, 0.0);
   for (var i = 1; i <= 36; i++) {
     let far = f32(i) * 0.35 + f32(i * i) * 0.06;
     let uv = getUV(p.x + ray.x * far, p.y - ray.z * far);
@@ -901,7 +962,7 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
     let map = sampleLand(uv);
     if (ray.y * far < map.x + map.y * GRASS_HEIGHT * 0.8) {
       let ground = mix(getSandColor(sampleLight(uv)), getGrassColor(map.z, sampleLight(uv)) * 0.9, map.y);
-      reflection = applyHaze(ground, away + far);
+      reflection = applyHaze(ground, away + far, ray);
       break;
     }
   }
@@ -910,7 +971,7 @@ fn waterFragment(vertex: WaterVertex) -> @location(0) vec4f {
   let bottom = mix(vec3f(0.13, 0.25, 0.27), vec3f(0.52, 0.50, 0.38), smoothstep(-0.75, -0.05, sampleLand(uv).x));
   let fresnel = 0.35 + 0.65 * pow(1.0 - max(dot(-view, normal), 0.0), 3.0);
   let glitter = pow(max(dot(ray, SUN), 0.0), 300.0) * sampleLight(uv);
-  return vec4f(applyHaze(mix(bottom, reflection, fresnel) + glitter * 0.6, away), 1.0);
+  return vec4f(applyHaze(mix(bottom, reflection, fresnel) + glitter * 0.6, away, view), 1.0);
 }
 
 // Insects. Bees above the flowers, flies that dart around, and midges that shine in the sun.
@@ -1027,6 +1088,6 @@ fn insectFragment(vertex: InsectVertex) -> @location(0) vec4f {
     color = mix(vec3f(0.20, 0.13, 0.06), vec3f(0.96, 0.66, 0.14), stripe);
   }
   let opacity = max(body, wings) * select(0.75, 1.0, vertex.kind == BEE);
-  let mixed = applyHaze(mix(vec3f(1.0), color, body) * shade, vertex.far);
+  let mixed = applyHaze(mix(vec3f(1.0), color, body) * shade, vertex.far, vec3f(0.0, 0.0, -1.0));
   return vec4f(mixed, 1.0) * opacity * vertex.opacity;
 }
