@@ -8,7 +8,7 @@ const BLADES = 1400000
 const BLADE_VERTICES = 5
 const BLADE = [0, 1, 2, 2, 4, 3, 3, 0, 2]
 const FLOWERS = 50 * 36 * 64 // columns, rows, then flowers in each cell
-const INSECTS = 1200
+const INSECTS = 350
 const PETALS = 31 // in a flower, with its stem and leaves. Each is a grid of 3 by 5 points
 
 const GUSTS = 64
