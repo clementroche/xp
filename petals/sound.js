@@ -29,29 +29,31 @@ function createNoise(context) {
   return { buffer, end: LOOP - 0.25 }
 }
 
-// Running water is thousands of bubbles, each a short note that rises
-function createBubbles(context) {
-  const { sampleRate } = context
-  const buffer = context.createBuffer(2, LOOP * sampleRate, sampleRate)
-  const [left, right] = [buffer.getChannelData(0), buffer.getChannelData(1)]
-  for (let n = 0; n < LOOP * 90; n++) {
-    const start = Math.floor(Math.random() * left.length)
-    const pitch = 350 * 2 ** random(0, 2.6)
-    const length = random(0.02, 0.09)
-    const volume = random(0.02, 0.16) * (500 / pitch) ** 0.5
-    const pan = Math.random()
-    let phase = 0
-    for (let i = 0; i < length * 3 * sampleRate; i++) {
-      const t = i / sampleRate
-      phase += (pitch * (1 + (t / length) * 0.25) * 2 * Math.PI) / sampleRate
-      const value = Math.sin(phase) * Math.min(t / 0.003, 1) * Math.exp((-t / length) * 2.5) * volume
-      const at = (start + i) % left.length
-      left[at] += value * Math.sqrt(1 - pan)
-      right[at] += value * Math.sqrt(pan)
-    }
+// How strong a part of the river is over time: smooth, but never regular
+function createFlow(context) {
+  const rate = 8000
+  const buffer = context.createBuffer(1, LOOP * rate, rate)
+  const data = buffer.getChannelData(0)
+  const points = Array.from({ length: LOOP * 4 }, () => random(-1, 1))
+  for (let i = 0; i < data.length; i++) {
+    const at = (i / data.length) * points.length
+    const from = points[Math.floor(at)]
+    const to = points[(Math.floor(at) + 1) % points.length]
+    const t = at % 1
+    data[i] = from + (to - from) * t * t * (3 - 2 * t)
   }
-  return { buffer, end: LOOP }
+  return buffer
 }
+
+// From the deep water to the spray: pitch, volume, how fast it changes, and where it is
+const RIVER = [
+  [260, 0.2, 0.35, 0],
+  [480, 0.24, 0.6, -0.35],
+  [820, 0.26, 0.9, 0.4],
+  [1400, 0.26, 1.3, -0.5],
+  [2400, 0.24, 1.8, 0.5],
+  [4200, 0.2, 2.4, 0],
+]
 
 export function createGraph(context) {
   const output = new GainNode(context, { gain: 0 })
@@ -82,10 +84,16 @@ export function createGraph(context) {
   const gustTone = new BiquadFilterNode(context, { type: 'bandpass', frequency: 500, Q: 0.7 })
   loop(noise, gustTone, gust)
 
-  const stream = new GainNode(context, { gain: 0.3 })
-  loop(noise, new BiquadFilterNode(context, { type: 'bandpass', frequency: 1300, Q: 0.5 }), stream)
-  drift(stream.gain, 0.13, 0.05)
-  loop(createBubbles(context), new GainNode(context, { gain: 0.9 }))
+  // Only noise, in wide bands that come and go on their own. Notes would sound like bubbles.
+  const flow = createFlow(context)
+  for (const [frequency, volume, speed, pan] of RIVER) {
+    const band = new GainNode(context, { gain: volume })
+    const tone = new BiquadFilterNode(context, { type: 'bandpass', frequency, Q: 0.8 })
+    loop(noise, tone, band, new StereoPannerNode(context, { pan }))
+    const change = new AudioBufferSourceNode(context, { buffer: flow, loop: true, playbackRate: speed })
+    change.connect(new GainNode(context, { gain: volume * 0.55 })).connect(band.gain)
+    change.start(0, Math.random() * LOOP)
+  }
 
   // A few calls of the same bird, somewhere around
   function sing() {
