@@ -19,6 +19,7 @@ struct Tape {
   glow: f32,
   band: f32, // how far down the screen the tracking is lost
   shove: f32, // to the side, in widths of the screen
+  stopped: f32, // 1 before the tape plays
 }
 
 @group(0) @binding(0) var<uniform> tape: Tape;
@@ -29,6 +30,7 @@ struct Tape {
 
 override HORIZONTAL = true;
 
+const BLUE = vec3f(0.03, 0.08, 0.72); // what the player shows without a tape
 const COLUMN = 2.0; // width of a pixel of the display, in CSS pixels
 const TAU = 6.283185;
 const RADIUS = 6; // of the glow
@@ -195,7 +197,8 @@ fn tapeFragment(in: Varyings) -> @location(0) vec4f {
   let column = in.uv.x * tape.resolution.x / COLUMN;
   let spot = vec2f(column, index + 0.5) / vec2f(textureDimensions(player));
   let display = textureSampleLevel(player, repeated, spot, 0.0);
-  return vec4f(toRgb(luma, iq) * (1.0 - display.a) + display.rgb, 1.0);
+  let picture = mix(toRgb(luma, iq), BLUE, tape.stopped);
+  return vec4f(picture * (1.0 - display.a) + display.rgb, 1.0);
 }
 
 @fragment

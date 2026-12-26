@@ -6,6 +6,7 @@ const SECONDS = 4 // shown by the graphs
 const DECIBELS = [-70, -20]
 
 const ROWS = [
+  { key: 'music', name: 'Music', detail: 'The opening of the channel', color: '#ff9a4d' },
   { key: 'hiss', name: 'Hiss', detail: 'Tape noise, always there', color: '#fff' },
   { key: 'hum', name: 'Hum', detail: 'The TV, always there', color: '#ffc83d' },
   {

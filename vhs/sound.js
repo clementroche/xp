@@ -5,7 +5,15 @@ const LOUDEST = 1 // with the slider at its end
 const LOOP = 5 // seconds of noise before it repeats
 const MAINS = 50 // Hz
 
-const LAYERS = ['hiss', 'hum', 'tracking', 'glitch']
+const LAYERS = ['music', 'hiss', 'hum', 'tracking', 'glitch']
+
+// The music of the opening: voices that wander close to each other, then slide apart into a chord. In
+// seconds since the channel has started, like the drawing in scene.wgsl.
+const CHORD = [41.2, 82.4, 123.5, 164.8, 246.9, 329.6, 415.3, 493.9, 659.3, 830.6] // E major, in Hz
+const VOICES = 3 // for each note
+const BLUR = [170, 420] // Hz, where they start
+const SLIDE = { from: [1.4, 1.9], to: [3.2, 3.7] }
+const MUSIC = { level: 0.075, soft: 0.22, hold: 5.6, end: 9.5 }
 
 const random = (min, max) => min + Math.random() * (max - min)
 
@@ -108,8 +116,62 @@ export function createGraph(context) {
     node.onended = () => envelope.disconnect()
   }
 
+  let stopMusic
+
+  // `delay` is how long before the channel starts
+  function playMusic(delay) {
+    stopMusic?.()
+    const at = context.currentTime + delay
+    const loudness = gain(0, layers.music)
+    const { level, soft, hold, end } = MUSIC
+    loudness.gain.setValueAtTime(0, at)
+    loudness.gain.linearRampToValueAtTime(level * soft, at + 1.2)
+    loudness.gain.setValueAtTime(level * soft, at + SLIDE.from[0])
+    loudness.gain.exponentialRampToValueAtTime(level, at + SLIDE.to[1])
+    loudness.gain.setValueAtTime(level, at + hold)
+    loudness.gain.exponentialRampToValueAtTime(level * 1e-3, at + end)
+    const tone = filter('lowpass', 500, 0.7, loudness)
+    tone.frequency.setValueAtTime(500, at + SLIDE.from[0])
+    tone.frequency.exponentialRampToValueAtTime(7000, at + SLIDE.to[1])
+    tone.frequency.setValueAtTime(7000, at + hold)
+    tone.frequency.exponentialRampToValueAtTime(300, at + end)
+
+    const voices = CHORD.flatMap((note, i) =>
+      Array.from({ length: VOICES }, () => {
+        const pan = new StereoPannerNode(context, { pan: i < 2 ? 0 : random(-0.9, 0.9) })
+        // The lowest ones carry the others
+        pan.connect(gain(i < 3 ? 1.5 : 1, tone))
+        const start = Math.log2(random(...BLUR))
+        const target = Math.log2(note) + random(-5, 5) / 1200
+        const [from, to] = [random(...SLIDE.from), random(...SLIDE.to)]
+        const [rate, phase] = [random(0.15, 0.5), random(0, 1)]
+        const pitches = Float32Array.from({ length: 256 }, (_, step) => {
+          const time = (step / 255) * to
+          const t = Math.max((time - from) / (to - from), 0)
+          const eased = t * t * (3 - 2 * t)
+          const wander = Math.sin((time * rate + phase) * 2 * Math.PI) * 0.12
+          return 2 ** (start + wander + (target - start - wander) * eased)
+        })
+        const node = new OscillatorNode(context, { type: 'sawtooth', frequency: pitches[0] })
+        node.frequency.setValueCurveAtTime(pitches, at, to)
+        node.connect(pan)
+        node.start(at)
+        node.stop(at + end)
+        return node
+      }),
+    )
+    voices[0].onended = () => loudness.disconnect()
+    stopMusic = () => {
+      stopMusic = null
+      loudness.gain.cancelScheduledValues(0)
+      ease(loudness.gain, 0)
+      for (const voice of voices) voice.stop(context.currentTime + 0.2)
+    }
+  }
+
   return {
     output,
+    playMusic,
     layers,
     ease,
 
@@ -168,7 +230,22 @@ export function createSound(volume) {
       if (isOn && context.state === 'running') graph[name](...args)
     }
 
+  function start() {
+    if (context) return
+    context = new AudioContext()
+    graph = createGraph(context)
+    switchLayers()
+  }
+
   return {
+    // Whether the browser lets it play before a click
+    async isAllowed() {
+      start()
+      const wait = new Promise((resolve) => setTimeout(resolve, 200))
+      await Promise.race([context.resume(), wait])
+      return context.state === 'running'
+    },
+
     get isOn() {
       return isOn
     },
@@ -184,15 +261,12 @@ export function createSound(volume) {
       switchLayers()
     },
 
+    // Resolves once it plays
     toggle() {
       isOn = !isOn
-      if (!context) {
-        context = new AudioContext()
-        graph = createGraph(context)
-        switchLayers()
-      }
-      context.resume()
+      start()
       fadeTo(isOn ? volume : 0, isOn ? 0.1 : 0.05)
+      return context.resume()
     },
 
     setVolume(value) {
@@ -200,6 +274,7 @@ export function createSound(volume) {
       if (isOn) fadeTo(volume, 0.05)
     },
 
+    playMusic: play('playMusic'),
     update: play('update'),
     thump: play('thump'),
   }

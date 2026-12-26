@@ -10,6 +10,7 @@ const LETTER = { width: 12, height: 14 }
 const WHITE = '#f4f4f4'
 const GREEN = '#3dff6e' // the TV
 const BLINK = 0.4 // seconds
+const SLOW_BLINK = 0.7
 
 // Dots of 5x7 letters, a row after the other
 const FONT = Object.fromEntries(
@@ -111,32 +112,39 @@ function createLayer(draw) {
   }
 }
 
-const player = createLayer((context, { counter, isCut, isTracking, isOn, bars }) => {
-  const { width, height } = context.canvas
-  const right = width - MARGIN.x
-  if (!isCut) {
-    write(context, 'PLAY >', MARGIN.x, MARGIN.y, WHITE)
-    write(context, counter, MARGIN.x, MARGIN.y + ROW, WHITE)
-    write(context, 'SP', MARGIN.x, MARGIN.y + 2 * ROW, WHITE)
-  }
+const player = createLayer(
+  (context, { isStopped, isShown, counter, isCut, isTracking, isOn, bars }) => {
+    const { width, height } = context.canvas
+    const right = width - MARGIN.x
+    const writeMiddle = (text, y) => {
+      const x = Math.round((width - text.length * LETTER.width) / 2)
+      write(context, text, x, Math.round(y), WHITE)
+    }
+    if (isStopped) {
+      write(context, 'STOP', MARGIN.x, MARGIN.y, WHITE)
+      if (isShown) writeMiddle('PRESS PLAY >', (height - LETTER.height) / 2)
+      return
+    }
+    if (!isCut) {
+      write(context, 'PLAY >', MARGIN.x, MARGIN.y, WHITE)
+      write(context, counter, MARGIN.x, MARGIN.y + ROW, WHITE)
+      write(context, 'SP', MARGIN.x, MARGIN.y + 2 * ROW, WHITE)
+    }
 
-  const label = isOn ? 'VOLUME' : 'MUTE'
-  // The space after the last letter doesn't count
-  write(context, label, right + 2 - label.length * LETTER.width, MARGIN.y, GREEN)
-  const start = right + 2 - VOLUME.bars * VOLUME.width
-  const steps = Array.from({ length: VOLUME.bars }, (_, i) => {
-    const x = start + i * VOLUME.width
-    const y = MARGIN.y + ROW
-    return i < bars ? [x, y, VOLUME.width - 2, LETTER.height] : [x, y + 6, VOLUME.width - 2, 2]
-  })
-  fill(context, GREEN, steps)
+    const label = isOn ? 'VOLUME' : 'MUTE'
+    // The space after the last letter doesn't count
+    write(context, label, right + 2 - label.length * LETTER.width, MARGIN.y, GREEN)
+    const start = right + 2 - VOLUME.bars * VOLUME.width
+    const steps = Array.from({ length: VOLUME.bars }, (_, i) => {
+      const x = start + i * VOLUME.width
+      const y = MARGIN.y + ROW
+      return i < bars ? [x, y, VOLUME.width - 2, LETTER.height] : [x, y + 6, VOLUME.width - 2, 2]
+    })
+    fill(context, GREEN, steps)
 
-  if (isTracking) {
-    const text = 'AUTO TRACKING'
-    const x = Math.round((width - text.length * LETTER.width) / 2)
-    write(context, text, x, height - MARGIN.y - 4 * ROW, WHITE)
-  }
-})
+    if (isTracking) writeMiddle('AUTO TRACKING', height - MARGIN.y - 4 * ROW)
+  },
+)
 
 const camera = createLayer((context, { hour, date }) => {
   const bottom = context.canvas.height - MARGIN.y
@@ -147,13 +155,15 @@ const camera = createLayer((context, { hour, date }) => {
 export const layers = { player: player.context, camera: camera.context }
 
 // Returns which ones have changed. `time` is in seconds, since the start of the tape.
-export function updateDisplay(columns, rows, { time, isCut, isTracking, isOn, volume }) {
+export function updateDisplay(columns, rows, { time, isStopped, isCut, isTracking, isOn, volume }) {
   const seconds = Math.floor(time)
   const minutes = Math.floor(seconds / 60)
   const now = new Date()
   const hours = now.getHours()
   return {
     player: player.update(columns, rows, {
+      isStopped,
+      isShown: isStopped && performance.now() % (2000 * SLOW_BLINK) < 1000 * SLOW_BLINK,
       isCut,
       counter: `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(seconds % 60)}`,
       isTracking: isTracking && time % (2 * BLINK) < BLINK * 1.5,

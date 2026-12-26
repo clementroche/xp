@@ -66,6 +66,9 @@ const random = ([min, max]) => min + Math.random() * (max - min)
 const sound = createSound(slider.valueAsNumber)
 const glitch = new Tween(0)
 const band = { wait: random(BAND.every), y: BAND.from }
+let isPlaying = isCalm // without its opening
+let time = 0 // of the tape, in seconds
+let opened = 0 // when the channel has started
 const knocks = createKnocks(Object.keys(GLITCH), onShock)
 const impact = { y: 0, strength: 0 }
 const tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
@@ -167,16 +170,34 @@ function moveBand(delta) {
   band.y = BAND.from
 }
 
+// The tape starts, with its music
+async function play() {
+  window.removeEventListener('pointerup', play)
+  window.removeEventListener('keydown', play)
+  await toggleSound()
+  sound.playMusic(OPENING.delay)
+  isPlaying = true
+  document.body.classList.add('playing')
+  glitch.to(1, 0)
+  glitch.to(0, INTRO, easeInQuint)
+}
+
+// Shows the channel again
+function reopen() {
+  opened = time
+  sound.playMusic(OPENING.delay)
+}
+
 function updateButton() {
   button.setAttribute('aria-pressed', sound.isOn)
 }
 
 function toggleSound() {
-  sound.toggle()
+  const started = sound.toggle()
   updateButton()
+  return started
 }
 
-// Browsers only allow sound after a click, a tap or a key
 function startSound({ target }) {
   window.removeEventListener('pointerup', startSound)
   window.removeEventListener('keydown', startSound)
@@ -474,6 +495,7 @@ async function init() {
   function drawDisplay() {
     const changes = updateDisplay(...targets.display, {
       time,
+      isStopped: !isPlaying,
       isCut: knocks.level > KNOCK.cut,
       isTracking: isBandOn(),
       isOn: sound.isOn,
@@ -509,10 +531,9 @@ async function init() {
   }
 
   let last
-  let time = 0
 
   function frame(now) {
-    const delta = Math.min((now - (last ?? now)) / 1000, 0.1)
+    const delta = isPlaying ? Math.min((now - (last ?? now)) / 1000, 0.1) : 0
     last = now
     resize()
     time += delta
@@ -538,7 +559,7 @@ async function init() {
       tilt.x, tilt.y, view.width * HEADLINE_WIDTH, 0,
       LINE * ratio, DISTANCE, view.height / DISTANCE / canvas.height, 0,
       canvas.clientWidth / COLUMN / targets.display[0], canvas.height / targets.pitch / targets.display[1],
-      isCalm ? OPENING.end : time - OPENING.delay, 0,
+      isCalm ? OPENING.end : time - opened - OPENING.delay, 0,
     ]))
     impact.strength *= Math.exp(-delta * HIT.fade)
     const mix = (name) => {
@@ -551,7 +572,7 @@ async function init() {
       mix('wave'), mix('jitter'), REST.speed + (GLITCH.speed - REST.speed) * glitch.value, GLITCH.roll * glitch.value + knocks.roll,
       impact.y, impact.strength, isCalm ? 0 : mix('wear'), SCANLINES,
       mix('color'), NOISE, GLOW, band.y,
-      knocks.shove, 0, 0, 0,
+      knocks.shove, isPlaying ? 0 : 1, 0, 0,
     ]))
 
     const encoder = device.createCommandEncoder()
@@ -591,24 +612,26 @@ async function init() {
   canvas.addEventListener('pointerdown', (event) => {
     onPointerMove(event)
     // Nothing disturbs the opening
-    if (time > OPENING.delay + OPENING.end) knock()
+    if (time - opened > OPENING.delay + OPENING.end) knock()
   })
   window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', startSound)
-  window.addEventListener('keydown', startSound)
   button.addEventListener('click', toggleSound)
   slider.addEventListener('input', setVolume)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('pointercancel', onPointerUp)
   document.documentElement.addEventListener('pointerleave', onPointerLeave)
 
-  if (!isCalm) {
-    glitch.to(1, 0)
-    glitch.to(0, INTRO, easeInQuint)
+  // Browsers only allow sound after a click, a tap or a key. The music goes with the opening, so the
+  // tape waits for one, unless this browser needs none.
+  if (isCalm) document.body.classList.add('playing')
+  if (!isCalm && (await sound.isAllowed())) play()
+  else {
+    window.addEventListener('pointerup', isCalm ? startSound : play)
+    window.addEventListener('keydown', isCalm ? startSound : play)
   }
   document.body.classList.add('ready')
   if (isLocal) {
-    const tries = { tracking: loseTracking, glitch: knock }
+    const tries = { tracking: loseTracking, glitch: knock, music: reopen }
     import('./debug.js').then(({ createDebugger }) => createDebugger(sound, tries))
   }
   requestAnimationFrame(frame)
