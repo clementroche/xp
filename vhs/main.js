@@ -1,0 +1,467 @@
+import { World } from './physics.js'
+import { createSolid } from './solids.js'
+import { Tween } from './tween.js'
+
+const SAMPLES = 4
+const PICTURE = 'rgba16float' // the scanlines go over 1
+const FLOATS_PER_VERTEX = 6
+
+const FOV = (40 * Math.PI) / 180
+const DISTANCE = 10 // from the camera to the headline
+const NEAR = 0.1
+const FAR = 100
+
+// Still hosted by the original
+const HEADLINE = 'https://2021.basement.studio/images/textures/hero.png'
+const HEADLINE_WIDTH = 6 / (2 * Math.tan(FOV / 2) * DISTANCE) // over the width of the screen
+const TILT = 0.1 // radians, when the pointer is on a side
+const TILT_EASING = 4 // per second
+
+// Solids float on two layers, in front of the headline (1) and behind it (-1), and stay on theirs
+const SOLIDS = [
+  ['box', 1],
+  ['tetrahedron', -1],
+  ['icosahedron', -1],
+  ['octahedron', 1],
+  ['tetrahedron', 1],
+]
+const SMALL = { below: 768, size: 0.65 }
+const LAYER = { from: 0.25, to: 3.75 }
+const MARGIN = 0.75 // between the walls and the sides of the screen
+const LINE = 1 // half the width of an edge, in CSS pixels
+
+const REST = {
+  wave: 0.7,
+  jitter: 0.1,
+  speed: 0.08,
+  roll: 0,
+  scanlines: 1,
+  shift: [0.0005, 0.001],
+}
+const GLITCH = {
+  wave: 30,
+  jitter: 30,
+  speed: 0.5,
+  roll: 5,
+  scanlines: 6,
+  shift: [0.002, 0.002],
+}
+const GRAIN = 0.1
+const GLOW = 0.25
+const INTRO = 4 // seconds
+const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
+
+const easeInQuint = (t) => t ** 5
+const easeOutQuint = (t) => 1 - (1 - t) ** 5
+const canvas = document.querySelector('canvas')
+const cursor = document.querySelector('.cursor')
+const isCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const glitch = new Tween(0)
+const tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
+
+// What the camera sees, in the plane of the headline
+const view = {
+  height: 2 * Math.tan(FOV / 2) * DISTANCE,
+  get width() {
+    return (this.height * canvas.clientWidth) / canvas.clientHeight
+  },
+}
+
+const world = new World({
+  getWalls: (layer) => [
+    { normal: [1, 0, 0], distance: view.width / 2 - MARGIN },
+    { normal: [-1, 0, 0], distance: view.width / 2 - MARGIN },
+    { normal: [0, 1, 0], distance: view.height / 2 - MARGIN },
+    { normal: [0, -1, 0], distance: view.height / 2 - MARGIN },
+    { normal: [0, 0, layer], distance: LAYER.to },
+    { normal: [0, 0, -layer], distance: -LAYER.from },
+  ],
+  project: (point, depth) => point.map((v) => (v * (DISTANCE - depth)) / DISTANCE),
+})
+
+function addSolids() {
+  const size = window.innerWidth <= SMALL.below ? SMALL.size : 1
+  const cached = {}
+  // One per column, so that none starts inside another
+  const columns = SOLIDS.map((_, i) => (i + 0.5) / SOLIDS.length - 0.5).sort(
+    () => Math.random() - 0.5,
+  )
+  SOLIDS.forEach(([name, layer], i) => {
+    const solid = (cached[name] ??= createSolid(name, size))
+    const y = (Math.random() - 0.5) * (view.height - 2 * (MARGIN + size))
+    const z = (layer * (LAYER.from + LAYER.to)) / 2
+    world.add(solid, layer, [columns[i] * (view.width - 2 * MARGIN), y, z])
+  })
+}
+
+function onPointerMove(event) {
+  const x = (event.clientX / window.innerWidth) * 2 - 1
+  const y = 1 - (event.clientY / window.innerHeight) * 2
+  world.movePointer([(x * view.width) / 2, (y * view.height) / 2])
+  tilt.targetX = -y * TILT
+  tilt.targetY = x * TILT
+  cursor.style.translate = `${event.clientX}px ${event.clientY}px`
+  cursor.classList.add('visible')
+}
+
+function onPointerLeave() {
+  world.movePointer(null)
+  cursor.classList.remove('visible')
+}
+
+function onPointerUp(event) {
+  if (event.pointerType !== 'mouse') world.movePointer(null)
+}
+
+// The tape skips, then the picture comes back
+function skip() {
+  if (isCalm) return
+  glitch.to(Math.max(glitch.value, HICCUP.amount), 0)
+  glitch.to(0, HICCUP.duration, easeOutQuint)
+}
+
+function viewProjection() {
+  const f = 1 / Math.tan(FOV / 2)
+  const depth = FAR / (NEAR - FAR)
+  // prettier-ignore
+  return [
+    (f * canvas.height) / canvas.width, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, depth, -1,
+    0, 0, depth * (NEAR - DISTANCE), DISTANCE,
+  ]
+}
+
+const loadText = async (name) => {
+  const response = await fetch(new URL(name, import.meta.url))
+  if (!response.ok) throw new Error(`Could not load ${name}`)
+  return response.text()
+}
+
+// Same words and same places as the picture, for when it can't be loaded
+function drawHeadline() {
+  const picture = new OffscreenCanvas(2048, 2048)
+  const context = picture.getContext('2d')
+  context.lineWidth = 6
+  context.lineJoin = 'round'
+  context.strokeStyle = '#fff'
+  const write = (text, [left, right, bottom], { size, weight = 900, outline = false }) => {
+    context.font = `${weight} ${size}px 'Archivo Black', 'Arial Black', system-ui, sans-serif`
+    context.save()
+    context.translate(left, bottom)
+    context.scale((right - left) / context.measureText(text).width, 1)
+    if (outline) context.strokeText(text, 0, 0)
+    context.fillStyle = outline ? '#000' : '#fff'
+    context.fillText(text, 0, 0)
+    context.restore()
+  }
+  write('A', [135, 420, 951], { size: 350, outline: true })
+  write('DIGITAL', [500, 1920, 951], { size: 350 })
+  write('STUDIO', [500, 1920, 1260], { size: 350, outline: true })
+  write('making cool shit that performs.', [1265, 1915, 1362], { size: 52, weight: 500 })
+  return picture.convertToBlob()
+}
+
+async function loadHeadline() {
+  const response = await fetch(HEADLINE).catch(() => null)
+  return response?.ok ? response.blob() : drawHeadline()
+}
+
+// With its smaller versions, for the thin lines not to break
+async function createTexture(device, blob) {
+  const { width, height } = await createImageBitmap(blob)
+  const { COPY_DST, RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage
+  const texture = device.createTexture({
+    size: [width, height],
+    format: 'rgba8unorm',
+    mipLevelCount: Math.log2(Math.min(width, height)) + 1,
+    usage: COPY_DST | RENDER_ATTACHMENT | TEXTURE_BINDING,
+  })
+  await Promise.all(
+    Array.from({ length: texture.mipLevelCount }, async (_, mipLevel) => {
+      const size = [width >> mipLevel, height >> mipLevel]
+      const source = await createImageBitmap(blob, {
+        resizeWidth: size[0],
+        resizeHeight: size[1],
+        resizeQuality: 'high',
+      })
+      const destination = { texture, mipLevel, premultipliedAlpha: true }
+      device.queue.copyExternalImageToTexture({ source }, destination, size)
+    }),
+  )
+  return texture
+}
+
+async function init() {
+  const adapter = await navigator.gpu?.requestAdapter()
+  if (!adapter) throw new Error('WebGPU is not available')
+  const device = await adapter.requestDevice()
+
+  const format = navigator.gpu.getPreferredCanvasFormat()
+  const context = canvas.getContext('webgpu')
+  context.configure({ device, format, alphaMode: 'opaque' })
+
+  const [sceneCode, vhsCode, headline] = await Promise.all([
+    loadText('./scene.wgsl'),
+    loadText('./vhs.wgsl'),
+    loadHeadline().then((blob) => createTexture(device, blob)),
+  ])
+  const sceneModule = device.createShaderModule({ label: 'scene', code: sceneCode })
+  const vhsModule = device.createShaderModule({ label: 'vhs', code: vhsCode })
+
+  addSolids()
+  // The same solid twice shares its triangles
+  const ranges = new Map()
+  const vertices = []
+  for (const { solid } of world.bodies) {
+    if (ranges.has(solid)) continue
+    ranges.set(solid, [solid.triangles.length, vertices.length])
+    vertices.push(...solid.triangles)
+  }
+
+  const { VERTEX, FRAGMENT } = GPUShaderStage
+  const sceneLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
+      { binding: 1, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: FRAGMENT, texture: {} },
+      { binding: 3, visibility: FRAGMENT, sampler: {} },
+    ],
+  })
+  const vhsLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, buffer: {} },
+      { binding: 1, visibility: FRAGMENT, sampler: {} },
+      { binding: 2, visibility: FRAGMENT, texture: {} },
+      { binding: 3, visibility: FRAGMENT, texture: {} },
+    ],
+  })
+  const layout = (bindGroupLayout) =>
+    device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] })
+
+  const blend = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+  const createScenePipeline = (name, { buffers, topology, target, depth }) =>
+    device.createRenderPipelineAsync({
+      layout: layout(sceneLayout),
+      vertex: { module: sceneModule, entryPoint: `${name}Vertex`, buffers },
+      fragment: {
+        module: sceneModule,
+        entryPoint: `${name}Fragment`,
+        targets: [{ format: PICTURE, ...target }],
+      },
+      primitive: { topology },
+      depthStencil: { format: 'depth24plus', ...depth },
+      multisample: { count: SAMPLES },
+    })
+  const createPass = (entryPoint, targetFormat, constants) =>
+    device.createRenderPipelineAsync({
+      layout: layout(vhsLayout),
+      vertex: { module: vhsModule },
+      fragment: { module: vhsModule, entryPoint, constants, targets: [{ format: targetFormat }] },
+    })
+  const [solidPipeline, headlinePipeline, tapePipeline, blurX, blurY, screenPipeline] =
+    await Promise.all([
+      createScenePipeline('solid', {
+        buffers: [
+          {
+            arrayStride: FLOATS_PER_VERTEX * 4,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x3' },
+              { shaderLocation: 1, offset: 12, format: 'float32x3' },
+            ],
+          },
+        ],
+        depth: { depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      createScenePipeline('headline', {
+        topology: 'triangle-strip',
+        target: { blend: { color: blend, alpha: blend } },
+        // Always between the two layers, by the order they are drawn in
+        depth: { depthWriteEnabled: false, depthCompare: 'always' },
+      }),
+      createPass('tapeFragment', PICTURE),
+      createPass('blur', PICTURE, { HORIZONTAL: 1 }),
+      createPass('blur', PICTURE, { HORIZONTAL: 0 }),
+      createPass('screenFragment', format),
+    ])
+
+  const createBuffer = (size, usage) =>
+    device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
+  const vertexData = new Float32Array(vertices.flat())
+  const vertexBuffer = createBuffer(vertexData.byteLength, GPUBufferUsage.VERTEX)
+  device.queue.writeBuffer(vertexBuffer, 0, vertexData)
+  const sceneBuffer = createBuffer(96, GPUBufferUsage.UNIFORM)
+  const solidsBuffer = createBuffer(SOLIDS.length * 32, GPUBufferUsage.STORAGE)
+  const tapeBuffer = createBuffer(48, GPUBufferUsage.UNIFORM)
+  const trilinear = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    mipmapFilter: 'linear',
+    maxAnisotropy: 4,
+  })
+  const repeated = device.createSampler({
+    addressModeU: 'repeat',
+    addressModeV: 'repeat',
+    magFilter: 'linear',
+    minFilter: 'linear',
+  })
+
+  const bind = (layout, ...resources) =>
+    device.createBindGroup({
+      layout,
+      entries: resources.map((resource, binding) => ({
+        binding,
+        resource: resource instanceof GPUBuffer ? { buffer: resource } : resource,
+      })),
+    })
+  const sceneGroup = bind(sceneLayout, sceneBuffer, solidsBuffer, headline.createView(), trilinear)
+
+  let targets
+  function resize() {
+    const ratio = Math.min(window.devicePixelRatio, 2)
+    const limit = device.limits.maxTextureDimension2D
+    const fit = (v) => Math.max(1, Math.min(Math.round(v), limit))
+    const width = fit(canvas.clientWidth * ratio)
+    const height = fit(canvas.clientHeight * ratio)
+    if (targets && canvas.width === width && canvas.height === height) return
+    canvas.width = width
+    canvas.height = height
+
+    targets?.textures.forEach((texture) => texture.destroy())
+    const textures = []
+    const create = (size, options) => {
+      const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+      const texture = device.createTexture({ size, format: PICTURE, usage, ...options })
+      textures.push(texture)
+      return texture.createView()
+    }
+    const size = [width, height]
+    const multisampled = { sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
+    // The glow is as wide on a dense screen as on any other
+    const half = [fit(canvas.clientWidth / 2), fit(canvas.clientHeight / 2)]
+    const [scene, picture, glowX, glowY] = [create(size), create(size), create(half), create(half)]
+    const read = (source, blurred = source) =>
+      bind(vhsLayout, tapeBuffer, repeated, source, blurred)
+    targets = {
+      textures,
+      scene,
+      color: create(size, multisampled),
+      depth: create(size, { ...multisampled, format: 'depth24plus' }),
+      passes: [
+        [tapePipeline, picture, read(scene)],
+        [blurX, glowX, read(picture)],
+        [blurY, glowY, read(glowX)],
+      ],
+      screenGroup: read(picture, glowY),
+    }
+  }
+
+  function drawFullscreen(encoder, pipeline, view, group) {
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+    })
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, group)
+    pass.draw(3)
+    pass.end()
+  }
+
+  function drawLayer(pass, layer) {
+    pass.setPipeline(solidPipeline)
+    world.bodies.forEach((body, i) => {
+      if (body.layer !== layer) return
+      const [count, first] = ranges.get(body.solid)
+      pass.draw(count, 1, first, i)
+    })
+  }
+
+  let last
+  let time = 0
+
+  function frame(now) {
+    const delta = Math.min((now - (last ?? now)) / 1000, 0.1)
+    last = now
+    resize()
+    time += delta
+    glitch.update(delta)
+
+    const easing = 1 - Math.exp(-delta * TILT_EASING)
+    tilt.x += (tilt.targetX - tilt.x) * easing
+    tilt.y += (tilt.targetY - tilt.y) * easing
+
+    const poses = world.update(delta)
+    const solids = poses.flatMap(({ position, rotation }) => [...rotation, ...position, 0])
+    device.queue.writeBuffer(solidsBuffer, 0, new Float32Array(solids))
+    const ratio = canvas.width / canvas.clientWidth
+    // prettier-ignore
+    device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
+      ...viewProjection(),
+      tilt.x, tilt.y, view.width * HEADLINE_WIDTH, 0,
+      LINE * ratio, 0, 0, 0,
+    ]))
+    const mix = (from, to) => from + (to - from) * glitch.value
+    // prettier-ignore
+    device.queue.writeBuffer(tapeBuffer, 0, new Float32Array([
+      canvas.clientWidth, canvas.clientHeight, time,
+      mix(REST.wave, GLITCH.wave),
+      mix(REST.jitter, GLITCH.jitter),
+      mix(REST.speed, GLITCH.speed),
+      mix(REST.roll, GLITCH.roll),
+      mix(REST.scanlines, GLITCH.scanlines),
+      ...REST.shift.map((v, i) => mix(v, GLITCH.shift[i])),
+      GRAIN, GLOW,
+    ]))
+
+    const encoder = device.createCommandEncoder()
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        { view: targets.color, resolveTarget: targets.scene, loadOp: 'clear', storeOp: 'discard' },
+      ],
+      depthStencilAttachment: {
+        view: targets.depth,
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'discard',
+      },
+    })
+    pass.setBindGroup(0, sceneGroup)
+    pass.setVertexBuffer(0, vertexBuffer)
+    drawLayer(pass, -1)
+    pass.setPipeline(headlinePipeline)
+    pass.draw(4)
+    drawLayer(pass, 1)
+    pass.end()
+
+    for (const step of targets.passes) drawFullscreen(encoder, ...step)
+    drawFullscreen(
+      encoder,
+      screenPipeline,
+      context.getCurrentTexture().createView(),
+      targets.screenGroup,
+    )
+    device.queue.submit([encoder.finish()])
+    requestAnimationFrame(frame)
+  }
+
+  canvas.addEventListener('pointerdown', (event) => {
+    onPointerMove(event)
+    skip()
+  })
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerUp)
+  document.documentElement.addEventListener('pointerleave', onPointerLeave)
+
+  if (!isCalm) {
+    glitch.to(1, 0)
+    glitch.to(0, INTRO, easeInQuint)
+  }
+  document.body.classList.add('ready')
+  requestAnimationFrame(frame)
+}
+
+init().catch((error) => {
+  console.error(error)
+  document.body.classList.add('unsupported')
+})
