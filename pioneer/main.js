@@ -1,6 +1,8 @@
 import { Brush } from './brush.js'
 import { Chips } from './chips.js'
+import { Explanation, findScene } from './explanation.js'
 import { readDrawing, strokeEnd, strokeSegments, wholeStroke } from './drawing.js'
+import { SCENES } from './scenes.js'
 import { Scratch } from './sound.js'
 import { Tween } from './tween.js'
 
@@ -9,15 +11,18 @@ const clamp = (v, min, max) => Math.min(Math.max(v, min), max)
 
 // Millimeters. The size and the thickness are the real ones, 9 × 6 × 0.05 inches.
 const HALF = [114.3, 76.2, 0.635]
-const CORNER = 11
-const HOLE = { x: 107.3, y: 41.5, radius: 3 }
-const DRAWING_SCALE = 0.0612 // of plaque.svg
+const CORNER = 9
+// The top two are round, the bottom two are slots
+const HOLES = { x: 108.9, top: 43.6, radius: 2.6, bottom: -42.9, slotRadius: 2.7, slotHalf: 1.7 }
+const DRAWING = { width: 3063, height: 2427, scale: 0.0632, x: -1.5 } // plaque.svg
 const LIFT = 2.6 // above the cloth
 const FLIP_LIFT = 135
 
 const MAP_WIDTH = 4096
 const FRESH_WIDTH = 1024
+const EXPLANATION_SIZE = [2048, 1536]
 const RANGE = 1.6
+const GLOW_EVERY = 200 // ms, of the lines under the pointer
 const COOLING = 1.1 // per second, how fast a new cut gets as dark as the others
 
 const CHIPS = 1.6 // per mm
@@ -38,15 +43,28 @@ const MAX_ZOOM = 8
 const MAX_YAW = radians(70)
 const MAX_PITCH = radians(62)
 
+const CLICK = 4 // px that a pointer can move and still click
+const EXPLAIN = { yaw: 0, pitch: radians(5), lampX: -170, lampY: 175 }
+const BAR = 60 // px kept for the buttons under an explanation
+const TOOL_SPEED = 90 // mm per second, for the sound of an explanation
+const TOOL_CHIPS = 26 // per second
+
 const LAMP = { height: 520, reach: 70 } // reach is how far the pointer moves it
 const STORAGE = 'pioneer'
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2)
 
 const canvas = document.querySelector('canvas')
-const [flipButton, undoButton, clearButton] = ['flip', 'undo', 'clear'].map((id) =>
-  document.getElementById(id),
-)
+const caption = document.querySelector('[aria-live]')
+const partsList = document.getElementById('parts')
+const [flipButton, undoButton, clearButton, closeButton, previousButton, nextButton] = [
+  'flip',
+  'undo',
+  'clear',
+  'close',
+  'previous',
+  'next',
+].map((id) => document.getElementById(id))
 
 // The strokes of the visitor on each side: lists of [x, y, radius], as read from that side
 const strokes = loadStrokes()
@@ -67,6 +85,10 @@ let travelled = 0 // by the tool, since the last frame
 let chipsDue = 0
 let scratch
 let engraver
+let explanation
+let pressed // where a click on a part may be starting
+let hovered = -1 // the part under the pointer
+let lastGlow = 0
 
 function loadStrokes() {
   try {
@@ -119,6 +141,16 @@ function project(x, y) {
   return [camera.eye[0] + ray[0] * t, camera.eye[1] + ray[1] * t]
 }
 
+// Between plaque.svg and the plaque
+const toMillimeters = ([x, y]) => [
+  (x - DRAWING.width / 2) * DRAWING.scale + DRAWING.x,
+  (DRAWING.height / 2 - y) * DRAWING.scale,
+]
+const toDrawing = ([x, y]) => [
+  (x - DRAWING.x) / DRAWING.scale + DRAWING.width / 2,
+  DRAWING.height / 2 - y / DRAWING.scale,
+]
+
 const isOnPlaque = ([x, y]) => Math.abs(x) < HALF[0] && Math.abs(y) < HALF[1]
 
 function isOnMetal([x, y]) {
@@ -126,8 +158,14 @@ function isOnMetal([x, y]) {
     Math.max(Math.abs(x) - HALF[0] + CORNER, 0),
     Math.max(Math.abs(y) - HALF[1] + CORNER, 0),
   )
-  const hole = Math.hypot(Math.abs(x) - HOLE.x, Math.abs(y) - HOLE.y)
-  return isOnPlaque([x, y]) && corner < CORNER && hole > HOLE.radius
+  const side = Math.abs(x) - HOLES.x
+  const slot = Math.hypot(side, Math.max(Math.abs(y - HOLES.bottom) - HOLES.slotHalf, 0))
+  return (
+    isOnPlaque([x, y]) &&
+    corner < CORNER &&
+    Math.hypot(side, y - HOLES.top) > HOLES.radius &&
+    slot > HOLES.slotRadius
+  )
 }
 
 const isFlipping = () => flip.elapsed < flip.duration
@@ -141,6 +179,103 @@ function moveView(goal, duration, ease) {
 function introduce(duration) {
   introduced = true
   moveView(WRITE, duration, easeInOut)
+}
+
+// Explanations
+
+function openPart(index) {
+  if (isFlipping() || stroke) return
+  introduced = true
+  if (side) turnOver()
+  pressed = undefined
+  wakeSound()
+  showFrame(explanation.open(index), 1.4)
+  onExplain()
+}
+
+// Brings the camera in front of a part, above the buttons
+function showFrame({ center, half }, duration) {
+  const tan = Math.tan(FOV / 2)
+  const { clientWidth: width, clientHeight: height } = canvas
+  const aspect = width / height
+  const free = 1 - BAR / height
+  const fit = (halfWidth, halfHeight) => Math.max(halfWidth / (tan * aspect), halfHeight / tan)
+  const distance = fit(half[0] * 1.05, (half[1] * 1.05) / free)
+  const zoom = fit(HALF[0] * 1.14, HALF[1] * 1.22) / distance
+  const y = center[1] - distance * tan * (1 - free)
+  moveView({ ...EXPLAIN, zoom, x: center[0], y }, duration, easeInOut)
+}
+
+function closeExplanation() {
+  if (!explanation.isOpen) return
+  explanation.close()
+  moveView(WRITE, 1.2, easeInOut)
+  onExplain()
+}
+
+function showNext() {
+  const { index, step } = explanation
+  if (step + 1 < SCENES[index].steps.length) explanation.goTo(step + 1)
+  else if (index + 1 < SCENES.length) return openPart(index + 1)
+  else return closeExplanation()
+  onExplain()
+}
+
+function showPrevious() {
+  const { index, step } = explanation
+  if (!step) return openPart(index - 1)
+  explanation.goTo(step - 1)
+  onExplain()
+}
+
+function onExplain() {
+  const { isOpen, index, step, text } = explanation
+  document.body.classList.toggle('explaining', isOpen)
+  caption.textContent = text
+  previousButton.disabled = !index && !step
+  updateParts()
+}
+
+function updateParts() {
+  const shown = explanation.isOpen ? explanation.index : hovered
+  ;[...partsList.children].forEach((button, i) => {
+    button.classList.toggle('shown', i === shown)
+    button.setAttribute('aria-pressed', explanation.isOpen && i === shown)
+  })
+}
+
+function hover(index) {
+  if (index === hovered) return
+  hovered = index
+  lastGlow = 0
+  updateParts()
+}
+
+function createParts() {
+  SCENES.forEach(({ title }, i) => {
+    const button = document.createElement('button')
+    button.textContent = title
+    button.addEventListener('click', () => openPart(i))
+    button.addEventListener('pointerenter', () => hover(i))
+    button.addEventListener('pointerleave', () => hover(-1))
+    partsList.append(button)
+  })
+}
+
+function wakeSound() {
+  scratch ??= new Scratch()
+  scratch.context.resume()
+}
+
+// The tools that engrave an explanation throw chips, and are heard
+function followTools(delta) {
+  const { tips } = explanation.pen
+  if (!tips.length) return
+  travelled += TOOL_SPEED * delta
+  for (chipsDue += TOOL_CHIPS * delta; chipsDue > 1; chipsDue--) {
+    const [x, y] = tips[Math.floor(Math.random() * tips.length)]
+    chips.spawn([x, y, LIFT + HALF[2] * 2], [0, 0])
+  }
 }
 
 // Zooms, and keeps the same point of the plaque under the pointer
@@ -175,8 +310,7 @@ function engrave(point) {
     chips.spawn([point[0], point[1], LIFT + HALF[2] * 2], direction)
 }
 
-function startStroke(event) {
-  const point = project(...getPosition(event))
+function startStroke(event, point = project(...getPosition(event))) {
   brush = new Brush(point, getPressure(event))
   stroke = []
   engrave([...point, brush.radius])
@@ -213,40 +347,67 @@ function onPointerDown(event) {
   if (event.button !== 0 || !engraver) return
   canvas.setPointerCapture(event.pointerId)
   pointers.set(event.pointerId, getPosition(event))
+  if (explanation.isOpen) {
+    pressed = { position: getPosition(event) }
+    return
+  }
   if (isMoving()) {
     introduce(0.6) // a line drawn while the camera moves would be crooked
     return
   }
   if (pointers.size === 2) {
     cancelStroke()
+    pressed = undefined
     tilting = false
     startPinch()
     return
   }
   if (pointers.size > 2 || isFlipping()) return
-  if (isOnPlaque(project(...getPosition(event)))) {
-    scratch ??= new Scratch()
-    scratch.context.resume()
-    startStroke(event)
-  } else tilting = true
+  const point = project(...getPosition(event))
+  if (!isOnPlaque(point)) {
+    tilting = true
+    return
+  }
+  wakeSound()
+  // On a part of the drawing, a click explains it, and a line only starts when the pointer moves
+  const part = getPart(point)
+  if (part >= 0) pressed = { position: getPosition(event), point, part }
+  else startStroke(event)
 }
+
+const getPart = (point) => (side || explanation.isVisible ? -1 : findScene(toDrawing(point)))
+
+const hasMoved = (event) => Math.hypot(...subtract(getPosition(event), pressed.position)) > CLICK
 
 function onPointerMove(event) {
   const position = getPosition(event)
   lamp.goalX = (position[0] / canvas.clientWidth) * 2 - 1
   lamp.goalY = 1 - (position[1] / canvas.clientHeight) * 2
-  canvas.classList.toggle('engraving', !tilting && isOnPlaque(project(...position)))
+  const point = project(...position)
+  if (explanation.isOpen) {
+    explanation.point(point)
+    canvas.style.cursor = 'pointer'
+    return
+  }
+  const canExplain = !stroke && !tilting && !pinch && !isMoving() && event.pointerType !== 'touch'
+  hover(canExplain ? getPart(point) : -1)
+  canvas.style.cursor = hovered >= 0 ? 'pointer' : ''
+  canvas.classList.toggle('engraving', !tilting && isOnPlaque(point))
   const last = pointers.get(event.pointerId)
   if (!last) return
   pointers.set(event.pointerId, position)
   if (isMoving()) return
+  if (pressed && hasMoved(event)) {
+    startStroke(event, pressed.point)
+    pressed = undefined
+  }
   if (pinch && pointers.size === 2) {
     const [a, b] = [...pointers.values()]
     const distance = Math.hypot(...subtract(a, b))
     zoomAt(...scale(add(a, b), 0.5), (pinch.zoom * distance) / pinch.distance, pinch.point)
   } else if (stroke) {
     // One point per frame, like tldraw: the time between points sets the smoothing and the thickness
-    engrave(brush.move(project(...position), getPressure(event) ?? brush.pressure))
+    engrave(brush.move(point, getPressure(event) ?? brush.pressure))
   } else if (tilting) {
     const [dx, dy] = subtract(position, last)
     view.yaw.to(clamp(view.yaw.value - dx * 0.004, -MAX_YAW, MAX_YAW), 0)
@@ -255,7 +416,12 @@ function onPointerMove(event) {
 }
 
 function onPointerUp(event) {
-  pointers.delete(event.pointerId)
+  if (!pointers.delete(event.pointerId)) return
+  if (pressed && event.type === 'pointerup' && !hasMoved(event)) {
+    if (explanation.isOpen) showNext()
+    else openPart(pressed.part)
+  }
+  pressed = undefined
   if (event.type === 'pointercancel') cancelStroke()
   endStroke()
   tilting = false
@@ -264,12 +430,16 @@ function onPointerUp(event) {
 
 function onWheel(event) {
   event.preventDefault()
-  if (stroke || isMoving() || isFlipping()) return
+  if (stroke || explanation.isOpen || isMoving() || isFlipping()) return
   zoomAt(...getPosition(event), view.zoom.value * Math.exp(-event.deltaY * 0.0015))
 }
 
+function onFlip() {
+  if (isFlipping() || isMoving() || stroke || explanation.isOpen) return
+  turnOver()
+}
+
 function turnOver() {
-  if (isFlipping() || isMoving() || stroke) return
   side = 1 - side
   flip.to(flip.target + Math.PI, 1.3, easeInOut)
   moveView({ zoom: 1, x: 0, y: 0 }, 0.6)
@@ -277,7 +447,7 @@ function turnOver() {
 }
 
 function undo() {
-  if (stroke || !strokes[side].pop()) return
+  if (stroke || explanation.isOpen || !strokes[side].pop()) return
   engraver.redraw(side)
   saveStrokes()
   updateButtons()
@@ -296,6 +466,10 @@ function onKeyDown(event) {
     event.preventDefault()
     undo()
   }
+  if (!explanation.isOpen) return
+  if (event.key === 'Escape') closeExplanation()
+  if (event.key === 'ArrowRight') showNext()
+  if (event.key === 'ArrowLeft' && !previousButton.disabled) showPrevious()
 }
 
 // GPU
@@ -314,6 +488,11 @@ const SEGMENT_LAYOUT = {
     { shaderLocation: 1, offset: 12, format: 'float32x3' },
   ],
 }
+const HEATED_LAYOUT = {
+  ...SEGMENT_LAYOUT,
+  arrayStride: 28,
+  attributes: [...SEGMENT_LAYOUT.attributes, { shaderLocation: 2, offset: 24, format: 'float32' }],
+}
 
 function createBuffer(device, data, usage) {
   const buffer = device.createBuffer({ size: data.byteLength, usage, mappedAtCreation: true })
@@ -323,6 +502,7 @@ function createBuffer(device, data, usage) {
 }
 
 // Keeps two maps of each side: the grooves, and where the metal has just been cut.
+// A third one is for the explanations, engraved again on each frame.
 function createEngraver(device, code, drawing) {
   const module = device.createShaderModule({ code })
   const { RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage
@@ -340,11 +520,18 @@ function createEngraver(device, code, drawing) {
     ),
   )
 
-  const createPipeline = (entryPoint, format) => {
+  const moving = device.createTexture({
+    size: EXPLANATION_SIZE,
+    format: 'rg8unorm',
+    usage: RENDER_ATTACHMENT | TEXTURE_BINDING,
+  })
+  const movingView = moving.createView()
+
+  const createPipeline = (entryPoint, format, vertex = 'vertex', buffer = SEGMENT_LAYOUT) => {
     const largest = { operation: 'max', srcFactor: 'one', dstFactor: 'one' }
     return device.createRenderPipeline({
       layout,
-      vertex: { module, entryPoint: 'vertex', buffers: [SEGMENT_LAYOUT] },
+      vertex: { module, entryPoint: vertex, buffers: [buffer] },
       fragment: {
         module,
         entryPoint,
@@ -365,6 +552,7 @@ function createEngraver(device, code, drawing) {
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] })
   const groovePipeline = createPipeline('fragment', grooves.format)
   const freshPipeline = createPipeline('fresh', fresh.format)
+  const movingPipeline = createPipeline('heated', moving.format, 'heatedVertex', HEATED_LAYOUT)
   const scaled = { operation: 'add', srcFactor: 'zero', dstFactor: 'constant' }
   const fadePipeline = device.createRenderPipeline({
     layout: 'auto',
@@ -375,15 +563,18 @@ function createEngraver(device, code, drawing) {
       targets: [{ format: fresh.format, blend: { color: scaled, alpha: scaled } }],
     },
   })
-  const uniforms = createBuffer(
-    device,
-    new Float32Array([HALF[0], HALF[1], RANGE, 0]),
-    GPUBufferUsage.UNIFORM,
-  )
-  const bindGroup = device.createBindGroup({
-    layout: bindGroupLayout,
-    entries: [{ binding: 0, resource: { buffer: uniforms } }],
-  })
+  const createMapUniforms = () => {
+    const buffer = createBuffer(
+      device,
+      new Float32Array([HALF[0], HALF[1], 0, 0, RANGE, 0, 0, 0]),
+      GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    )
+    const entries = [{ binding: 0, resource: { buffer } }]
+    return { buffer, bindGroup: device.createBindGroup({ layout: bindGroupLayout, entries }) }
+  }
+  const { bindGroup } = createMapUniforms()
+  const movingUniforms = createMapUniforms()
+  let movingBuffer
 
   const cooling = [0, 0] // seconds left, for each side
 
@@ -408,6 +599,7 @@ function createEngraver(device, code, drawing) {
   return {
     grooves,
     fresh,
+    moving,
     changed: true, // since the last frame
     get isCooling() {
       return cooling.some((time) => time > 0)
@@ -418,6 +610,30 @@ function createEngraver(device, code, drawing) {
       draw(views[0][side], groovePipeline, segments, 'load')
       draw(views[1][side], freshPipeline, segments, 'load')
       cooling[side] = 6 / COOLING
+    },
+
+    // Makes lines shine as if they were new
+    heat(side, segments) {
+      draw(views[1][side], freshPipeline, segments, 'load')
+      cooling[side] = 6 / COOLING
+    },
+
+    explain(encoder, { data, count }, { center, half }) {
+      if (!movingBuffer || movingBuffer.size < data.byteLength) {
+        movingBuffer?.destroy()
+        const usage = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+        movingBuffer = device.createBuffer({ size: data.byteLength, usage })
+      }
+      device.queue.writeBuffer(movingBuffer, 0, data, 0, count * 7)
+      device.queue.writeBuffer(movingUniforms.buffer, 0, new Float32Array([...half, ...center]))
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: movingView, loadOp: 'clear', storeOp: 'store' }],
+      })
+      pass.setPipeline(movingPipeline)
+      pass.setBindGroup(0, movingUniforms.bindGroup)
+      pass.setVertexBuffer(0, movingBuffer)
+      pass.draw(4, count)
+      pass.end()
     },
 
     redraw(side) {
@@ -445,12 +661,12 @@ function createEngraver(device, code, drawing) {
   }
 }
 
-function createScene(device, context, code, { grooves, fresh }) {
+function createScene(device, context, code, { grooves, fresh, moving }) {
   const format = navigator.gpu.getPreferredCanvasFormat()
   context.configure({ device, format, alphaMode: 'opaque' })
   const module = device.createShaderModule({ code })
   const uniforms = device.createBuffer({
-    size: 128,
+    size: 144,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const chipBuffer = device.createBuffer({
@@ -497,6 +713,7 @@ function createScene(device, context, code, { grooves, fresh }) {
       },
       { binding: 2, resource: grooves.createView() },
       { binding: 3, resource: fresh.createView() },
+      { binding: 4, resource: moving.createView() },
     ],
   })
   const chipBindGroup = device.createBindGroup({
@@ -540,13 +757,15 @@ function getUniforms() {
   ]
   return new Float32Array([
     ...[...eye, pixel],
-    ...[...right, 0],
+    ...[...right, explanation.polish.value],
     ...[...up, height],
     ...[...forward, angle],
     ...[...light, RANGE],
     ...[...HALF, CORNER],
-    ...[HOLE.x, HOLE.y, HOLE.radius, 0],
-    ...[canvas.width, canvas.height, 0, 0],
+    ...[HOLES.x, HOLES.top, HOLES.radius, HOLES.bottom],
+    ...[canvas.width, canvas.height, HOLES.slotRadius, HOLES.slotHalf],
+    ...explanation.frame.center,
+    ...explanation.frame.half,
   ])
 }
 
@@ -566,12 +785,26 @@ async function start() {
     loadText('./engraving.wgsl'),
     loadText('./scene.wgsl'),
   ])
-  engraver = createEngraver(device, engravingCode, readDrawing(svg, DRAWING_SCALE))
+  const drawing = readDrawing(svg)
+  const place = ([ax, ay, ar, bx, by, br]) => [
+    ...toMillimeters([ax, ay]),
+    ar * DRAWING.scale,
+    ...toMillimeters([bx, by]),
+    br * DRAWING.scale,
+  ]
+  engraver = createEngraver(device, engravingCode, Object.values(drawing).flat().map(place))
+  explanation = new Explanation(drawing, toMillimeters)
+  const parts = SCENES.map((scene) => scene.parts.flatMap((id) => drawing[id]).map(place))
+  createParts()
   engraver.redraw(0)
   engraver.redraw(1)
   const drawScene = createScene(device, context, sceneCode, engraver)
 
-  const onResize = () => resize(device.limits.maxTextureDimension2D)
+  const onResize = () => {
+    resize(device.limits.maxTextureDimension2D)
+    explanation.setTall(canvas.clientWidth < canvas.clientHeight)
+    if (explanation.isOpen) showFrame(explanation.frame, 0)
+  }
   onResize()
   new ResizeObserver(onResize).observe(canvas)
   updateButtons()
@@ -589,6 +822,15 @@ async function start() {
     const amount = 1 - Math.exp(-delta * 4)
     lamp.x += (lamp.goalX - lamp.x) * amount
     lamp.y += (lamp.goalY - lamp.y) * amount
+    if (hovered >= 0 && !explanation.isVisible && !side && !stroke && now - lastGlow > GLOW_EVERY) {
+      lastGlow = now
+      engraver.heat(0, parts[hovered])
+    }
+    const isExplaining = explanation.isVisible
+    if (isExplaining) {
+      explanation.update(delta)
+      followTools(delta)
+    }
     const hadChips = chips.count > 0
     chips.update(delta, LIFT + HALF[2] * 2 + 0.05)
     if (delta) scratch?.update(travelled / delta)
@@ -597,11 +839,12 @@ async function start() {
     // A still image doesn't need to be drawn again
     const uniforms = getUniforms()
     const key = Array.from(uniforms, (v) => v.toFixed(3)).join()
-    if (key !== drawn || engraver.changed || engraver.isCooling || hadChips) {
+    if (key !== drawn || engraver.changed || engraver.isCooling || hadChips || isExplaining) {
       drawn = key
       engraver.changed = false
       const encoder = device.createCommandEncoder()
       engraver.cool(encoder, delta)
+      if (isExplaining) engraver.explain(encoder, explanation.pen, explanation.frame)
       drawScene(encoder, uniforms)
       device.queue.submit([encoder.finish()])
     }
@@ -617,9 +860,12 @@ async function start() {
   canvas.addEventListener('pointercancel', onPointerUp)
   canvas.addEventListener('wheel', onWheel, { passive: false })
   window.addEventListener('keydown', onKeyDown)
-  flipButton.addEventListener('click', turnOver)
+  flipButton.addEventListener('click', onFlip)
   undoButton.addEventListener('click', undo)
   clearButton.addEventListener('click', clear)
+  closeButton.addEventListener('click', closeExplanation)
+  previousButton.addEventListener('click', showPrevious)
+  nextButton.addEventListener('click', showNext)
 }
 
 start().catch((error) => {

@@ -1,5 +1,5 @@
-// Turns drawings into segments, [ax, ay, a radius, bx, by, b radius], in millimeters from the center
-// of the plaque, y up.
+// Turns drawings into segments, [ax, ay, a radius, bx, by, b radius]. Those of the strokes are in
+// millimeters from the center of the plaque, y up.
 
 const CURVE_STEPS = 8 // of a stroke
 const CURVE_LENGTH = 7 // of the lines that replace a curve, in units of plaque.svg
@@ -56,18 +56,20 @@ function* readCircle(circle) {
   for (let i = 0; i < CIRCLE_STEPS; i++) yield [at(i), at(i + 1)]
 }
 
-export function readDrawing(source, scale) {
+// The drawing by part, in its own units: { id: segments }
+export function readDrawing(source) {
   const svg = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement
-  const [, , width, height] = svg.getAttribute('viewBox').split(' ').map(Number)
-  const place = ([x, y]) => [(x - width / 2) * scale, (height / 2 - y) * scale]
-  const segments = []
-  for (const element of svg.querySelectorAll('path, circle')) {
-    const radius = (Number(element.parentNode.getAttribute('stroke-width')) / 2) * scale
-    const pairs =
-      element.tagName === 'circle' ? readCircle(element) : readPath(element.getAttribute('d'))
-    for (const [a, b] of pairs) segments.push([...place(a), radius, ...place(b), radius])
+  const parts = {}
+  for (const part of svg.children) {
+    parts[part.id] = []
+    for (const element of part.querySelectorAll('path, circle')) {
+      const radius = Number(element.parentNode.getAttribute('stroke-width')) / 2
+      const pairs =
+        element.tagName === 'circle' ? readCircle(element) : readPath(element.getAttribute('d'))
+      for (const [a, b] of pairs) parts[part.id].push([...a, radius, ...b, radius])
+    }
   }
-  return segments
+  return parts
 }
 
 const middle = (a, b) => a.map((v, i) => (v + b[i]) / 2)

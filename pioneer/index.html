@@ -46,6 +46,53 @@
         display: flex;
       }
 
+      #parts {
+        right: 12px;
+        left: auto;
+      }
+
+      #parts button {
+        opacity: 0.6;
+        transition: opacity 0.2s;
+      }
+
+      #parts button:hover,
+      #parts .shown {
+        opacity: 1;
+      }
+
+      #steps,
+      .explaining #tools {
+        display: none;
+      }
+
+      .explaining #steps {
+        display: flex;
+      }
+
+      /* The parts go above the plaque when there is no room next to the tools */
+      @media (max-width: 1000px) {
+        #parts {
+          top: 12px;
+          right: 12px;
+          bottom: auto;
+          left: 12px;
+          flex-wrap: wrap;
+        }
+
+        .explaining #parts {
+          display: none;
+        }
+      }
+
+      .hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
       button {
         padding: 12px;
         border: 0;
@@ -60,7 +107,7 @@
         cursor: default;
       }
 
-      p {
+      #unsupported {
         display: none;
         position: absolute;
         bottom: 0;
@@ -73,19 +120,28 @@
         display: none;
       }
 
-      .unsupported p {
+      .unsupported #unsupported {
         display: block;
       }
     </style>
   </head>
   <body>
-    <canvas aria-label="The Pioneer plaque, to engrave with the pointer"></canvas>
-    <nav>
+    <canvas
+      aria-label="The Pioneer plaque. Draw to engrave it, click a part to explain it."
+    ></canvas>
+    <nav id="tools">
       <button id="flip">Flip</button>
       <button id="undo" disabled>Undo</button>
       <button id="clear" disabled>Clear</button>
     </nav>
-    <p>This experiment needs a browser with WebGPU.</p>
+    <nav id="steps">
+      <button id="close">Plaque</button>
+      <button id="previous">Previous</button>
+      <button id="next">Next</button>
+    </nav>
+    <nav id="parts" aria-label="Explain a part"></nav>
+    <div class="hidden" aria-live="polite"></div>
+    <p id="unsupported">This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

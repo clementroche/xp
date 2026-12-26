@@ -2,7 +2,8 @@
 // distance, the grooves stay sharp however close the camera gets.
 
 struct Map {
-  half: vec2f, // half of the plaque, in mm
+  half: vec2f, // half of what it covers, in mm
+  center: vec2f,
   range: f32, // mm that the map covers, half of them on each side of the edge of a groove
 }
 
@@ -18,10 +19,24 @@ struct Varyings {
   @location(0) point: vec2f,
   @location(1) @interpolate(flat) a: vec3f,
   @location(2) @interpolate(flat) b: vec3f,
+  @location(3) @interpolate(flat) heat: f32,
 }
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, segment: Segment) -> Varyings {
+  return place(index, segment, 1);
+}
+
+@vertex
+fn heatedVertex(
+  @builtin(vertex_index) index: u32,
+  segment: Segment,
+  @location(2) heat: f32,
+) -> Varyings {
+  return place(index, segment, heat);
+}
+
+fn place(index: u32, segment: Segment, heat: f32) -> Varyings {
   let corner = vec2f(f32(index & 1u), f32(index >> 1u)) * 2 - 1;
   let line = segment.b.xy - segment.a.xy;
   let size = length(line);
@@ -31,7 +46,7 @@ fn vertex(@builtin(vertex_index) index: u32, segment: Segment) -> Varyings {
   let point = (segment.a.xy + segment.b.xy) / 2
     + along * corner.x * (size / 2 + margin)
     + across * corner.y * margin;
-  return Varyings(vec4f(point / map.half, 0, 1), point, segment.a, segment.b);
+  return Varyings(vec4f((point - map.center) / map.half, 0, 1), point, segment.a, segment.b, heat);
 }
 
 fn depthInside(point: vec2f, a: vec3f, b: vec3f) -> f32 {
@@ -49,6 +64,13 @@ fn fragment(in: Varyings) -> @location(0) vec4f {
 @fragment
 fn fresh(in: Varyings) -> @location(0) vec4f {
   return vec4f(1 - smoothstep(0.2, 0.7, -depthInside(in.point, in.a, in.b)));
+}
+
+// Both, for the lines that move
+@fragment
+fn heated(in: Varyings) -> @location(0) vec4f {
+  let depth = depthInside(in.point, in.a, in.b);
+  return vec4f(0.5 + depth / map.range, in.heat * (1 - smoothstep(0.05, 0.25, -depth)), 0, 0);
 }
 
 @vertex

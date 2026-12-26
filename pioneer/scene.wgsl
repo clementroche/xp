@@ -4,7 +4,7 @@ struct Scene {
   eye: vec3f,
   pixel: f32, // the size of a pixel, one millimeter away
   right: vec3f, // from the center of the screen to its edge
-  unused: f32,
+  polish: f32, // how much of the grooves is gone inside of the frame
   up: vec3f,
   height: f32, // of the center of the plaque
   forward: vec3f,
@@ -13,14 +13,18 @@ struct Scene {
   range: f32, // of the map of grooves
   half: vec3f, // half of the plaque
   corner: f32,
-  hole: vec3f, // center of one of the four, then radius
+  hole: vec3f, // center of the top right one, then radius
+  bottom: f32, // y of the other two, which are slots
   size: vec2f, // of the screen
+  slot: vec2f, // radius, then half of the length of its sides
+  frame: vec4f, // center and half size of the explanation
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var linear: sampler;
 @group(0) @binding(2) var grooves: texture_2d_array<f32>;
 @group(0) @binding(3) var fresh: texture_2d_array<f32>;
+@group(0) @binding(4) var explanation: texture_2d<f32>; // grooves, and where they are fresh
 
 const GOLD = vec3f(1.0, 0.6, 0.19);
 const ALUMINIUM = vec3f(0.95, 0.94, 0.92);
@@ -56,8 +60,10 @@ fn detail(size: f32, footprint: f32) -> f32 {
 fn outline(p: vec2f) -> f32 {
   let q = abs(p) - scene.half.xy + scene.corner;
   let plate = length(max(q, vec2f(0))) + min(max(q.x, q.y), 0) - scene.corner;
-  let hole = scene.hole.z - distance(abs(p), scene.hole.xy);
-  return max(plate, hole);
+  let x = abs(p.x) - scene.hole.x;
+  let slot = vec2f(x, max(abs(p.y - scene.bottom) - scene.slot.y, 0));
+  let hole = scene.hole.z - length(vec2f(x, p.y - scene.hole.y));
+  return max(plate, max(hole, scene.slot.x - length(slot)));
 }
 
 fn outward(p: vec2f) -> vec2f {
@@ -130,11 +136,47 @@ fn shadeSide(world: vec3f, ray: vec3f, local: vec3f) -> vec3f {
   return GOLD * studio(world, normalize(r + vec3f(0, 0, 0.15)), 220) * 0.55;
 }
 
+// How much of the grooves is gone. Fades out near the edge of the frame.
+fn polished(p: vec2f) -> f32 {
+  let q = abs(p - scene.frame.xy) - scene.frame.zw;
+  let gap = length(max(q, vec2f(0))) + min(max(q.x, q.y), 0);
+  return scene.polish * (1 - smoothstep(-2, 3, gap));
+}
+
+fn inExplanation(p: vec2f) -> vec2f {
+  return (p - scene.frame.xy) / scene.frame.zw * vec2f(0.5, -0.5) + 0.5;
+}
+
+// How deep a point of the front, or of the back, is in the closest groove, negative outside
+fn depthAt(p: vec2f, layer: u32) -> f32 {
+  let uv = p / scene.half.xy * vec2f(0.5, -0.5) + 0.5;
+  let groove = (textureSampleLevel(grooves, linear, uv, layer, 0).r - 0.5) * scene.range;
+  if (layer == 1 || scene.polish == 0) {
+    return groove;
+  }
+  let other = textureSampleLevel(explanation, linear, inExplanation(p), 0).r;
+  let isInside = all(abs(p - scene.frame.xy) < scene.frame.zw);
+  return max(
+    groove - polished(p) * 0.9,
+    select(-1.0, (other - 0.5) * scene.range, isInside),
+  );
+}
+
+fn heatAt(p: vec2f, layer: u32) -> f32 {
+  let uv = p / scene.half.xy * vec2f(0.5, -0.5) + 0.5;
+  let heat = textureSampleLevel(fresh, linear, uv, layer, 0).r;
+  if (layer == 1 || scene.polish == 0) {
+    return heat;
+  }
+  let other = textureSampleLevel(explanation, linear, inExplanation(p), 0).g;
+  let isInside = all(abs(p - scene.frame.xy) < scene.frame.zw);
+  return max(heat * (1 - polished(p)), select(0.0, other, isInside));
+}
+
 fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32) -> vec3f {
   let back = local.z < 0;
   let facing = select(1.0, -1.0, back);
   let p = vec2f(local.x * facing, local.y); // as read from this side
-  let uv = p / scene.half.xy * vec2f(0.5, -0.5) + 0.5;
   let layer = u32(back);
 
   // The brushed metal: long scratches, that spread reflections across them
@@ -147,20 +189,17 @@ fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32) -> vec3f {
 
   // The grooves
   let step = max(1.2 * scene.half.x * 2 / f32(textureDimensions(grooves).x), footprint * 0.5);
-  let e = vec2f(step, 0) / scene.half.xy.x * 0.5;
-  let v = vec2f(0, step) / scene.half.y * 0.5;
-  let deep = (textureSampleLevel(grooves, linear, uv, layer, 0).r - 0.5) * scene.range;
+  let e = vec2f(step, 0);
+  let deep = depthAt(p, layer);
   let gradient = vec2f(
-    textureSampleLevel(grooves, linear, uv + e, layer, 0).r
-      - textureSampleLevel(grooves, linear, uv - e, layer, 0).r,
-    textureSampleLevel(grooves, linear, uv - v, layer, 0).r
-      - textureSampleLevel(grooves, linear, uv + v, layer, 0).r,
-  ) * scene.range / (2 * step);
+    depthAt(p + e.xy, layer) - depthAt(p - e.xy, layer),
+    depthAt(p + e.yx, layer) - depthAt(p - e.yx, layer),
+  ) / (2 * step);
   let cut = saturate((deep + 0.015) / footprint + 0.5);
   let lip = smoothstep(-0.07, 0.0, deep) * (1 - smoothstep(0.02, 0.09, deep))
     * detail(0.25, footprint);
   let wall = smoothstep(0.0, 0.05, deep) * (1 - smoothstep(0.06, 0.22, deep));
-  let hot = textureSampleLevel(fresh, linear, uv, layer, 0).r;
+  let hot = heatAt(p, layer);
 
   let rim = saturate(1 + outline(local.xy) / BEVEL);
   var tilt = vec2f(0.0025 * stains, brushed * 0.16 + 0.004 * stains);
@@ -183,7 +222,8 @@ fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32) -> vec3f {
   let floorNormal = normalize(vec3f(gradient * wall * 1.3 * detail(0.3, footprint), 1));
   let normal = turn(floorNormal * vec3f(toWorld.x, 1, toWorld.y), scene.angle);
   let glint = studio(world, reflect(ray, normal), 120);
-  let bare = ALUMINIUM * (glint * 0.65 + 0.3);
+  // Brighter in the explanations, where it guides the eye
+  let bare = ALUMINIUM * (glint * 0.65 + 0.3) * (1 + 0.6 * scene.polish);
   let ink = INK + glint * GOLD * (0.004 + 0.16 * wall * detail(0.3, footprint));
   color = mix(color, mix(ink, bare, saturate(hot * 1.3)), cut);
   return color;
