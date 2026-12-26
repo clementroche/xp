@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pioneer</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #4a0002;
+        color: #fff;
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: grab;
+        touch-action: none;
+        transition: opacity 1.2s;
+      }
+
+      .ready canvas {
+        opacity: 1;
+      }
+
+      canvas.engraving {
+        cursor: crosshair;
+      }
+
+      nav {
+        position: absolute;
+        bottom: 12px;
+        left: 12px;
+        display: flex;
+      }
+
+      button {
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      p {
+        display: none;
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        margin: 0;
+        padding: 12px 24px;
+      }
+
+      .unsupported nav {
+        display: none;
+      }
+
+      .unsupported p {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="The Pioneer plaque, to engrave with the pointer"></canvas>
+    <nav>
+      <button id="flip">Flip</button>
+      <button id="undo" disabled>Undo</button>
+      <button id="clear" disabled>Clear</button>
+    </nav>
+    <p>This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
