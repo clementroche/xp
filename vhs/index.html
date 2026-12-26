@@ -54,6 +54,58 @@
         }
       }
 
+      .sound {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        display: flex;
+        align-items: center;
+        visibility: hidden;
+      }
+
+      .ready .sound {
+        visibility: visible;
+      }
+
+      input {
+        width: 96px;
+        height: 40px;
+        margin: 0;
+        appearance: none;
+        background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+        color: inherit;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      input::-webkit-slider-thumb {
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        border: 0;
+        background: currentColor;
+      }
+
+      input::-moz-range-thumb {
+        width: 12px;
+        height: 12px;
+        border: 0;
+        border-radius: 0;
+        background: currentColor;
+      }
+
+      button {
+        width: 92px;
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        text-align: right;
+        cursor: pointer;
+      }
+
       h1 {
         position: absolute;
         width: 1px;
@@ -69,7 +121,8 @@
         padding: 24px;
       }
 
-      .unsupported canvas {
+      .unsupported canvas,
+      .unsupported .sound {
         display: none;
       }
 
@@ -81,6 +134,10 @@
   <body>
     <h1>A digital studio making cool shit that performs.</h1>
     <canvas></canvas>
+    <div class="sound">
+      <input type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Volume" />
+      <button type="button" aria-pressed="false">Sound off</button>
+    </div>
     <div class="cursor"></div>
     <p>This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>

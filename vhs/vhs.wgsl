@@ -18,6 +18,7 @@ struct Tape {
   color: f32,
   noise: f32,
   glow: f32,
+  band: f32, // how far down the screen the tracking is lost
 }
 
 @group(0) @binding(0) var<uniform> tape: Tape;
@@ -35,7 +36,7 @@ const SMEAR = 28; // of the colour, in CSS pixels
 const REACH = 14.0; // of a line towards the next one, in CSS pixels
 const REACH_STEPS = 10.0;
 const TORN = 0.03; // height of the strip at the bottom, where the video heads switch
-const BAND = vec3f(15.0, 4.5, 0.05); // tracking: seconds between two, to cross the screen, height
+const BAND = 0.05; // height of the lines where the tracking is lost
 const IMPACT = 0.07; // height of the lines that a hit shakes
 
 struct Varyings {
@@ -74,13 +75,9 @@ fn bump(distance: f32, size: f32) -> f32 {
   return exp(-distance * distance / (size * size));
 }
 
-// How badly the tape is read at this height, from 0 to about 1
+// How badly the tape is read at this height, from 0 to 1
 fn tracking(y: f32) -> f32 {
-  let turn = tape.time / BAND.x;
-  // Not always after the same time, and never in the first seconds
-  let start = 0.45 + 0.2 * hash(vec2f(floor(turn), 3.0));
-  let progress = (fract(turn) - start) * BAND.x / BAND.y;
-  return bump(y - 1.2 + progress * 1.4, BAND.z);
+  return bump(y - tape.band, BAND);
 }
 
 fn brightness(place: vec2f) -> f32 {

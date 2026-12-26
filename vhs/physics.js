@@ -176,7 +176,7 @@ export class World {
   // is further than the distance along the normal.
   constructor({ getWalls, project, onHit }) {
     this.getWalls = getWalls
-    this.onHit = onHit // with where it is, and how fast
+    this.onHit = onHit // with where it is, how fast, and the bodies
     this.project = project // from the screen to the depth of a body
     this.bodies = []
     this.pointer = { target: null, position: null, velocity: [0, 0] }
@@ -251,7 +251,7 @@ export class World {
       edges: [[0, 0, 1]],
     })
     if (!contact) return
-    this.onHit(contact.point, bounce(body, contact, { velocity: [...velocity, 0] }))
+    this.onHit(contact.point, bounce(body, contact, { velocity: [...velocity, 0] }), body)
     body.move(scale(contact.normal, -contact.depth))
   }
 
@@ -261,7 +261,7 @@ export class World {
     if (distance > a.solid.radius + b.solid.radius) return
     const contact = collide(a, b)
     if (!contact) return
-    this.onHit(contact.point, bounce(a, contact, { other: b }))
+    this.onHit(contact.point, bounce(a, contact, { other: b }), a, b)
     const share = b.solid.mass / (a.solid.mass + b.solid.mass)
     a.move(scale(contact.normal, -contact.depth * share))
     b.move(scale(contact.normal, contact.depth * (1 - share)))
@@ -274,7 +274,7 @@ export class World {
       const depth = side.distance - distance
       if (depth <= 0) continue
       const point = average(side.points)
-      this.onHit(point, bounce(body, { normal, point }, {}))
+      this.onHit(point, bounce(body, { normal, point }, {}), body)
       body.move(scale(normal, -depth))
     }
   }

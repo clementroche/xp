@@ -1,5 +1,6 @@
 import { World } from './physics.js'
 import { createSolid } from './solids.js'
+import { createSound } from './sound.js'
 import { Tween } from './tween.js'
 
 const SAMPLES = 4
@@ -38,6 +39,10 @@ const SCANLINES = 0.28
 const NOISE = 0.11
 const GLOW = 0.25
 const HIT = { from: 3, to: 12, fade: 5 } // speeds that shake the tape a little and a lot, then per second
+// The tracking is lost now and then, in a band that goes up: seconds between two, to cross the screen
+const BAND = { every: [9, 18], duration: 4.5, from: 1.2, to: -0.2 }
+const RING = { from: 0.6, to: 9, pause: 0.07 } // speeds that ring a little and a lot, seconds between two
+const DROPOUTS = 2 // heard per second, when the tape doesn't skip
 const INTRO = 4 // seconds
 const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
 
@@ -45,9 +50,17 @@ const easeInQuint = (t) => t ** 5
 const easeOutQuint = (t) => 1 - (1 - t) ** 5
 const canvas = document.querySelector('canvas')
 const cursor = document.querySelector('.cursor')
+const controls = document.querySelector('.sound')
+const button = controls.querySelector('button')
+const slider = controls.querySelector('input')
 const isCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
+const isLocal = /(^|\.)local(host)?$|^127\.0\.0\.1$/.test(location.hostname)
+const random = ([min, max]) => min + Math.random() * (max - min)
+
+const sound = createSound(slider.valueAsNumber)
 const glitch = new Tween(0)
+const band = { wait: random(BAND.every), y: BAND.from }
 const impact = { y: 0, strength: 0 }
 const tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
 
@@ -69,7 +82,7 @@ const world = new World({
     { normal: [0, 0, -layer], distance: -LAYER.from },
   ],
   project: (point, depth) => point.map((v) => (v * (DISTANCE - depth)) / DISTANCE),
-  onHit: shake,
+  onHit,
 })
 
 function addSolids() {
@@ -83,8 +96,23 @@ function addSolids() {
     const solid = (cached[name] ??= createSolid(name, size))
     const y = (Math.random() - 0.5) * (view.height - 2 * (MARGIN + size))
     const z = (layer * (LAYER.from + LAYER.to)) / 2
-    world.add(solid, layer, [columns[i] * (view.width - 2 * MARGIN), y, z])
+    const body = world.add(solid, layer, [columns[i] * (view.width - 2 * MARGIN), y, z])
+    body.name = name
+    body.rang = 0 // when
   })
+}
+
+function onHit(point, speed, ...bodies) {
+  shake(point, speed)
+  const strength = Math.min((speed - RING.from) / (RING.to - RING.from), 1)
+  if (strength <= 0) return
+  for (const body of bodies) {
+    // Pushing goes on for a while, it's not many hits
+    const now = performance.now() / 1000
+    const isNew = now - body.rang > RING.pause
+    body.rang = now
+    if (isNew) sound.hit(body.name, strength, (point[0] / view.width) * 2)
+  }
 }
 
 // A hit shakes the lines around it, unless they already shake more
@@ -102,7 +130,7 @@ function onPointerMove(event) {
   tilt.targetX = -y * TILT
   tilt.targetY = x * TILT
   cursor.style.translate = `${event.clientX}px ${event.clientY}px`
-  cursor.classList.add('visible')
+  cursor.classList.toggle('visible', event.target === canvas)
 }
 
 function onPointerLeave() {
@@ -119,6 +147,66 @@ function skip() {
   if (isCalm) return
   glitch.to(Math.max(glitch.value, HICCUP.amount), 0)
   glitch.to(0, HICCUP.duration, easeOutQuint)
+}
+
+function loseTracking() {
+  band.wait = 0
+  band.y = BAND.from
+}
+
+function moveBand(delta) {
+  band.wait -= delta
+  if (band.wait > 0) return
+  band.y += ((BAND.to - BAND.from) * delta) / BAND.duration
+  if (band.y > BAND.to) return
+  band.wait = random(BAND.every)
+  band.y = BAND.from
+}
+
+// Throws a solid at random
+function throwOne() {
+  const body = world.bodies[Math.floor(Math.random() * world.bodies.length)]
+  const angle = Math.random() * 2 * Math.PI
+  body.velocity = [Math.cos(angle) * 12, Math.sin(angle) * 12, 0]
+}
+
+function updateButton() {
+  button.textContent = sound.isOn ? 'Sound on' : 'Sound off'
+  button.setAttribute('aria-pressed', sound.isOn)
+}
+
+function toggleSound() {
+  sound.toggle()
+  updateButton()
+}
+
+// Browsers only allow sound after a click, a tap or a key
+function startSound({ target }) {
+  window.removeEventListener('pointerup', startSound)
+  window.removeEventListener('keydown', startSound)
+  if (!controls.contains(target) && !sound.isOn) toggleSound()
+}
+
+function setVolume() {
+  sound.setVolume(slider.valueAsNumber)
+  // Moving it turns the sound on
+  if (!sound.isOn) toggleSound()
+}
+
+let rolls = 0
+
+function updateSound(delta) {
+  const isBandOn = !isCalm && band.wait <= 0
+  sound.update({
+    skip: glitch.value,
+    // Fades in and out at the ends of the screen
+    band: isBandOn ? Math.min(Math.max(Math.min(band.y, 1 - band.y) * 5 + 0.5, 0), 1) : 0,
+  })
+  const newRolls = Math.round(glitch.value * GLITCH.roll)
+  if (newRolls < rolls) sound.roll()
+  rolls = newRolls
+  const wear = 1 + glitch.value * 6
+  if (!isCalm && Math.random() < delta * DROPOUTS * wear) sound.dropout()
 }
 
 function viewProjection() {
@@ -398,6 +486,8 @@ async function init() {
     resize()
     time += delta
     glitch.update(delta)
+    moveBand(delta)
+    updateSound(delta)
 
     const easing = 1 - Math.exp(-delta * TILT_EASING)
     tilt.x += (tilt.targetX - tilt.x) * easing
@@ -420,7 +510,7 @@ async function init() {
       canvas.clientWidth, canvas.clientHeight, time, Math.max(2, Math.round(PITCH * ratio)),
       mix('wave'), mix('jitter'), mix('speed'), mix('roll'),
       impact.y, impact.strength, isCalm ? 0 : mix('wear'), SCANLINES,
-      mix('color'), NOISE, GLOW, 0,
+      mix('color'), NOISE, GLOW, band.y,
     ]))
 
     const encoder = device.createCommandEncoder()
@@ -459,6 +549,10 @@ async function init() {
     skip()
   })
   window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', startSound)
+  window.addEventListener('keydown', startSound)
+  button.addEventListener('click', toggleSound)
+  slider.addEventListener('input', setVolume)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('pointercancel', onPointerUp)
   document.documentElement.addEventListener('pointerleave', onPointerLeave)
@@ -468,6 +562,10 @@ async function init() {
     glitch.to(0, INTRO, easeInQuint)
   }
   document.body.classList.add('ready')
+  if (isLocal) {
+    const tries = { tracking: loseTracking, glitch: skip, hits: throwOne }
+    import('./debug.js').then(({ createDebugger }) => createDebugger(sound, tries))
+  }
   requestAnimationFrame(frame)
 }
 
