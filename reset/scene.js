@@ -3,18 +3,20 @@ import { lookAt, perspective } from './math.js'
 import { MAX_PLACES } from './wall.js'
 
 const FORMAT = 'rgba8unorm'
+const LIGHT_FORMAT = 'rgba16float' // lights go over 1, which makes them glow
 const DEPTH_FORMAT = 'depth24plus'
 const SAMPLES = 4
 const FOV = (40 * Math.PI) / 180
 const NEAR = 0.1
 const FAR = 1000
 const STAGES = {
-  intro: { background: [1, 1, 1, 1], glow: 0, sea: { height: -2, scale: 2, spark: [0.05, 0.6, 0] } },
-  level: { background: [0, 0, 0, 1], glow: 0.6, sea: { height: 0, scale: 1, spark: [0.85, 1, 0.8] } },
+  intro: { background: [1, 1, 1, 1], glow: 0, dark: 0, sea: { height: -2, scale: 2, spark: [0.05, 0.6, 0] } },
+  level: { background: [0, 0, 0, 1], glow: 0.85, dark: 1, sea: { height: 0, scale: 1, spark: [0.85, 1, 0.8] } },
 }
 const MAX_PIXEL_RATIO = 2
 const LINE_WIDTH = 1.2 // CSS pixels
-const GLOW_HEIGHT = 270
+const GLOWS = 6 // each one half as large as the last
+const GLOW_SPREAD = 0.62 // how much of the larger blurs is in the glow
 const NOISE_EVERY = 5 / 60 // seconds
 const MAX_INSTANCES = 2048
 const SEA_VERTICES = 180 * 180 * 6 // keep in sync with SEA_CELLS in scene.wgsl
@@ -81,6 +83,8 @@ export async function createScene(canvas, level, character) {
     characterVertices[i * FLOATS_PER_VERTEX + 8] = i < bodyCount ? MATERIAL.body : MATERIAL.white
   }
   const agent = addMesh({ vertices: characterVertices, indices: character.indices })
+  const edges = new Float32Array(character.edges.length * 8).fill(2) // white
+  const agentLines = addLines(edges)
   const trail = new Float32Array(character.edges.length * 8)
   const trails = Array.from({ length: TRAILS }, () => addLines(trail))
 
@@ -97,7 +101,7 @@ export async function createScene(canvas, level, character) {
   const instanceBuffer = createBuffer(instances, GPUBufferUsage.VERTEX)
   const uniforms = new Float32Array(48)
   const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
-  const postUniforms = new Float32Array(4)
+  const postUniforms = new Float32Array(8)
   const postUniformBuffer = createBuffer(postUniforms, GPUBufferUsage.UNIFORM)
 
   const createTexture = (size, options) =>
@@ -156,18 +160,18 @@ export async function createScene(canvas, level, character) {
     device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: [sceneLayout] }),
       vertex: { module: sceneModule, entryPoint: vertex, buffers },
-      fragment: { module: sceneModule, entryPoint: fragment, targets: [{ format: FORMAT, blend }] },
+      fragment: { module: sceneModule, entryPoint: fragment, targets: [{ format: LIGHT_FORMAT, blend }] },
       depthStencil: { format: DEPTH_FORMAT, depthCompare: 'less', depthWriteEnabled: !blend },
       multisample: { count: SAMPLES },
     })
-  const createPostPipeline = (fragment, format, constants) =>
+  const createPostPipeline = (fragment, format, blend) =>
     device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module: postModule, entryPoint: 'screenVertex' },
-      fragment: { module: postModule, entryPoint: fragment, targets: [{ format }], constants },
+      fragment: { module: postModule, entryPoint: fragment, targets: [{ format, blend }] },
     })
 
-  const [solid, line, trailLine, wallFaces, sea, checkpoint, bright, blurX, blurY, final] = await Promise.all([
+  const [solid, line, trailLine, wallFaces, sea, checkpoint, down, up, final] = await Promise.all([
     createPipeline('solidVertex', 'solidFragment', {
       buffers: [
         {
@@ -187,9 +191,11 @@ export async function createScene(canvas, level, character) {
     createPipeline('wallVertex', 'wallFragment', { buffers: [], blend: ALPHA }),
     createPipeline('seaVertex', 'seaFragment', { buffers: [], blend: ALPHA }),
     createPipeline('checkpointVertex', 'checkpointFragment', { blend: ALPHA }),
-    createPostPipeline('brightFragment', FORMAT),
-    createPostPipeline('blurFragment', FORMAT, { HORIZONTAL: 1 }),
-    createPostPipeline('blurFragment', FORMAT, { HORIZONTAL: 0 }),
+    createPostPipeline('downFragment', LIGHT_FORMAT),
+    createPostPipeline('upFragment', LIGHT_FORMAT, {
+      color: { srcFactor: 'constant', dstFactor: 'one-minus-constant' },
+      alpha: { srcFactor: 'one', dstFactor: 'zero' },
+    }),
     createPostPipeline('finalFragment', canvasFormat),
   ])
 
@@ -205,15 +211,16 @@ export async function createScene(canvas, level, character) {
     canvas.height = height
 
     const attachment = { sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
-    const glowSize = [Math.min(Math.max(Math.round((GLOW_HEIGHT * width) / height), 1), limit), GLOW_HEIGHT]
+    const light = { format: LIGHT_FORMAT }
     const textures = [
-      createTexture([width, height], attachment),
+      createTexture([width, height], { ...attachment, ...light }),
       createTexture([width, height], { ...attachment, format: DEPTH_FORMAT }),
-      createTexture([width, height]),
-      createTexture(glowSize),
-      createTexture(glowSize),
+      createTexture([width, height], light),
+      ...Array.from({ length: GLOWS }, (_, i) =>
+        createTexture([Math.max(width >> (i + 1), 1), Math.max(height >> (i + 1), 1)], light),
+      ),
     ]
-    const [color, depth, scene, glow, glowSwap] = textures.map((texture) => texture.createView())
+    const [color, depth, scene, ...glows] = textures.map((texture) => texture.createView())
     const createGroup = (pipeline, resources) =>
       device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
@@ -227,12 +234,23 @@ export async function createScene(canvas, level, character) {
       depth,
       scene,
       passes: [
-        { pipeline: bright, view: glow, group: createGroup(bright, { 0: sampler, 1: scene }) },
-        { pipeline: blurX, view: glowSwap, group: createGroup(blurX, { 0: sampler, 1: glow }) },
-        { pipeline: blurY, view: glow, group: createGroup(blurY, { 0: sampler, 1: glowSwap }) },
+        ...glows.map((view, i) => ({
+          pipeline: down,
+          view,
+          group: createGroup(down, { 0: sampler, 1: glows[i - 1] ?? scene }),
+        })),
+        ...glows
+          .slice(0, -1)
+          .map((view, i) => ({
+            pipeline: up,
+            view,
+            loadOp: 'load',
+            group: createGroup(up, { 0: sampler, 1: glows[i + 1] }),
+          }))
+          .reverse(),
         {
           pipeline: final,
-          group: createGroup(final, { 0: sampler, 1: scene, 2: { buffer: postUniformBuffer }, 3: glow }),
+          group: createGroup(final, { 0: sampler, 1: scene, 2: { buffer: postUniformBuffer }, 3: glows[0] }),
         },
       ],
     }
@@ -261,18 +279,22 @@ export async function createScene(canvas, level, character) {
     }
   }
 
+  function setEdges(lines, place) {
+    const placed = []
+    placeAgent(place, (i, ...point) => (placed[i] = point))
+    character.edges.forEach(([a, b], i) => {
+      lines.set(placed[a], i * 8)
+      lines.set(placed[b], i * 8 + 4)
+    })
+  }
+
   let seed = 0
   let seedTime = 0
 
   return {
     // Leaves the shape of the agent behind
     setTrail(index, place) {
-      const placed = []
-      placeAgent(place, (i, ...point) => (placed[i] = point))
-      character.edges.forEach(([a, b], i) => {
-        trail.set(placed[a], i * 8)
-        trail.set(placed[b], i * 8 + 4)
-      })
+      setEdges(trail, place)
       device.queue.writeBuffer(pointBuffer, trails[index].first * 32, trail)
     },
 
@@ -292,6 +314,7 @@ export async function createScene(canvas, level, character) {
       stage,
       phone,
       fade,
+      shock,
       time,
       eye,
       target,
@@ -305,6 +328,7 @@ export async function createScene(canvas, level, character) {
       const {
         background,
         glow,
+        dark,
         sea: { height: seaHeight, scale, spark },
       } = STAGES[stage]
       resize()
@@ -315,17 +339,19 @@ export async function createScene(canvas, level, character) {
       uniforms.set(lookAt(eye, target), 0)
       uniforms.set(perspective(FOV, width / height, NEAR, FAR), 16)
       uniforms.set([...eye, time, width, height, LINE_WIDTH * pixelRatio], 32)
-      uniforms.set([appeared.green, appeared.black, appeared.solid, seaHeight, scale, ...spark], 39)
+      uniforms.set([appeared.green, appeared.black, appeared.solid, seaHeight, scale, ...spark, dark], 39)
       device.queue.writeBuffer(uniformBuffer, 0, uniforms)
 
       if (time - seedTime > NOISE_EVERY) {
         seed = Math.random()
         seedTime = time
       }
-      postUniforms.set([seed, pixelRatio, glow, fade])
+      postUniforms.set([seed, pixelRatio, glow, fade, dark, shock])
       device.queue.writeBuffer(postUniformBuffer, 0, postUniforms)
 
       if (place) {
+        setEdges(edges, place)
+        device.queue.writeBuffer(pointBuffer, agentLines.first * 32, edges)
         placeAgent(place, (i, ...point) => characterVertices.set(point, i * FLOATS_PER_VERTEX))
         device.queue.writeBuffer(vertexBuffer, agent.base * FLOATS_PER_VERTEX * 4, characterVertices)
       }
@@ -353,7 +379,7 @@ export async function createScene(canvas, level, character) {
         { ...models.phone, at: addInstances([[0, phone, 0, 0]]) },
       ]
       const things = stage === 'intro' ? introThings() : levelThings()
-      if (place) things.push({ mesh: agent, at: origin })
+      if (place) things.push({ mesh: agent, lines: agentLines, at: origin })
       const checkpointsAt = addInstances(
         (stage === 'intro' ? [] : checkpoints).map(({ place: at, green }) => [...at, green]),
       )
@@ -409,18 +435,19 @@ export async function createScene(canvas, level, character) {
       })
       pass.end()
 
-      for (const { pipeline, view, group } of targets.passes) {
+      for (const { pipeline, view, loadOp = 'clear', group } of targets.passes) {
         const post = encoder.beginRenderPass({
           colorAttachments: [
             {
               view: view ?? context.getCurrentTexture().createView(),
-              loadOp: 'clear',
+              loadOp,
               storeOp: 'store',
             },
           ],
         })
         post.setPipeline(pipeline)
         post.setBindGroup(0, group)
+        post.setBlendConstant([GLOW_SPREAD, GLOW_SPREAD, GLOW_SPREAD, 1])
         post.draw(3)
         post.end()
       }

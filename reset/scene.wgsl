@@ -12,6 +12,7 @@ struct Uniforms {
   seaHeight: f32,
   seaScale: f32,
   spark: vec3f, // the colour of what runs through the sea
+  dark: f32, // 1 for the factory, 0 for the white introduction
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -24,6 +25,12 @@ struct Uniforms {
 
 const PI = 3.14159265;
 const GREEN = vec3f(0.184, 0.941, 0.0);
+const NEON = vec3f(0.24, 1.0, 0.16); // with all colours, for the lens to take apart
+
+// Lights of the factory are stronger than the screen can show
+fn getLight(color: vec3f, strength: f32) -> vec3f {
+  return color * mix(1.0, strength, uniforms.dark);
+}
 
 // Keep in sync with MATERIAL in level.js
 const METAL = 0u;
@@ -114,10 +121,11 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
       if (in.threshold > uniforms.green) {
         discard;
       }
-      return vec4f(GREEN, 1.0);
+      // Black glass in the factory, whose edges shine
+      return vec4f(GREEN * mix(1.0, 0.03 + 0.07 * saturate(in.normal.y), uniforms.dark), 1.0);
     }
     case POST: {
-      return vec4f(post, 1.0);
+      return vec4f(getLight(post, 0.75), 1.0);
     }
     case SIGN: {
       return vec4f(sign * uniforms.solid, 1.0);
@@ -222,7 +230,9 @@ fn lineFragment(in: Line) -> @location(0) vec4f {
   if ((in.color == 0u && in.threshold > uniforms.green) || (in.color == 1u && in.threshold > uniforms.black)) {
     discard;
   }
-  return vec4f(array(GREEN, vec3f(0.0), vec3f(1.0))[in.color], 1.0);
+  // In the factory, black lines are the edges of the machines
+  let edge = NEON * 2.6 * uniforms.dark;
+  return vec4f(array(getLight(GREEN, 1.1), edge, getLight(vec3f(1.0), 1.4))[in.color], 1.0);
 }
 
 @fragment
@@ -232,7 +242,7 @@ fn trailFragment(in: Line) -> @location(0) vec4f {
     discard;
   }
   let alpha = 0.2 + 0.6 * in.alpha;
-  return vec4f(GREEN, 1.0) * alpha;
+  return vec4f(getLight(NEON, 1.5), 1.0) * alpha;
 }
 
 // ---- The wall of light behind the agent
@@ -275,14 +285,14 @@ fn wallFragment(in: Wall) -> @location(0) vec4f {
   // Reflections that drift inside the glass
   let drift = snoise(vec3f(in.uv.x * 0.7, in.uv.y * 1.2 - in.uv.x * 0.3, uniforms.time * 0.4));
   let reflection = pow(1.0 - abs(drift), 10.0) * 0.35;
-  let glass = 0.26 + 0.35 * pow(1.0 - in.uv.y, 3.0) + reflection;
+  let glass = 0.09 + 0.2 * pow(1.0 - in.uv.y, 3.0) + reflection;
   let edge = max(smoothstep(0.93 - pixel, 0.93 + pixel, in.uv.y), 1.0 - smoothstep(0.03, 0.03 + 2.0 * pixel, in.uv.y));
   // It starts behind the agent, not inside
   let shown = smoothstep(0.05, 0.4, in.uv.x) * smoothstep(0.0, 0.5, in.life);
   if (in.is_top == 1u) {
-    return vec4f(uniforms.spark, 1.0) * shown;
+    return vec4f(getLight(uniforms.spark, 2.5), 1.0) * shown;
   }
-  return vec4f(GREEN, 1.0) * mix(glass, 0.9, edge) * shown;
+  return mix(vec4f(GREEN, 1.0) * glass, vec4f(getLight(GREEN, 2.0), 1.0) * 0.9, edge) * shown;
 }
 
 // ---- The sea: a circuit board without end, that waves like a sheet
@@ -466,7 +476,7 @@ fn seaFragment(in: Sea) -> @location(0) vec4f {
 
   let horizon = 1.0 - smoothstep(60.0, 450.0, length(in.ground - uniforms.eye.xz));
   let shown = horizon * uniforms.green;
-  return mix(vec4f(GREEN, 1.0) * saturate(light) * 0.7, vec4f(uniforms.spark, 1.0), saturate(spark)) * shown;
+  return mix(vec4f(GREEN, 1.0) * saturate(light) * 0.7, vec4f(getLight(uniforms.spark, 4.0), 1.0), saturate(spark)) * shown;
 }
 
 // ---- Checkpoints, four walls of light

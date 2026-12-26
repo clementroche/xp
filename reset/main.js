@@ -431,6 +431,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         stage,
         phone,
         fade: stage === 'intro' ? Math.max(entering.value * 5 - 4, 0) : 0,
+        shock: (1 - shake.value) ** 2,
         time,
         eye,
         target,
