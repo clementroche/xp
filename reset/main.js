@@ -4,6 +4,7 @@ import { createHud } from './hud.js'
 import { loadLevel } from './level.js'
 import { normalize } from './math.js'
 import { createScene, TRAILS } from './scene.js'
+import { createWall } from './wall.js'
 import { createSound } from './sound.js'
 import { createTerminal } from './terminal.js'
 import { createTreadmills } from './treadmills.js'
@@ -23,7 +24,7 @@ const SWIPE = 24 // pixels
 
 const MOVE_DURATION = 0.15
 const FALL_DURATION = 0.7
-const TRAIL_DURATION = 0.9
+const TRAIL_DURATION = 0.35
 const EDGES = [-7, 6] // where the machines at the ends of the treadmills catch the agent
 const AGENT_SIZE = 0.2 // from its middle
 const PENALTY = 10 // minutes
@@ -78,6 +79,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
   const trails = Array.from({ length: TRAILS }, () => ({ alpha: new Tween(0) }))
   const camera = [0, 0, 0] // the point that it follows
   let nextTrail = 0
+  const wall = createWall()
   let stage = 'intro'
   let ground = level.intro.getGround
   let spawn = level.intro.spawn
@@ -105,6 +107,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
 
   function respawn() {
     place(...spawn)
+    wall.clear()
     agent.angle.to(Math.PI, 0)
     treadmill = undefined
     untilStop = 0
@@ -292,6 +295,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     }
 
     leaveTrail()
+    wall.start(getPlace())
     sound.dash()
     character.play('run')
     untilStop = MOVE_DURATION
@@ -399,6 +403,9 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         checkTouch()
       }
       character.update(delta)
+      wall.update(delta)
+      const isDrawing = untilUp <= 0 && untilLevel <= 0
+      if (isDrawing) wall.follow(getPlace())
 
       const follow = 1 - Math.exp(-FOLLOW * delta)
       ;['x', 'y', 'z'].forEach((axis, i) => (camera[i] += (agent[axis].value - camera[i]) * follow))
@@ -436,6 +443,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         // Once inside the phone, it is hidden
         agent: untilLevel > 0 && untilLevel < INTRO.enterDuration / 2 ? undefined : getPlace(),
         checkpoints: checkpoints.map(({ place: at, green }) => ({ place: at, green: green.value })),
+        wall: wall.getData(isDrawing ? getPlace() : undefined),
         trails: trails.flatMap(({ alpha }, index) => (alpha.value ? [{ index, alpha: alpha.value }] : [])),
       })
     },

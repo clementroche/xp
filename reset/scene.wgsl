@@ -20,6 +20,7 @@ struct Uniforms {
 @group(0) @binding(3) var sign_texture: texture_2d<f32>;
 @group(0) @binding(4) var terminal_texture: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> points: array<vec4f>; // two per line, w is the colour
+@group(0) @binding(6) var<storage, read> wall: array<WallPlace>;
 
 const PI = 3.14159265;
 const GREEN = vec3f(0.184, 0.941, 0.0);
@@ -232,6 +233,56 @@ fn trailFragment(in: Line) -> @location(0) vec4f {
   }
   let alpha = 0.2 + 0.6 * in.alpha;
   return vec4f(GREEN, 1.0) * alpha;
+}
+
+// ---- The wall of light behind the agent
+
+struct WallPlace {
+  position: vec3f,
+  life: f32, // from 1 to 0
+  side: vec2f, // half of its thickness
+  distance: f32, // from the agent
+  unused: f32,
+}
+
+struct Wall {
+  @builtin(position) clip: vec4f,
+  @location(0) uv: vec2f, // how far from the agent, and how high
+  @location(1) life: f32,
+  @location(2) @interpolate(flat) is_top: u32,
+}
+
+const WALL_HEIGHT = 0.55;
+
+@vertex
+fn wallVertex(@builtin(vertex_index) index: u32) -> Wall {
+  const CORNERS = array(vec2f(0, 0), vec2f(1, 0), vec2f(0, 1), vec2f(0, 1), vec2f(1, 0), vec2f(1, 1));
+  let corner = CORNERS[index % 6u];
+  let face = index / 6u % 3u; // left, right, top
+  let place = wall[index / 18u + u32(corner.x)];
+  let is_top = face == 2u;
+  let side = select(f32(face), corner.y, is_top) * 2.0 - 1.0;
+  let up = select(corner.y, 1.0, is_top);
+  // Its end sinks into the ground
+  let height = WALL_HEIGHT * smoothstep(0.0, 0.3, place.life);
+  let world = place.position + vec3f(place.side.x * side, 0.01 + up * height, place.side.y * side);
+  return Wall(uniforms.projection * uniforms.view * vec4f(world, 1.0), vec2f(place.distance, up), place.life, u32(is_top));
+}
+
+@fragment
+fn wallFragment(in: Wall) -> @location(0) vec4f {
+  let pixel = fwidth(in.uv.y);
+  // Reflections that drift inside the glass
+  let drift = snoise(vec3f(in.uv.x * 0.7, in.uv.y * 1.2 - in.uv.x * 0.3, uniforms.time * 0.4));
+  let reflection = pow(1.0 - abs(drift), 10.0) * 0.35;
+  let glass = 0.26 + 0.35 * pow(1.0 - in.uv.y, 3.0) + reflection;
+  let edge = max(smoothstep(0.93 - pixel, 0.93 + pixel, in.uv.y), 1.0 - smoothstep(0.03, 0.03 + 2.0 * pixel, in.uv.y));
+  // It starts behind the agent, not inside
+  let shown = smoothstep(0.05, 0.4, in.uv.x) * smoothstep(0.0, 0.5, in.life);
+  if (in.is_top == 1u) {
+    return vec4f(uniforms.spark, 1.0) * shown;
+  }
+  return vec4f(GREEN, 1.0) * mix(glass, 0.9, edge) * shown;
 }
 
 // ---- The sea: a circuit board without end, that waves like a sheet

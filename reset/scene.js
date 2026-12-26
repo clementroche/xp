@@ -1,5 +1,6 @@
 import { FLOATS_PER_VERTEX, MATERIAL } from './level.js'
 import { lookAt, perspective } from './math.js'
+import { MAX_PLACES } from './wall.js'
 
 const FORMAT = 'rgba8unorm'
 const DEPTH_FORMAT = 'depth24plus'
@@ -91,6 +92,7 @@ export async function createScene(canvas, level, character) {
   const vertexBuffer = createBuffer(new Float32Array(vertices), GPUBufferUsage.VERTEX)
   const indexBuffer = createBuffer(new Uint32Array(indices), GPUBufferUsage.INDEX)
   const pointBuffer = createBuffer(new Float32Array(points), GPUBufferUsage.STORAGE)
+  const wallBuffer = createBuffer(new Float32Array(MAX_PLACES * 8), GPUBufferUsage.STORAGE)
   const instances = new Float32Array(MAX_INSTANCES * 4)
   const instanceBuffer = createBuffer(instances, GPUBufferUsage.VERTEX)
   const uniforms = new Float32Array(48)
@@ -129,6 +131,7 @@ export async function createScene(canvas, level, character) {
       { binding: 3, visibility: FRAGMENT, texture: {} },
       { binding: 4, visibility: FRAGMENT, texture: {} },
       { binding: 5, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 6, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
     ],
   })
   const sceneGroup = device.createBindGroup({
@@ -140,6 +143,7 @@ export async function createScene(canvas, level, character) {
       { binding: 3, resource: screens.sign.texture.createView() },
       { binding: 4, resource: screens.terminal.texture.createView() },
       { binding: 5, resource: { buffer: pointBuffer } },
+      { binding: 6, resource: { buffer: wallBuffer } },
     ],
   })
 
@@ -163,7 +167,7 @@ export async function createScene(canvas, level, character) {
       fragment: { module: postModule, entryPoint: fragment, targets: [{ format }], constants },
     })
 
-  const [solid, line, trailLine, sea, checkpoint, bright, blurX, blurY, final] = await Promise.all([
+  const [solid, line, trailLine, wallFaces, sea, checkpoint, bright, blurX, blurY, final] = await Promise.all([
     createPipeline('solidVertex', 'solidFragment', {
       buffers: [
         {
@@ -180,6 +184,7 @@ export async function createScene(canvas, level, character) {
     }),
     createPipeline('lineVertex', 'lineFragment'),
     createPipeline('lineVertex', 'trailFragment', { blend: ALPHA }),
+    createPipeline('wallVertex', 'wallFragment', { buffers: [], blend: ALPHA }),
     createPipeline('seaVertex', 'seaFragment', { buffers: [], blend: ALPHA }),
     createPipeline('checkpointVertex', 'checkpointFragment', { blend: ALPHA }),
     createPostPipeline('brightFragment', FORMAT),
@@ -294,6 +299,7 @@ export async function createScene(canvas, level, character) {
       treadmills,
       agent: place,
       checkpoints,
+      wall,
       trails: visibleTrails,
     }) {
       const {
@@ -354,6 +360,8 @@ export async function createScene(canvas, level, character) {
       const trailsAt = addInstances(visibleTrails.map(({ alpha }) => [0, 0, 0, alpha]))
       device.queue.writeBuffer(instanceBuffer, 0, instances, 0, used * 4)
 
+      device.queue.writeBuffer(wallBuffer, 0, wall)
+
       const encoder = device.createCommandEncoder()
       const pass = encoder.beginRenderPass({
         colorAttachments: [
@@ -390,6 +398,10 @@ export async function createScene(canvas, level, character) {
       if (checkpointsAt.count) {
         pass.setPipeline(checkpoint)
         pass.draw(24, checkpointsAt.count, 0, checkpointsAt.first)
+      }
+      if (wall.length > 8) {
+        pass.setPipeline(wallFaces)
+        pass.draw((wall.length / 8 - 1) * 18)
       }
       pass.setPipeline(trailLine)
       visibleTrails.slice(0, trailsAt.count).forEach(({ index }, i) => {
