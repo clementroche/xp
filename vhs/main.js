@@ -622,13 +622,10 @@ async function init() {
   document.documentElement.addEventListener('pointerleave', onPointerLeave)
 
   // Browsers only allow sound after a click, a tap or a key. The music goes with the opening, so the
-  // tape waits for one, unless this browser needs none.
+  // tape waits for one.
   if (isCalm) document.body.classList.add('playing')
-  if (!isCalm && (await sound.isAllowed())) play()
-  else {
-    window.addEventListener('pointerup', isCalm ? startSound : play)
-    window.addEventListener('keydown', isCalm ? startSound : play)
-  }
+  window.addEventListener('pointerup', isCalm ? startSound : play)
+  window.addEventListener('keydown', isCalm ? startSound : play)
   document.body.classList.add('ready')
   if (isLocal) {
     const tries = { tracking: loseTracking, glitch: knock, music: reopen }

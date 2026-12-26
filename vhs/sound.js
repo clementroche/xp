@@ -13,7 +13,7 @@ const CHORD = [41.2, 82.4, 123.5, 164.8, 246.9, 329.6, 415.3, 493.9, 659.3, 830.
 const VOICES = 3 // for each note
 const BLUR = [170, 420] // Hz, where they start
 const SLIDE = { from: [1.4, 1.9], to: [3.2, 3.7] }
-const MUSIC = { level: 0.075, soft: 0.22, hold: 5.6, end: 9.5 }
+const MUSIC = { level: 0.075, soft: 0.45, hold: 5.6, end: 9.5 }
 
 const random = (min, max) => min + Math.random() * (max - min)
 
@@ -118,14 +118,15 @@ export function createGraph(context) {
 
   let stopMusic
 
-  // `delay` is how long before the channel starts
+  // It's heard at once. `delay` is how long before the channel starts, for the chord to come with it.
   function playMusic(delay) {
     stopMusic?.()
-    const at = context.currentTime + delay
+    const now = context.currentTime
+    const at = now + delay
     const loudness = gain(0, layers.music)
     const { level, soft, hold, end } = MUSIC
-    loudness.gain.setValueAtTime(0, at)
-    loudness.gain.linearRampToValueAtTime(level * soft, at + 1.2)
+    loudness.gain.setValueAtTime(0, now)
+    loudness.gain.linearRampToValueAtTime(level * soft, now + 0.08)
     loudness.gain.setValueAtTime(level * soft, at + SLIDE.from[0])
     loudness.gain.exponentialRampToValueAtTime(level, at + SLIDE.to[1])
     loudness.gain.setValueAtTime(level, at + hold)
@@ -143,7 +144,7 @@ export function createGraph(context) {
         pan.connect(gain(i < 3 ? 1.5 : 1, tone))
         const start = Math.log2(random(...BLUR))
         const target = Math.log2(note) + random(-5, 5) / 1200
-        const [from, to] = [random(...SLIDE.from), random(...SLIDE.to)]
+        const [from, to] = [delay + random(...SLIDE.from), delay + random(...SLIDE.to)]
         const [rate, phase] = [random(0.15, 0.5), random(0, 1)]
         const pitches = Float32Array.from({ length: 256 }, (_, step) => {
           const time = (step / 255) * to
@@ -153,9 +154,9 @@ export function createGraph(context) {
           return 2 ** (start + wander + (target - start - wander) * eased)
         })
         const node = new OscillatorNode(context, { type: 'sawtooth', frequency: pitches[0] })
-        node.frequency.setValueCurveAtTime(pitches, at, to)
+        node.frequency.setValueCurveAtTime(pitches, now, to)
         node.connect(pan)
-        node.start(at)
+        node.start(now)
         node.stop(at + end)
         return node
       }),
@@ -230,22 +231,7 @@ export function createSound(volume) {
       if (isOn && context.state === 'running') graph[name](...args)
     }
 
-  function start() {
-    if (context) return
-    context = new AudioContext()
-    graph = createGraph(context)
-    switchLayers()
-  }
-
   return {
-    // Whether the browser lets it play before a click
-    async isAllowed() {
-      start()
-      const wait = new Promise((resolve) => setTimeout(resolve, 200))
-      await Promise.race([context.resume(), wait])
-      return context.state === 'running'
-    },
-
     get isOn() {
       return isOn
     },
@@ -264,7 +250,11 @@ export function createSound(volume) {
     // Resolves once it plays
     toggle() {
       isOn = !isOn
-      start()
+      if (!context) {
+        context = new AudioContext()
+        graph = createGraph(context)
+        switchLayers()
+      }
       fadeTo(isOn ? volume : 0, isOn ? 0.1 : 0.05)
       return context.resume()
     },
