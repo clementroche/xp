@@ -53,8 +53,6 @@ const quintOut = (t) => 1 - (1 - t) ** 5
 const quintIn = (t) => t ** 5
 const cubicInOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3)
 const linear = (t) => t
-// How far the back of the agent is behind its front during a dash
-const getStretch = (t) => quintOut(t) - t ** 3
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 
 const canvas = document.querySelector('body > canvas')
@@ -66,7 +64,6 @@ slider.value = localStorage.getItem('reset-volume') ?? slider.value
 function createGame({ level, character, treadmills, scene, sound, hud }) {
   const agent = { x: new Tween(0), y: new Tween(0), z: new Tween(0), angle: new Tween(0) }
   const tweens = [...Object.values(agent)]
-  const dash = { progress: new Tween(1), step: [0, 0, 0] }
   const appeared = { green: new Tween(0), black: new Tween(0), solid: new Tween(0) }
   const look = { x: new Tween(0), y: new Tween(0) }
   const view = { x: new Tween(0), y: new Tween(0), z: new Tween(0), distance: new Tween(VIEWS.far.distance) }
@@ -108,7 +105,6 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
 
   function respawn() {
     place(...spawn)
-    dash.progress.to(1, 0)
     agent.angle.to(Math.PI, 0)
     treadmill = undefined
     untilStop = 0
@@ -161,8 +157,8 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     ;['x', 'y', 'z'].forEach((axis, i) => (camera[i] = agent[axis].value))
   }
 
-  function leaveTrail(end) {
-    scene.setTrail(nextTrail, getPlace(), end)
+  function leaveTrail() {
+    scene.setTrail(nextTrail, getPlace())
     const { alpha } = trails[nextTrail]
     alpha.to(1, 0)
     alpha.to(0, TRAIL_DURATION, linear)
@@ -183,7 +179,6 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     untilStop = 0
     nextStep = undefined
     place(agent.x.value, agent.y.value, agent.z.value)
-    dash.progress.to(1, 0)
     character.stop('idle')
     character.stop('run')
     character.play('fall')
@@ -296,13 +291,10 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
       z = Math.floor(z) + 0.5
     }
 
-    leaveTrail([x, y, z])
+    leaveTrail()
     sound.dash()
     character.play('run')
     untilStop = MOVE_DURATION
-    dash.step = [x - agent.x.value, y - agent.y.value, z - agent.z.value]
-    dash.progress.to(0, 0)
-    dash.progress.to(1, MOVE_DURATION, linear)
     agent.x.to(x, MOVE_DURATION, quintOut)
     agent.y.to(y, MOVE_DURATION, quintOut)
     agent.z.to(z, MOVE_DURATION, quintOut)
@@ -364,7 +356,6 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         entering,
         ...checkpoints.map(({ green }) => green),
         ...trails.map(({ alpha }) => alpha),
-        dash.progress,
       ]
       for (const tween of animated) tween.update(delta)
 
@@ -429,8 +420,6 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
       }
 
       hud.update(elapsed)
-      const behind = getStretch(dash.progress.value)
-      const stretch = dash.step.map((v) => v * behind)
       scene.draw({
         stage,
         phone,
@@ -445,7 +434,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         },
         treadmills: treadmills.all,
         // Once inside the phone, it is hidden
-        agent: untilLevel > 0 && untilLevel < INTRO.enterDuration / 2 ? undefined : { ...getPlace(), stretch },
+        agent: untilLevel > 0 && untilLevel < INTRO.enterDuration / 2 ? undefined : getPlace(),
         checkpoints: checkpoints.map(({ place: at, green }) => ({ place: at, green: green.value })),
         trails: trails.flatMap(({ alpha }, index) => (alpha.value ? [{ index, alpha: alpha.value }] : [])),
       })
