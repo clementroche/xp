@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>vhs</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #000;
+        color: #fff;
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        touch-action: none;
+        user-select: none;
+      }
+
+      .ready canvas {
+        opacity: 1;
+      }
+
+      .cursor {
+        position: fixed;
+        top: -28px;
+        left: -28px;
+        width: 57px;
+        height: 57px;
+        background:
+          linear-gradient(#fff, #fff) center / 100% 3px no-repeat,
+          linear-gradient(#fff, #fff) center / 3px 100% no-repeat;
+        mix-blend-mode: difference;
+        pointer-events: none;
+        visibility: hidden;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .ready canvas {
+          cursor: none;
+        }
+
+        .ready .cursor.visible {
+          visibility: visible;
+        }
+      }
+
+      /* Both are drawn in the picture, by display.js: these only take the clicks and the keys */
+      .sound {
+        position: fixed;
+        display: grid;
+        justify-items: end;
+        visibility: hidden;
+      }
+
+      .playing .sound {
+        visibility: visible;
+      }
+
+      .sound :focus-visible {
+        outline: 1px solid #fff;
+      }
+
+      button,
+      input,
+      input::-webkit-slider-thumb {
+        height: var(--row);
+        margin: 0;
+        padding: 0;
+        border: 0;
+        appearance: none;
+        background: none;
+        cursor: pointer;
+      }
+
+      button {
+        width: 144px;
+      }
+
+      input {
+        width: calc(var(--bars) * var(--step));
+        touch-action: none;
+      }
+
+      input::-webkit-slider-thumb {
+        width: var(--step);
+      }
+
+      input::-moz-range-thumb {
+        width: var(--step);
+        height: var(--row);
+        border: 0;
+        background: none;
+      }
+
+      h1 {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
+      p {
+        display: none;
+        margin: 0;
+        padding: 24px;
+      }
+
+      .unsupported canvas,
+      .unsupported .sound {
+        display: none;
+      }
+
+      .unsupported p {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Daily XP Television</h1>
+    <canvas></canvas>
+    <div class="sound">
+      <button type="button" aria-pressed="false" aria-label="Sound"></button>
+      <input type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Volume" />
+    </div>
+    <div class="cursor"></div>
+    <p>This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
