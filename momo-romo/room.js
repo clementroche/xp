@@ -114,7 +114,7 @@ export function createRoom(view, bowl) {
     const target = direction * (momo.isGrounded ? SPEED : LEAP)
     momo.speedX += (target - momo.speedX) * ease(momo.isGrounded ? 12 : 4, delta)
     if (momo.isGrounded) {
-      if (!direction && drawing.name !== 'wait') drawing.play('wait')
+      if (!direction && drawing.name !== 'wait' && drawing.name !== 'land') drawing.play('wait')
       if (direction && drawing.name === 'wait') drawing.play('walk')
     }
 
@@ -124,7 +124,7 @@ export function createRoom(view, bowl) {
     momo.y += momo.speedY * delta
 
     // It lands on the first floor that its feet went through
-    const floors = PLATFORMS.filter(({ left, right }) => momo.x > left && momo.x < right).map(({ y }) => y)
+    const floors = PLATFORMS.filter(({ left, right }) => momo.x >= left && momo.x <= right).map(({ y }) => y)
     const floor = [...floors, GROUND].filter((y) => lastY >= y - 0.001 && momo.y <= y).sort((a, b) => b - a)[0]
     if (floor !== undefined) {
       momo.y = floor
@@ -195,15 +195,18 @@ export function createRoom(view, bowl) {
       return Math.abs(romo.x - BOWL.x) < BOWL_REACH || Math.abs(momo.x - BOWL.x) < BOWL_REACH
     },
 
-    // `target` is where Romo goes, `opening` is half the window in half screens
-    update(input, target, opening, delta) {
+    // `target` is where Romo goes, `opening` is half the window in half screens.
+    // Nothing reacts to Romo before the room is in view.
+    update({ input, target, opening, isPlaying }, delta) {
       updateMomo(input, delta)
       updateRomo(target, opening, delta)
       updateCamera(opening, delta)
-      if (isPassing('cat', CAT.x)) scareCat()
-      if (isPassing('plant', PLANT.x)) plant.play('move', 'wait')
-      if (isPassing('mobile', MOBILE.x)) mobile.play('move', 'wait')
-      for (const x of PETALS) if (isPassing(x, x) && petals.name === 'wait') petals.play('fly', 'wait')
+      if (isPlaying) {
+        if (isPassing('cat', CAT.x)) scareCat()
+        if (isPassing('plant', PLANT.x) && plant.name === 'wait') plant.play('move', 'wait')
+        if (isPassing('mobile', MOBILE.x) && mobile.name === 'wait') mobile.play('move', 'wait')
+        for (const x of PETALS) if (isPassing(x, x) && petals.name === 'wait') petals.play('fly', 'wait')
+      }
       this.animate(delta)
     },
 
@@ -213,19 +216,20 @@ export function createRoom(view, bowl) {
       cat.y.update(delta)
     },
 
-    add({ opening, slide, hasCharacters = true }) {
+    add({ opening, slide, presence }) {
       addProps(BACK)
       if (cat.state !== 'gone') addMoving(cat.drawing, { ...CAT, x: cat.x.value, y: cat.y.value })
       addMoving(mobile, MOBILE)
       addProps(MIDDLE)
       bowl.add(view, { ...BOWL, isOnTable: true })
-      if (hasCharacters) {
+      if (presence > 0) {
         view.addPicture(momo.drawing.texture, {
           x: momo.x,
           y: momo.y + MOMO.feet * MOMO.size,
           width: MOMO.size * momo.side,
           height: MOMO.size,
           uv: momo.drawing.uv,
+          opacity: presence,
         })
         view.addPicture(romo.drawing.texture, {
           x: romo.x,
@@ -234,6 +238,7 @@ export function createRoom(view, bowl) {
           width: -ROMO * romo.side,
           height: ROMO,
           uv: romo.drawing.uv,
+          opacity: presence,
         })
       }
       addMoving(plant, PLANT)

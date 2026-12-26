@@ -15,12 +15,11 @@ const EARLY = 0.3 // seconds
 const LATE = 0.2
 const MOVED = [[0, 1], [2], [3]] // the pieces that come closer for each seam
 const PAINT_REACH = 3.2 // how close to the seam the brush has to be, the bowl is 82 wide
+const FINGER_REACH = 22 // same for a finger, in pixels
 
 const FAR = 200 // where the camera is
 const NEAR = 125 // same, to paint
 const SCALE = 1.2
-
-const wait = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000))
 
 // Q, M... are under the same fingers as A, L... on the other keyboard
 async function getKeys() {
@@ -35,7 +34,7 @@ export function createRepair({ view, bowl, sound, element, pointer }) {
   const ring = keyButton.querySelector('.ring')
   const nextKey = find('.next')
   const steps = [...element.querySelectorAll('.steps li')]
-  const countdown = find('.countdown')
+  const numbers = [...element.querySelectorAll('.countdown img')]
 
   const momo = new Animation('momo-power', 8, 8, {
     wait: { first: 52, last: 63, duration: 0.1 },
@@ -71,6 +70,10 @@ export function createRepair({ view, bowl, sound, element, pointer }) {
   let lastPlace
   let end // what to call when Momo or Romo is done
   let onGo
+  let waits = []
+
+  // On the clock of the music, that stops while the page is hidden
+  const wait = (seconds) => new Promise((resolve) => waits.push({ until: sound.time + seconds, resolve }))
 
   const show = (name) => (element.dataset.show = name)
 
@@ -121,10 +124,7 @@ export function createRepair({ view, bowl, sound, element, pointer }) {
     show('countdown')
     let music
     for (const number of [3, 2, 1, 0]) {
-      countdown.querySelector('img').src = `./images/count-${number}.svg`
-      countdown.classList.remove('beat')
-      void countdown.offsetWidth
-      countdown.classList.add('beat')
+      for (const image of numbers) image.classList.toggle('beat', image === numbers[3 - number])
       if (number) sound.play(`count-${number}`)
       if (number === 1) music = await sound.play(`momo-${round + 1}`)
       await wait(number ? 1 : 0.75)
@@ -179,12 +179,18 @@ export function createRepair({ view, bowl, sound, element, pointer }) {
 
   // The brush paints everything it passes, but only from where the gold stopped
   function updatePaint(delta) {
+    // A finger that comes back starts from where it lands
+    if (!pointer.isActive) {
+      lastPlace = undefined
+      return
+    }
     const place = view.getPlace(pointer.x, pointer.y)
+    const pixel = view.getExtent()[1] / (view.getSize()[1] / 2)
+    const reach = pointer.isTouch ? Math.max(PAINT_REACH, FINGER_REACH * pixel) : PAINT_REACH
     const from = lastPlace ?? place
     lastPlace = place
     brush.x += (place[0] - brush.x) * (1 - Math.exp(-20 * delta))
     brush.y += (place[1] - brush.y) * (1 - Math.exp(-20 * delta))
-    if (!pointer.isActive) return
 
     const seam = bowl.getSeam(isPainting)
     const distance = Math.hypot(place[0] - from[0], place[1] - from[1])
@@ -194,7 +200,7 @@ export function createRepair({ view, bowl, sound, element, pointer }) {
       const y = from[1] + ((place[1] - from[1]) * i) / count
       while (bowl.gold[isPainting] < seam.length) {
         const [seamX, seamY] = seam[bowl.gold[isPainting]]
-        if (Math.hypot(seamX * SCALE - x, seamY * SCALE - y) > PAINT_REACH) break
+        if (Math.hypot(seamX * SCALE - x, seamY * SCALE - y) > reach) break
         bowl.gold[isPainting]++
       }
     }
@@ -257,6 +263,9 @@ export function createRepair({ view, bowl, sound, element, pointer }) {
     },
 
     update(delta) {
+      const due = waits.filter(({ until }) => until <= sound.time)
+      waits = waits.filter(({ until }) => until > sound.time)
+      for (const { resolve } of due) resolve()
       for (const tween of tweens) tween.update(delta)
       for (const drawing of [momo, mood, romo]) drawing.update(delta)
       pull.forEach((tween, i) => (bowl.spread[i] = tween.value))

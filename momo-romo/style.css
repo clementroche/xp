@@ -351,13 +351,17 @@ kbd {
 
 .countdown {
   bottom: 12%;
+  display: grid;
+  justify-items: center;
 }
 
 .countdown img {
+  grid-area: 1 / 1;
+  scale: 0;
   height: calc(var(--size) * 0.13);
 }
 
-.countdown.beat img {
+.countdown .beat {
   animation: beat 0.75s both;
 }
 
@@ -525,7 +529,13 @@ kbd {
   translate: 0 4px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-height: 600px) {
+  .open-repair {
+    top: 2vh;
+    transform: scale(0.7);
+    transform-origin: top;
+  }
+
   .repair {
     font-size: 15px;
   }

@@ -157,6 +157,9 @@ export async function createRenderer(images) {
     return {
       camera,
 
+      // In CSS pixels
+      getSize: () => [canvas.clientWidth, canvas.clientHeight],
+
       // Half of what the camera sees at this depth
       getExtent(z = 0) {
         const height = Math.tan(FIELD / 2) * (camera.z - z)
@@ -257,5 +260,5 @@ export async function createRenderer(images) {
     }
   }
 
-  return { createView, sizes }
+  return { createView, sizes, lost: device.lost }
 }
