@@ -6,17 +6,17 @@ const DEPTH_FORMAT = 'depth24plus'
 const SAMPLES = 4
 const FOV = (40 * Math.PI) / 180
 const NEAR = 0.1
-const FAR = 200
+const FAR = 1000
 const STAGES = {
-  intro: { background: [1, 1, 1, 1], glow: 0, dots: { height: -2, spacing: 0.5 } },
-  level: { background: [0, 0, 0, 1], glow: 0.6, dots: { height: 0, spacing: 50 / 942 } },
+  intro: { background: [1, 1, 1, 1], glow: 0, sea: { height: -2, scale: 2, spark: [0.05, 0.6, 0] } },
+  level: { background: [0, 0, 0, 1], glow: 0.6, sea: { height: 0, scale: 1, spark: [0.85, 1, 0.8] } },
 }
 const MAX_PIXEL_RATIO = 2
 const LINE_WIDTH = 1.2 // CSS pixels
 const GLOW_HEIGHT = 270
 const NOISE_EVERY = 5 / 60 // seconds
 const MAX_INSTANCES = 2048
-const DOTS_VERTICES = 100 * 100 * 6
+const SEA_VERTICES = 180 * 180 * 6 // keep in sync with SEA_CELLS in scene.wgsl
 const POST_SIZE = 512
 
 export const TRAILS = 8
@@ -96,7 +96,7 @@ export async function createScene(canvas, level, character) {
   const pointBuffer = createBuffer(new Float32Array(points), GPUBufferUsage.STORAGE)
   const instances = new Float32Array(MAX_INSTANCES * 4)
   const instanceBuffer = createBuffer(instances, GPUBufferUsage.VERTEX)
-  const uniforms = new Float32Array(44)
+  const uniforms = new Float32Array(48)
   const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
   const postUniforms = new Float32Array(4)
   const postUniformBuffer = createBuffer(postUniforms, GPUBufferUsage.UNIFORM)
@@ -166,7 +166,7 @@ export async function createScene(canvas, level, character) {
       fragment: { module: postModule, entryPoint: fragment, targets: [{ format }], constants },
     })
 
-  const [solid, line, trailLine, trailPath, dots, checkpoint, bright, blurX, blurY, final] = await Promise.all([
+  const [solid, line, trailLine, trailPath, sea, checkpoint, bright, blurX, blurY, final] = await Promise.all([
     createPipeline('solidVertex', 'solidFragment', {
       buffers: [
         {
@@ -184,7 +184,7 @@ export async function createScene(canvas, level, character) {
     createPipeline('lineVertex', 'lineFragment'),
     createPipeline('lineVertex', 'trailFragment', { blend: ALPHA }),
     createPipeline('pathVertex', 'pathFragment', { blend: ALPHA }),
-    createPipeline('dotsVertex', 'dotsFragment', { buffers: [], blend: ALPHA }),
+    createPipeline('seaVertex', 'seaFragment', { buffers: [], blend: ALPHA }),
     createPipeline('checkpointVertex', 'checkpointFragment', { blend: ALPHA }),
     createPostPipeline('brightFragment', FORMAT),
     createPostPipeline('blurFragment', FORMAT, { HORIZONTAL: 1 }),
@@ -305,7 +305,11 @@ export async function createScene(canvas, level, character) {
       checkpoints,
       trails: visibleTrails,
     }) {
-      const { background, glow, dots: sheet } = STAGES[stage]
+      const {
+        background,
+        glow,
+        sea: { height: seaHeight, scale, spark },
+      } = STAGES[stage]
       resize()
       updateScreens()
       const { width, height } = targets
@@ -314,7 +318,7 @@ export async function createScene(canvas, level, character) {
       uniforms.set(lookAt(eye, target), 0)
       uniforms.set(perspective(FOV, width / height, NEAR, FAR), 16)
       uniforms.set([...eye, time, width, height, LINE_WIDTH * pixelRatio], 32)
-      uniforms.set([appeared.green, appeared.black, appeared.solid, sheet.height, sheet.spacing], 39)
+      uniforms.set([appeared.green, appeared.black, appeared.solid, seaHeight, scale, ...spark], 39)
       device.queue.writeBuffer(uniformBuffer, 0, uniforms)
 
       if (time - seedTime > NOISE_EVERY) {
@@ -390,8 +394,8 @@ export async function createScene(canvas, level, character) {
       pass.setVertexBuffer(0, instanceBuffer)
       for (const { lines, at } of things) if (lines) drawLines(lines, at.first, at.count)
 
-      pass.setPipeline(dots)
-      pass.draw(DOTS_VERTICES)
+      pass.setPipeline(sea)
+      pass.draw(SEA_VERTICES)
       if (checkpointsAt.count) {
         pass.setPipeline(checkpoint)
         pass.draw(24, checkpointsAt.count, 0, checkpointsAt.first)

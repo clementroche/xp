@@ -9,8 +9,9 @@ struct Uniforms {
   green: f32,
   black: f32,
   solid: f32,
-  dotsHeight: f32,
-  dotsSpacing: f32,
+  seaHeight: f32,
+  seaScale: f32,
+  spark: vec3f, // the colour of what runs through the sea
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -263,12 +264,13 @@ fn pathFragment(in: Path) -> @location(0) vec4f {
   return vec4f(GREEN, 1.0) * mix(0.3, 1.0, edge) * shown * sqrt(in.alpha);
 }
 
-// ---- Dots on the ground, that wave like a sheet
+// ---- The sea: a circuit board without end, that waves like a sheet
 
-const DOTS_SIZE = 50.0;
-const DOTS_CELLS = 100u;
-const DOTS_RADIUS = 0.2;
-const DOTS_HEIGHT = 0.1;
+const SEA_CELLS = 180u;
+const SEA_CELL = 0.5; // near the camera
+const SEA_NEAR = 50.0; // cells on each side, then each one is larger than the last
+const SEA_GROWTH = 1.13;
+const SEA_HEIGHT = 0.1;
 
 fn permute(x: vec4f) -> vec4f {
   let y = (x * 34.0 + 1.0) * x;
@@ -314,36 +316,136 @@ fn snoise(v: vec3f) -> f32 {
   return 42.0 * dot(m * m, vec4f(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
 
-struct Dots {
+// Up to the horizon, 535 away
+fn getSeaOffset(cells: vec2f) -> vec2f {
+  let beyond = max(abs(cells) - SEA_NEAR, vec2f(0.0));
+  let far = (pow(vec2f(SEA_GROWTH), beyond) - 1.0) / (SEA_GROWTH - 1.0);
+  return sign(cells) * (min(abs(cells), vec2f(SEA_NEAR)) + far) * SEA_CELL;
+}
+
+struct Sea {
   @builtin(position) clip: vec4f,
   @location(0) ground: vec2f,
 }
 
 @vertex
-fn dotsVertex(@builtin(vertex_index) index: u32) -> Dots {
+fn seaVertex(@builtin(vertex_index) index: u32) -> Sea {
   const CORNERS = array(vec2u(0, 0), vec2u(1, 0), vec2u(0, 1), vec2u(0, 1), vec2u(1, 0), vec2u(1, 1));
-  let cell = vec2u(index / 6u % DOTS_CELLS, index / 6u / DOTS_CELLS) + CORNERS[index % 6u];
-  let size = DOTS_SIZE / f32(DOTS_CELLS);
+  let cell = vec2u(index / 6u % SEA_CELLS, index / 6u / SEA_CELLS) + CORNERS[index % 6u];
   // It follows the camera, one cell at a time so the waves stay in place
-  let center = floor(uniforms.eye.xz / size) * size;
-  var out: Dots;
-  out.ground = center + vec2f(cell) * size - DOTS_SIZE / 2.0;
-  let wave = snoise(vec3f(out.ground * 0.2, uniforms.time * 0.2)) * DOTS_HEIGHT;
-  out.clip = uniforms.projection * uniforms.view * vec4f(out.ground.x, uniforms.dotsHeight + wave, out.ground.y, 1.0);
+  let center = floor(uniforms.eye.xz / SEA_CELL) * SEA_CELL;
+  let offset = getSeaOffset(vec2f(cell) - f32(SEA_CELLS / 2u));
+  var out: Sea;
+  out.ground = center + offset;
+  // Flat where the cells are too large for waves
+  let calm = 1.0 - smoothstep(15.0, 25.0, max(abs(offset.x), abs(offset.y)));
+  let wave = snoise(vec3f(out.ground * 0.2, uniforms.time * 0.2)) * SEA_HEIGHT * calm;
+  out.clip = uniforms.projection * uniforms.view * vec4f(out.ground.x, uniforms.seaHeight + wave, out.ground.y, 1.0);
   return out;
 }
 
+fn hash2(p: vec2f) -> vec2f {
+  var q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.xx + q.yz) * q.zy);
+}
+
+struct Circuit {
+  distance: f32, // to the closest trace
+  along: f32, // where on that trace
+  trace: f32, // a random number for each trace
+  zone: f32, // and for each zone between them
+}
+
+// The borders of a Voronoi diagram, whose distances are along the axes: they only turn by 45 degrees.
+fn getCircuit(p: vec2f) -> Circuit {
+  let cell = floor(p);
+  var closest = 1e6;
+  var home: vec2f;
+  var homeCell: vec2f;
+  for (var i = 0; i < 9; i++) {
+    let c = cell + vec2f(f32(i % 3), f32(i / 3)) - 1.0;
+    let site = c + 0.15 + 0.7 * hash2(c);
+    let d = abs(p - site);
+    if (max(d.x, d.y) < closest) {
+      closest = max(d.x, d.y);
+      home = site;
+      homeCell = c;
+    }
+  }
+  let homeSlope = getSlope(p - home);
+  var out = Circuit(1e6, 0.0, 0.0, hash2(homeCell + 7.0).x);
+  for (var i = 0; i < 9; i++) {
+    let c = cell + vec2f(f32(i % 3), f32(i / 3)) - 1.0;
+    if (all(c == homeCell)) {
+      continue;
+    }
+    let site = c + 0.15 + 0.7 * hash2(c);
+    let d = abs(p - site);
+    let slope = length(getSlope(p - site) - homeSlope);
+    let distance = (max(d.x, d.y) - closest) / max(slope, 0.01);
+    if (distance >= out.distance) {
+      continue;
+    }
+    // The same way from both sides of the trace
+    let across = (site - home) * getSign(site.x - home.x);
+    out.distance = distance;
+    out.along = dot(p, normalize(vec2f(-across.y, across.x)));
+    out.trace = hash2(c + homeCell).x;
+  }
+  return out;
+}
+
+fn getSlope(d: vec2f) -> vec2f {
+  return select(vec2f(0.0, getSign(d.y)), vec2f(getSign(d.x), 0.0), abs(d.x) > abs(d.y));
+}
+
+// How much of a pixel a trace covers
+fn getTrace(distance: f32, width: f32, pixel: f32) -> f32 {
+  return saturate((width - distance) / pixel + 0.5) * min(2.0 * width / pixel, 1.0);
+}
+
+// A dot of light with a tail, now and then
+fn getSpark(circuit: Circuit, speed: f32, length: f32) -> f32 {
+  let turn = circuit.along * 0.25 + uniforms.time * speed * (0.6 + circuit.trace) + circuit.trace * 17.0;
+  let isOn = step(0.45, hash2(vec2f(floor(turn), circuit.trace * 91.0)).x);
+  let x = fract(turn);
+  return isOn * smoothstep(1.0 - length, 1.0, x) * smoothstep(1.0, 0.985, x);
+}
+
 @fragment
-fn dotsFragment(in: Dots) -> @location(0) vec4f {
-  let diagonal = vec2f(in.ground.x + in.ground.y, in.ground.y - in.ground.x) * sqrt(0.5) / uniforms.dotsSpacing;
-  let distance = length(fract(diagonal) * 2.0 - 1.0);
-  let blur = 2.0 * max(length(dpdx(diagonal)), length(dpdy(diagonal)));
-  let edge = blur * 0.5;
-  let shape = 1.0 - smoothstep(DOTS_RADIUS - edge, DOTS_RADIUS + edge, distance);
-  // Far away they are smaller than a pixel, and only their average is left
-  let average = PI * DOTS_RADIUS * DOTS_RADIUS / 4.0;
-  let alpha = mix(shape, average, smoothstep(0.6, 1.4, blur)) * uniforms.green;
-  return vec4f(GREEN * alpha, alpha);
+fn seaFragment(in: Sea) -> @location(0) vec4f {
+  let p = in.ground / uniforms.seaScale;
+  let pixel = max(length(dpdx(p)), length(dpdy(p)));
+
+  // Wide traces with parallel tracks, whose power comes and goes
+  let large = getCircuit(p / 5.0);
+  let d = large.distance * 5.0;
+  var light = 0.75 * getTrace(d, 0.045, pixel);
+  light += 0.55 * getTrace(abs(d - 0.1), 0.014, pixel);
+  light += 0.45 * getTrace(abs(d - 0.155), 0.014, pixel);
+  light += 0.14 * getTrace(abs(d - 0.24), 0.04, pixel);
+  light += 0.07 * getTrace(abs(d - 0.36), 0.03, pixel);
+  light *= 0.7 + 0.3 * sin(uniforms.time * 0.6 + large.trace * 40.0);
+
+  // Finer networks, brighter in the zones that are awake
+  let awake = smoothstep(0.3, 1.0, 0.5 + 0.5 * sin(uniforms.time * 0.35 + large.zone * 40.0));
+  let medium = getCircuit(p / 1.5 + 31.0);
+  let small = getCircuit(p / 0.5 + 57.0);
+  let mediumTrace = getTrace(medium.distance * 1.5, 0.012, pixel) * (1.0 - smoothstep(0.15, 0.5, pixel));
+  let smallTrace = getTrace(small.distance * 0.5, 0.005, pixel) * (1.0 - smoothstep(0.05, 0.17, pixel));
+  light += (0.2 + 0.5 * awake) * mediumTrace * step(0.25, medium.trace);
+  light += (0.12 + 0.4 * awake) * smallTrace * step(0.2, small.trace);
+  let facet = smoothstep(0.8, 1.0, sin(uniforms.time * 0.5 + medium.zone * 60.0));
+  light += awake * (0.04 + 0.12 * facet);
+
+  var spark = getSpark(large, 0.22, 0.16) * getTrace(d, 0.05, pixel);
+  spark += getSpark(medium, 0.3, 0.12) * mediumTrace;
+  spark += 0.7 * getSpark(small, 0.4, 0.2) * smallTrace;
+
+  let horizon = 1.0 - smoothstep(60.0, 450.0, length(in.ground - uniforms.eye.xz));
+  let shown = horizon * uniforms.green;
+  return mix(vec4f(GREEN, 1.0) * saturate(light) * 0.7, vec4f(uniforms.spark, 1.0), saturate(spark)) * shown;
 }
 
 // ---- Checkpoints, four walls of light
