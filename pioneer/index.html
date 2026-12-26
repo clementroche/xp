@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pioneer</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #4a0002;
+        color: #fff;
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: grab;
+        touch-action: none;
+        transition: opacity 1.2s;
+      }
+
+      .ready canvas {
+        opacity: 1;
+      }
+
+      canvas.engraving {
+        /* The cross of a drawing tool, black with a white outline */
+        cursor:
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' fill='none' stroke-linecap='round'%3E%3Cpath d='M16 7v18M7 16h18' stroke='%23fff' stroke-width='3.5'/%3E%3Cpath d='M16 7v18M7 16h18' stroke='%23000' stroke-width='1.5'/%3E%3C/svg%3E")
+            16 16,
+          crosshair;
+      }
+
+      nav {
+        position: absolute;
+        bottom: 12px;
+        left: 12px;
+        display: flex;
+      }
+
+      #parts {
+        right: 12px;
+        left: auto;
+      }
+
+      #parts button {
+        opacity: 0.6;
+        transition: opacity 0.2s;
+      }
+
+      #parts button:hover,
+      #parts .shown {
+        opacity: 1;
+      }
+
+      #steps,
+      .explaining #tools {
+        display: none;
+      }
+
+      .explaining #steps {
+        display: flex;
+      }
+
+      /* The parts go above the plaque when there is no room next to the tools */
+      @media (max-width: 1000px) {
+        #parts {
+          top: 12px;
+          right: 12px;
+          bottom: auto;
+          left: 12px;
+          flex-wrap: wrap;
+        }
+
+        .explaining #parts {
+          display: none;
+        }
+      }
+
+      .hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
+      button {
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      #unsupported {
+        display: none;
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        margin: 0;
+        padding: 12px 24px;
+      }
+
+      .unsupported nav {
+        display: none;
+      }
+
+      .unsupported #unsupported {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      aria-label="The Pioneer plaque. Draw to engrave it, click a part to explain it."
+    ></canvas>
+    <nav id="tools">
+      <button id="flip">Flip</button>
+      <button id="undo" disabled>Undo</button>
+      <button id="clear" disabled>Clear</button>
+    </nav>
+    <nav id="steps">
+      <button id="close">Plaque</button>
+      <button id="previous">Previous</button>
+      <button id="next">Next</button>
+    </nav>
+    <nav id="parts" aria-label="Explain a part"></nav>
+    <div class="hidden" aria-live="polite"></div>
+    <p id="unsupported">This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
