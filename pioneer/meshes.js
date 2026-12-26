@@ -105,17 +105,47 @@ export const createSolids = () => ({
   }),
 })
 
-// Cuts the silhouette of a figure of the plaque out of a thin sheet, with a rounded edge: the height
-// of the surface solves Poisson's equation inside of the outline, up to the thickness of the sheet.
+// Makes a low relief of a figure of the plaque, like on a medal. The height of the surface solves
+// Poisson's equation inside of the outline, up to a flat top, and dips along the lines that separate
+// the limbs.
 
 const CELL = 2.5 // units of plaque.svg
 const PAD = 8 // cells
 const GAP = 12 // units, the widest one that the drawing leaves in an outline
 const FLATNESS = 0.82
-const THICKNESS = 14 // units, half of the sheet
+const THICKNESS = 21 // units, of the relief
+const CREASE = 5 // units, the width of a line that separates
+const CREASE_HEIGHT = 5 // square of cells
+const SMOOTHING = 4 // passes, against the steps of the cells
 
-// details tells which lines of the drawing stay on it
-export function createFigure(segments, { feet, hand, details }) {
+// The strokes of a drawing, which are where a line ends and another one starts
+function splitStrokes(segments) {
+  const strokes = []
+  let end
+  for (const segment of segments) {
+    const [ax, ay, , bx, by] = segment
+    if (!end || Math.hypot(ax - end[0], ay - end[1]) > 0.5) strokes.push([])
+    strokes.at(-1).push(segment)
+    end = [bx, by]
+  }
+  return strokes
+}
+
+function blur(values, width) {
+  return values.map((_, i) => {
+    let sum = 0
+    for (const row of [-width, 0, width])
+      for (const step of [-1, 0, 1]) sum += values[i + row + step] ?? 0
+    return sum / 9
+  })
+}
+
+// without lists the strokes to leave out, by their order in the drawing. isFace tells where the
+// lines are only drawn, and don't dig the relief.
+export function createFigure(segments, { feet, hand, without, isFace }) {
+  const kept = splitStrokes(segments)
+    .filter((_, i) => !without.includes(i))
+    .flat()
   const xs = segments.flatMap(([ax, , , bx]) => [ax, bx])
   const ys = segments.flatMap(([, ay, , , by]) => [ay, by])
   const left = Math.min(...xs) - PAD * CELL
@@ -127,14 +157,23 @@ export function createFigure(segments, { feet, hand, details }) {
   context.scale(1 / CELL, 1 / CELL)
   context.translate(-left, -top)
   context.lineCap = 'round'
-  context.lineWidth = GAP
-  context.beginPath()
-  for (const [ax, ay, , bx, by] of segments) {
-    context.moveTo(ax, ay)
-    context.lineTo(bx, by)
+  // Gives an opacity, in every fourth value
+  const draw = (lines, lineWidth) => {
+    context.clearRect(left, top, width * CELL, height * CELL)
+    context.lineWidth = lineWidth
+    context.beginPath()
+    for (const [ax, ay, , bx, by] of lines) {
+      context.moveTo(ax, ay)
+      context.lineTo(bx, by)
+    }
+    context.stroke()
+    return context.getImageData(0, 0, width, height).data
   }
-  context.stroke()
-  const ink = context.getImageData(0, 0, width, height).data // its opacity is every fourth value
+  const ink = draw(segments, GAP)
+  const creases = draw(
+    kept.filter(([ax, ay]) => !isFace(ax, ay)),
+    CREASE,
+  )
 
   const isOutside = new Uint8Array(width * height)
   const queue = [0]
@@ -160,9 +199,11 @@ export function createFigure(segments, { feet, hand, details }) {
   // The outline is the middle of these lines
   for (let pass = 0; pass < GAP / 2 / CELL - 0.5; pass++) {
     const previous = isOutside.slice()
+    // Diagonals every other time, to go as far in all directions
+    const neighbours = [-1, 1, -width, width]
+    if (pass % 2) neighbours.push(-width - 1, -width + 1, width - 1, width + 1)
     for (let i = width + 1; i < previous.length - width - 1; i++)
-      if (previous[i - 1] || previous[i + 1] || previous[i - width] || previous[i + width])
-        isOutside[i] = 1
+      if (neighbours.some((step) => previous[i + step])) isOutside[i] = 1
   }
 
   // Over-relaxation converges in a few dozen passes
@@ -175,22 +216,16 @@ export function createFigure(segments, { feet, hand, details }) {
         const goal =
           (inflated[i - 1] + inflated[i + 1] + inflated[i - width] + inflated[i + width] + 2) / 4
         inflated[i] += (goal - inflated[i]) * 1.92
+        if (creases[i * 4 + 3] > 127) inflated[i] = Math.min(inflated[i], CREASE_HEIGHT)
       }
-  const heights = inflated.map((v) => {
+  let heights = inflated.map((v) => {
     const round = Math.sqrt(Math.max(v, 0)) * CELL * FLATNESS
     return THICKNESS * Math.tanh(round / THICKNESS)
   })
   // Blurred, for its middle to be a smoother edge than the cells
   let inside = Float32Array.from(isOutside, (v) => 1 - v)
-  for (let pass = 0; pass < 2; pass++) {
-    const previous = inside
-    inside = previous.map((_, i) => {
-      let sum = 0
-      for (const row of [-width, 0, width])
-        for (const step of [-1, 0, 1]) sum += previous[i + row + step] ?? 0
-      return sum / 9
-    })
-  }
+  for (let pass = 0; pass < SMOOTHING; pass++) inside = blur(inside, width)
+  for (let pass = 0; pass < SMOOTHING; pass++) heights = blur(heights, width)
 
   const at = (values, x, y) =>
     values[Math.min(Math.max(y, 0), height - 1) * width + Math.min(Math.max(x, 0), width - 1)]
@@ -227,7 +262,6 @@ export function createFigure(segments, { feet, hand, details }) {
       (at(heights, i, j + 1) * (1 - u) + at(heights, i + 1, j + 1) * u) * v
     )
   }
-  const kept = segments.filter(([ax, ay]) => details(ax, ay))
   const lines = kept.map(([ax, ay, , bx, by]) =>
     [
       [ax, ay],

@@ -216,11 +216,21 @@ fn encode(color: vec3f, alpha: f32) -> vec4f {
   return vec4f(color * 0.5, alpha);
 }
 
+struct Solid {
+  @location(0) color: vec4f,
+  @builtin(sample_mask) mask: u32, // smooths the outline of the figures
+}
+
 @fragment
-fn solidFragment(in: SolidVaryings) -> @location(0) vec4f {
-  if (in.inside < 0.5) {
+fn solidFragment(in: SolidVaryings) -> Solid {
+  let cover = saturate((in.inside - 0.5) / max(fwidth(in.inside), 1e-4) + 0.5);
+  if (cover == 0) {
     discard;
   }
+  return Solid(shade(in), (1u << u32(round(cover * 4))) - 1);
+}
+
+fn shade(in: SolidVaryings) -> vec4f {
   let ray = normalize(in.world - getEye());
   var n = normalize(in.normal);
   n = select(n, -n, dot(n, ray) > 0);
