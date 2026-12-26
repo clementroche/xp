@@ -1,0 +1,1340 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>reset</title>
+    <style>
+      @font-face {
+        font-family: 'Cindie B';
+        src: url('./assets/fonts/CindieMono-B.woff2') format('woff2');
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'Cindie C';
+        src: url('./assets/fonts/CindieMono-C.woff2') format('woff2');
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'Cindie D';
+        src: url('./assets/fonts/CindieMono-D.woff2') format('woff2');
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'Cindie E';
+        src: url('./assets/fonts/CindieMono-E.woff2') format('woff2');
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'Violet';
+        src: url('./assets/fonts/VioletSans-Regular.woff2') format('woff2');
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'Orbitron';
+        src: url('./assets/fonts/Orbitron-Bold.woff2') format('woff2');
+        font-display: swap;
+      }
+
+      :root {
+        --green: #2ff000;
+        --black: #161616;
+        --grey: #1f1f1f;
+        --grey-light: #979797;
+        --grey-lighten: #d8d8d8;
+        --snapchat: #fffc00;
+        --facebook: #587cd3;
+        --instagram: #e1306c;
+        --twitter: #00acee;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #000;
+        color: #fff;
+        font:
+          16px/1.4 Violet,
+          system-ui,
+          sans-serif;
+      }
+
+      p,
+      ul,
+      ol,
+      dl,
+      dd,
+      h2 {
+        margin: 0;
+        padding: 0;
+        font-weight: normal;
+        list-style: none;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      button {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+
+      body:not(.ready) > :not(.unsupported-message) {
+        visibility: hidden;
+      }
+
+      .unsupported-message {
+        display: none;
+        padding: 24px;
+      }
+
+      .unsupported > * {
+        display: none !important;
+      }
+
+      .unsupported > .unsupported-message {
+        display: block !important;
+      }
+
+      /* Header */
+
+      header {
+        position: fixed;
+        inset: 0 0 auto;
+        display: flex;
+        justify-content: space-between;
+        height: 44px;
+        border: 1px solid var(--grey-light);
+        background: var(--black);
+        color: var(--green);
+        user-select: none;
+      }
+
+      header > div {
+        display: flex;
+        align-items: center;
+      }
+
+      .status {
+        justify-content: space-between;
+        width: 265px;
+        padding: 0 30px;
+        border-right: 1px solid var(--grey-light);
+        fill: #7f7f7f;
+      }
+
+      .status .logo {
+        fill: var(--grey-lighten);
+      }
+
+      .timer {
+        justify-content: center;
+        width: 220px;
+        border: solid var(--grey-light);
+        border-width: 0 1px;
+        font: 11px 'Cindie E';
+      }
+
+      .penalty {
+        justify-content: center;
+        align-self: stretch;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        width: 150px;
+        border: solid var(--grey-light);
+        border-width: 0 1px;
+        color: transparent;
+        font: 8px 'Cindie B';
+      }
+
+      .penalty.active {
+        background: var(--green);
+        color: var(--black);
+      }
+
+      .penalty span {
+        font: 11px 'Cindie E';
+      }
+
+      .clock {
+        padding: 0 30px;
+        font: 9px 'Cindie C';
+        white-space: nowrap;
+      }
+
+      /* Captions */
+
+      .caption {
+        position: fixed;
+        inset: auto 0 0;
+        padding: 32px 24px;
+        background: rgb(40 40 40 / 0.8);
+        text-align: center;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition:
+          opacity 0.4s,
+          visibility 0.4s;
+      }
+
+      .ready .caption.visible {
+        opacity: 1;
+        visibility: visible;
+      }
+
+      .caption em {
+        color: var(--green);
+        font-style: normal;
+      }
+
+      .caption p + p {
+        margin-top: 16px;
+      }
+
+      .keys {
+        display: grid;
+        grid-template-columns: repeat(3, 36px);
+        gap: 4px;
+        justify-content: center;
+        margin-top: 20px;
+        color: var(--green);
+        font-size: 10px;
+        line-height: 32px;
+      }
+
+      .keys span {
+        height: 36px;
+        border: 2px solid;
+        border-radius: 3px;
+      }
+
+      .keys span:first-child {
+        grid-column: 2;
+      }
+
+      .keys span:nth-child(2) {
+        grid-column: 1;
+      }
+
+      .touch {
+        display: none;
+      }
+
+      @media (hover: none) {
+        .touch {
+          display: block;
+        }
+
+        .keyboard {
+          display: none;
+        }
+      }
+
+      /* Notifications */
+
+      .notifications {
+        position: fixed;
+        top: 65px;
+        right: 10px;
+        width: max(15vw, 210px);
+        pointer-events: none;
+      }
+
+      .notification {
+        margin-top: 5px;
+        padding: 10px 15px;
+        border: 1px solid var(--grey-light);
+        background: linear-gradient(var(--color), var(--color)) 0 0 / 2px 100% no-repeat var(--black);
+        font-size: 12px;
+        line-height: 1.15;
+        animation: arrive 0.8s;
+      }
+
+      .notification.leaving {
+        transform: translateX(calc(100% + 10px));
+        transition: transform 0.5s;
+      }
+
+      @keyframes arrive {
+        from {
+          transform: translateX(calc(100% + 10px));
+        }
+      }
+
+      .notification-top {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 8px;
+        color: var(--color);
+        font: 11px Orbitron;
+        text-transform: uppercase;
+      }
+
+      .notification img {
+        display: block;
+        width: 100%;
+        margin-top: 10px;
+      }
+
+      /* Volume and full screen */
+
+      .controls {
+        position: fixed;
+        right: 28px;
+        bottom: 28px;
+        display: flex;
+        gap: 24px;
+        /* The walls behind are green too */
+        padding: 12px;
+        background: rgb(0 0 0 / 0.6);
+      }
+
+      .volume {
+        position: relative;
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 22px;
+      }
+
+      .volume span {
+        width: 4px;
+        height: calc(var(--i) / 6 * 100%);
+        background: #444;
+      }
+
+      .volume .filled {
+        background: var(--green);
+      }
+
+      .volume input {
+        position: absolute;
+        inset: -8px;
+        width: calc(100% + 16px);
+        height: calc(100% + 16px);
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      .volume:focus-within:has(:focus-visible) {
+        outline: 1px solid var(--green);
+        outline-offset: 8px;
+      }
+
+      .fullscreen {
+        --corner: linear-gradient(var(--green), var(--green)) no-repeat;
+        width: 32px;
+        height: 22px;
+        background:
+          var(--corner) 0 0 / 8px 2px,
+          var(--corner) 0 0 / 2px 6px,
+          var(--corner) 100% 0 / 8px 2px,
+          var(--corner) 100% 0 / 2px 6px,
+          var(--corner) 0 100% / 8px 2px,
+          var(--corner) 0 100% / 2px 6px,
+          var(--corner) 100% 100% / 8px 2px,
+          var(--corner) 100% 100% / 2px 6px;
+      }
+
+      /* Briefing */
+
+      .briefing,
+      .ad {
+        position: fixed;
+        inset: 44px 0 0;
+        width: 100%;
+        max-width: none;
+        height: calc(100% - 44px);
+        max-height: none;
+        margin: 0;
+        overflow-y: auto;
+      }
+
+      .briefing {
+        background: var(--black);
+        line-height: 1.35;
+      }
+
+      .briefing-inner {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: clamp(14px, 3.5vh, 36px);
+        width: min(660px, 100%);
+        min-height: 100%;
+        margin: auto;
+        padding: 24px 24px 32px;
+      }
+
+      .briefing h2 {
+        display: grid;
+        gap: 10px;
+        margin-bottom: clamp(0px, 2vh, 24px);
+        color: var(--green);
+        fill: currentColor;
+      }
+
+      .briefing h2 div {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .briefing h2 svg {
+        height: clamp(30px, 6vh, 56px);
+      }
+
+      .briefing h2 .erase {
+        height: clamp(22px, 4.4vh, 40px);
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+      }
+
+      .briefing em {
+        color: var(--green);
+        font-style: normal;
+      }
+
+      .briefing .later {
+        color: #757575;
+      }
+
+      .actions {
+        width: min(360px, 100%);
+      }
+
+      .skip {
+        margin-top: 8px;
+        padding: 8px 0;
+        color: var(--grey-light);
+        font-size: 13px;
+        text-decoration: underline;
+      }
+
+      .skip:hover {
+        color: #fff;
+      }
+
+      /* Ad */
+
+      .ad {
+        background: rgb(0 0 0 / 0.85);
+      }
+
+      .ad:not([open]) {
+        display: none;
+      }
+
+      .ad [data-view] {
+        position: absolute;
+        inset: 0;
+        width: min(400px, 100% - 32px);
+        height: fit-content;
+        margin: auto;
+      }
+
+      .ad-offer {
+        padding: 32px;
+        border: 1px solid var(--grey-light);
+        background: var(--grey);
+      }
+
+      .ad-offer h2 {
+        margin-bottom: 20px;
+        color: var(--green);
+        font: 18px/1.4 'Cindie E';
+        text-transform: uppercase;
+      }
+
+      .ad-offer .button {
+        margin-top: 24px;
+      }
+
+      .ad-offer .skip {
+        width: 100%;
+        color: #757575;
+        font-size: 11px;
+      }
+
+      .ad-playable {
+        --yellow: #ffd21f;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px;
+        overflow: hidden;
+        border: 4px solid var(--yellow);
+        border-radius: 20px;
+        background: radial-gradient(circle at 50% 30%, #a43bff, #4a10b8);
+        font-family: system-ui, sans-serif;
+        text-align: center;
+      }
+
+      .ad-countdown {
+        align-self: center;
+        padding: 3px 12px;
+        border-radius: 99px;
+        background: rgb(0 0 0 / 0.45);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ad-title {
+        display: grid;
+        place-items: center;
+        min-height: 2.2em;
+        color: var(--yellow);
+        font-size: 25px;
+        font-weight: 900;
+        line-height: 1.1;
+        text-shadow: 0 3px 0 #2a0670;
+      }
+
+      .ad-playable canvas {
+        width: auto;
+        max-width: 100%;
+        height: min(300px, 100vh - 330px);
+        min-height: 150px;
+        margin: 0 auto;
+        aspect-ratio: 320 / 300;
+        border-radius: 12px;
+        cursor: pointer;
+      }
+
+      .ad-app {
+        display: grid;
+        grid-template-columns: 44px 1fr auto;
+        align-items: center;
+        gap: 10px;
+        font-size: 11px;
+        line-height: 1.3;
+        text-align: left;
+      }
+
+      .ad-app b {
+        font-size: 15px;
+      }
+
+      .ad-icon {
+        display: grid;
+        place-items: center;
+        height: 44px;
+        border-radius: 11px;
+        background: var(--yellow);
+        font-size: 26px;
+      }
+
+      .ad-install {
+        padding: 12px 18px;
+        border-radius: 99px;
+        background: #1fd655;
+        box-shadow: 0 4px 0 #0b7a2b;
+        color: #fff;
+        font-size: 16px;
+        font-weight: 900;
+        animation: pulse 0.6s infinite alternate;
+      }
+
+      @keyframes pulse {
+        to {
+          transform: scale(1.08);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .ad-install {
+          animation: none;
+        }
+      }
+
+      .ad-close {
+        position: absolute;
+        z-index: 1;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: rgb(255 255 255 / 0.25);
+        font-size: 13px;
+        line-height: 24px;
+        transition: inset 0.15s;
+      }
+
+      .ad-close[data-corner='0'] {
+        inset: 12px 12px auto auto;
+      }
+
+      .ad-close[data-corner='1'] {
+        inset: 12px auto auto 12px;
+      }
+
+      .ad-close[data-corner='2'] {
+        inset: calc(100% - 100px) auto auto 12px;
+      }
+
+      .ad-close[data-corner='3'] {
+        inset: calc(100% - 100px) 12px auto auto;
+      }
+
+      .ad-cover {
+        position: absolute;
+        z-index: 2;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 24px;
+      }
+
+      .ad-reward {
+        background: rgb(42 6 112 / 0.94);
+      }
+
+      .ad-reward .ad-install {
+        padding: 18px 32px;
+        font-size: 22px;
+      }
+
+      .ad-reward .ad-title {
+        min-height: 0;
+      }
+
+      .ad-reward label {
+        display: flex;
+        gap: 8px;
+        font-size: 11px;
+      }
+
+      .ad-finish {
+        padding: 8px;
+        color: #a98be8;
+        font-size: 11px;
+        text-decoration: underline;
+      }
+
+      .ad-store {
+        background: #fff;
+        color: #222;
+      }
+
+      .ad-progress {
+        width: 80%;
+        height: 8px;
+        overflow: hidden;
+        border-radius: 8px;
+        background: #ddd;
+      }
+
+      .ad-progress::after {
+        content: '';
+        display: block;
+        width: 99%;
+        height: 100%;
+        background: #1fd655;
+        animation: install 2s ease-out;
+      }
+
+      @keyframes install {
+        from {
+          width: 0;
+        }
+      }
+
+      /* Terminal and mission report */
+
+      dialog {
+        padding: 0;
+        border: 0;
+        outline: none;
+        color: #fff;
+      }
+
+      .button {
+        display: flex;
+        justify-content: space-between;
+        width: 100%;
+        padding: 12px 24px;
+        border: 1px solid var(--green);
+        background: var(--green);
+        color: var(--black);
+        font: 11px/14px 'Cindie D';
+        text-align: left;
+        text-transform: uppercase;
+        transition: padding 0.3s;
+      }
+
+      .button + .button {
+        margin-top: 8px;
+      }
+
+      .button.dark {
+        background: var(--black);
+        color: var(--green);
+      }
+
+      .button:hover {
+        padding-left: 32px;
+      }
+
+      .arrow {
+        fill: currentColor;
+      }
+
+      .terminal {
+        position: fixed;
+        inset: 44px auto 0 64px;
+        width: min(65vh, 100vw - 104px);
+        min-width: 340px;
+        height: calc(100% - 44px);
+        margin: 0;
+        overflow: visible;
+        background: var(--grey);
+      }
+
+      .terminal-inner {
+        height: 100%;
+        padding: clamp(24px, 6vh, 64px) clamp(24px, 6vh, 64px);
+        overflow-y: auto;
+        outline: none;
+      }
+
+      .terminal h2 {
+        margin-bottom: 40px;
+        color: var(--green);
+        font: 18px 'Cindie E';
+        text-transform: uppercase;
+      }
+
+      .block {
+        position: relative;
+        margin-bottom: 40px;
+        padding: 16px 24px;
+        background: var(--black);
+        font-size: 14px;
+        line-height: 22px;
+      }
+
+      .info {
+        border-bottom: 3px solid;
+        border-image: repeating-linear-gradient(115deg, var(--green) 0 1px, transparent 1px 8px) 3;
+      }
+
+      .info::before {
+        content: 'i';
+        position: absolute;
+        top: calc(50% - 8px);
+        left: -8px;
+        width: 16px;
+        height: 16px;
+        border: 1.5px solid;
+        border-radius: 50%;
+        background: var(--black);
+        color: var(--green);
+        font: bold 10px/13px monospace;
+        text-align: center;
+      }
+
+      /* A line with a cross at both ends, above and below */
+      .cross::before,
+      .cross::after {
+        --line: linear-gradient(var(--green), var(--green)) no-repeat;
+        content: '';
+        position: absolute;
+        left: -14px;
+        width: calc(100% + 28px);
+        height: 8px;
+        background:
+          var(--line) 0 50% / 8px 1px,
+          var(--line) 4px 0 / 1px 8px,
+          var(--line) 100% 50% / 8px 1px,
+          var(--line) calc(100% - 4px) 0 / 1px 8px;
+        pointer-events: none;
+      }
+
+      .cross::before {
+        top: -10px;
+      }
+
+      .cross::after {
+        bottom: -10px;
+      }
+
+      .terminal label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 12px;
+        line-height: 16px;
+        cursor: pointer;
+      }
+
+      .terminal [type='checkbox'] {
+        flex: none;
+        width: 12px;
+        height: 12px;
+        margin: 0;
+        border-radius: 2px;
+        appearance: none;
+        background: var(--grey-lighten);
+        cursor: pointer;
+      }
+
+      .terminal [type='checkbox']:checked {
+        background: var(--green)
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M2.944 3.733l-1.766-1.7L0 3.165 2.944 6l.884-.85L8 1.134 6.822 0z'/%3E%3C/svg%3E")
+          center no-repeat;
+      }
+
+      .interests {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+        gap: 12px 8px;
+      }
+
+      .error {
+        margin: 16px -24px -16px;
+        padding: 6px 24px;
+        border: 1px solid;
+        color: var(--green);
+        font-size: 11px;
+        line-height: 16px;
+      }
+
+      .small {
+        margin-top: 8px;
+        font-size: 11px;
+      }
+
+      .small button,
+      .small u {
+        cursor: pointer;
+      }
+
+      .slider {
+        --value: 0;
+        position: relative;
+        height: 48px;
+        background:
+          radial-gradient(circle, var(--green) 1px, transparent 1.5px) 0 50% / 5px 5px repeat-x content-box,
+          radial-gradient(circle, var(--grey-light) 1px, transparent 1.5px) 0 50% / 5px 5px repeat-x;
+        /* The line behind the letter is green */
+        padding-right: calc((1 - var(--value)) * 100%);
+      }
+
+      .slider::after {
+        content: '';
+        position: absolute;
+        right: 0;
+        width: 48px;
+        height: 48px;
+        border: 1px solid var(--green);
+        border-radius: 50%;
+        background: var(--black);
+      }
+
+      .slider button {
+        position: absolute;
+        z-index: 1;
+        top: 4px;
+        left: calc(var(--value) * (100% - 44px));
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: var(--grey-lighten);
+        color: var(--black);
+        font: 10px 'Cindie C';
+        cursor: grab;
+        touch-action: none;
+      }
+
+      .slider button:focus-visible {
+        outline: 2px solid var(--green);
+        outline-offset: 2px;
+      }
+
+      .slider.done button {
+        background: var(--green);
+      }
+
+      .success {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        min-height: 120px;
+        fill: var(--green);
+      }
+
+      .success svg {
+        flex: none;
+      }
+
+      .steps {
+        position: absolute;
+        right: -40px;
+        bottom: 0;
+        font: 8px 'Cindie E';
+      }
+
+      .steps li {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        margin-bottom: 5px;
+        background: var(--black);
+        color: #555;
+      }
+
+      .steps .active {
+        background: linear-gradient(var(--green), var(--green)) 0 0 / 2px 100% no-repeat var(--grey);
+        color: var(--green);
+      }
+
+      .report {
+        position: fixed;
+        inset: 44px 0 0;
+        width: min(480px, 100% - 40px);
+        margin: auto;
+        overflow: visible;
+        border: 1px solid var(--grey-light);
+        padding-bottom: 24px;
+        background: var(--grey);
+        color: var(--grey-light);
+      }
+
+      .report h2 {
+        padding: 25px 32px;
+        background: var(--green);
+        color: var(--black);
+        font: 20px 'Cindie C';
+        text-align: center;
+        text-transform: uppercase;
+      }
+
+      .report-head,
+      .report-body,
+      .report dl {
+        padding: 25px 32px;
+        border-top: 1px solid var(--grey-light);
+      }
+
+      .report-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 14px;
+        line-height: 17px;
+      }
+
+      .report-head p:last-child {
+        text-align: right;
+      }
+
+      .report-body {
+        color: var(--grey-lighten);
+      }
+
+      .report-body p + p {
+        margin-top: 16px;
+      }
+
+      .report i {
+        color: var(--green);
+      }
+
+      .report dl div {
+        display: flex;
+        align-items: baseline;
+        gap: 4px;
+      }
+
+      .report dl div::before {
+        content: '';
+        flex: 1;
+        order: 1;
+        border-bottom: 1px dashed;
+      }
+
+      .report dd {
+        order: 2;
+        color: var(--grey-lighten);
+      }
+
+      .report .button {
+        position: relative;
+        left: -10px;
+        width: calc(100% + 20px);
+      }
+
+      @media (max-height: 640px) {
+        .report {
+          padding-bottom: 12px;
+        }
+
+        .report h2,
+        .report-head,
+        .report-body,
+        .report dl {
+          padding: 10px 32px;
+        }
+
+        .report-body p + p {
+          margin-top: 8px;
+        }
+      }
+
+      @media (max-width: 700px) {
+        .status {
+          width: auto;
+          padding: 0 16px;
+        }
+
+        .status svg:not(.logo) {
+          display: none;
+        }
+
+        .timer {
+          flex: 1;
+          width: auto;
+          border-left: 0;
+          font-size: 9px;
+        }
+
+        .penalty {
+          width: 64px;
+          overflow: hidden;
+          white-space: nowrap;
+          border-left: 0;
+        }
+
+        .clock {
+          padding: 0 12px;
+        }
+
+        .controls {
+          right: 8px;
+          bottom: 8px;
+        }
+
+        .terminal {
+          left: 0;
+          width: calc(100% - 40px);
+          min-width: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg hidden>
+      <path
+        id="arrow"
+        d="M16 6L9.683 0 8.21 1.416l3.795 3.624H0v1.92H12.005L8.21 10.584 9.683 12z"
+      />
+      <path
+        id="logo"
+        d="M3.18 12c.12 0 .18-.06.18-.18V7.2h16.98l1.98 4.656c.04.096.112.144.216.144h2.232c.104 0 .156-.04.156-.12l-.024-.096-2.088-4.872a3.548 3.548 0 001.584-1.314c.4-.596.6-1.262.6-1.998 0-.656-.162-1.258-.486-1.806A3.66 3.66 0 0023.202.486 3.484 3.484 0 0021.396 0H1.14C1.02 0 .96.06.96.18v11.64c0 .12.06.18.18.18h2.04zm18.096-6.876H3.36V2.088h17.916c.384 0 .7.152.948.456.248.304.372.656.372 1.056 0 .256-.056.502-.168.738a1.458 1.458 0 01-.468.57c-.2.144-.428.216-.684.216zM34.836 12c.12 0 .18-.06.18-.18V9.948c0-.12-.06-.18-.18-.18H28.32V7.032h6.516c.12 0 .18-.06.18-.18V4.98c0-.12-.06-.18-.18-.18H28.32V2.232h6.516c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18H26.1c-.12 0-.18.06-.18.18v11.64c0 .12.06.18.18.18h8.736zm9.564 0c.696 0 1.318-.174 1.866-.522a3.588 3.588 0 001.272-1.374 3.8 3.8 0 00.45-1.8 3.22 3.22 0 00-.474-1.68 3.579 3.579 0 00-1.302-1.272 3.55 3.55 0 00-1.812-.48h-4.8c-.36 0-.642-.13-.846-.39a1.443 1.443 0 01-.306-.918c0-.336.106-.642.318-.918.212-.276.49-.414.834-.414h4.8c.32 0 .58.11.78.33.2.22.336.506.408.858.016.12.076.18.18.18h2.052c.12 0 .18-.06.18-.18a3.578 3.578 0 00-.558-1.728A3.687 3.687 0 0046.146.456 3.458 3.458 0 0044.4 0h-4.8a3.34 3.34 0 00-1.8.516 3.793 3.793 0 00-1.308 1.356c-.32.56-.48 1.148-.48 1.764 0 .608.162 1.178.486 1.71a3.66 3.66 0 001.314 1.278c.552.32 1.148.48 1.788.48h4.8c.344 0 .634.136.87.408.236.272.354.588.354.948 0 .344-.118.648-.354.912a1.122 1.122 0 01-.87.396h-4.8c-.36 0-.644-.116-.852-.348a1.315 1.315 0 01-.336-.84c-.008-.12-.072-.18-.192-.18h-2.04c-.12 0-.18.06-.18.18.04.64.218 1.22.534 1.74.316.52.74.93 1.272 1.23.532.3 1.13.45 1.794.45h4.8zm28.26 0c.12 0 .18-.06.18-.18v-1.716c0-.12-.06-.18-.18-.18h-21V7.032h21c.12 0 .18-.06.18-.18V5.136c0-.12-.06-.18-.18-.18h-21v-2.88h21c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18H49.44c-.12 0-.18.06-.18.18v11.64c0 .12.06.18.18.18h23.22zm6.06 0c.12 0 .18-.06.18-.18V2.316h2.64c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18h-7.68c-.12 0-.18.06-.18.18v1.956c0 .12.06.18.18.18h2.64v9.504c0 .12.06.18.18.18h2.04z"
+      />
+    </svg>
+    <canvas></canvas>
+
+    <header>
+      <div class="status">
+        <svg width="18" height="13" viewBox="0 0 18 13">
+          <path d="M3 9.153V13H0V9.153h3zm5-3.076V13H5V6.077h3zM13 3v10h-3V3h3zm5-3v13h-3V0h3z" />
+        </svg>
+        <svg class="logo" role="img" aria-label="Reset" width="82" height="12" viewBox="0 0 82 12">
+          <use href="#logo" />
+        </svg>
+        <svg width="32" height="13" viewBox="0 0 32 13">
+          <path d="M30 0v3h1.999v7H30v3H0V0h30zm-2 2H2v9h26V2zM15 4v5H4V4h11z" />
+        </svg>
+        <svg width="20" height="16" viewBox="0 0 20 16">
+          <path d="M9.812 13.334a1.11 1.11 0 110 2.22 1.11 1.11 0 010-2.22zm0-4.445c1.157 0 2.242.301 3.19.82l.255.147-1.645 1.645a4.394 4.394 0 00-1.8-.39c-.55 0-1.075.105-1.56.291l-.24.1-1.646-1.646a6.634 6.634 0 013.445-.967zm0-4.445c2.368 0 4.556.75 6.358 2.013l.281.204-1.588 1.59a8.84 8.84 0 00-5.05-1.584 8.83 8.83 0 00-4.78 1.401l-.272.182-1.589-1.589a11.049 11.049 0 016.64-2.217zm0-4.444c3.584 0 6.882 1.215 9.511 3.25l.3.239-1.59 1.591a13.254 13.254 0 00-16.157-.22l-.286.22L0 3.489A15.49 15.49 0 019.812 0z" />
+        </svg>
+      </div>
+      <div class="timer">00:00:000</div>
+      <div>
+        <div class="penalty">+ <span>10</span> min</div>
+        <div class="clock"></div>
+      </div>
+    </header>
+
+    <div class="caption" data-name="controls">
+      <div class="keyboard">
+        <p>Use the arrow keys to move!</p>
+        <div class="keys"><span>▲</span><span>◀</span><span>▼</span><span>▶</span></div>
+      </div>
+      <p class="touch">Swipe to move, or tap to go forward!</p>
+    </div>
+    <div class="caption" data-name="story">
+      <p>
+        This must be where they make the content that fills our feeds…<br />
+        They never stop, so that we <em>scroll forever</em>.
+      </p>
+      <p>
+        Don't fall for it, Agent X!<br />
+        <em>Don't let these posts distract you from your mission!</em>
+      </p>
+    </div>
+
+    <ul class="notifications"></ul>
+
+    <dialog class="briefing" aria-label="Briefing">
+      <div class="briefing-inner">
+        <h2 role="img" aria-label="Reset">
+          <div>
+            <svg viewBox="0 0 35.1 12"><use href="#logo" /></svg>
+            <svg class="erase" viewBox="0 0 34 24"><path d="M12 1.5H32.5V22.5H12L1.5 12zM16.5 7l10 10m0-10l-10 10" /></svg>
+          </div>
+          <svg viewBox="35.9 0 46.1 12"><use href="#logo" /></svg>
+        </h2>
+        <p>
+          Welcome! It's a pleasure to see you again, Agent X.<br />
+          But this is serious, and we need you.
+        </p>
+        <p>
+          Your mission is simple:<br />
+          <em>jam the infernal, addictive and time-consuming machine that is the smartphone.</em>
+        </p>
+        <p>
+          With our cutting-edge technology, we'll slip you into the heart of this machine, where you
+          can act from the inside.
+        </p>
+        <div>
+          <p>But be quick, time flies inside a smartphone. Once you're in, you must:</p>
+          <ul>
+            <li>- stop the infinite scroll,</li>
+            <li class="later">- silence the notifications,</li>
+            <li class="later">- and unmask the sponsored posts.</li>
+          </ul>
+        </div>
+        <div class="actions">
+          <button class="button" type="button" data-action="start">Start <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+          <button class="skip" type="button" data-action="skip">Skip the intro</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="ad" aria-label="Advertisement">
+      <div class="ad-offer" data-view="offer">
+        <h2>You got distracted 3 times</h2>
+        <p>Watch a short ad to continue from your last checkpoint. It's free, it only costs you time!</p>
+        <button class="button" type="button" data-action="watch">Watch the ad <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+        <button class="skip" type="button" data-action="refuse">
+          No thanks, I'd rather lose everything and start from the beginning
+        </button>
+      </div>
+
+      <div class="ad-playable" data-view="ad" hidden>
+        <p class="ad-countdown"></p>
+        <button class="ad-close" type="button" data-action="install" aria-label="Close" data-corner="0">✕</button>
+        <p class="ad-title" aria-live="polite"></p>
+        <canvas></canvas>
+        <div class="ad-app">
+          <span class="ad-icon">🤳</span>
+          <p><b>Pin Panic: Feed Saga</b><br />★★★★★ 5.0 (1 review, ours)</p>
+          <button class="ad-install" type="button" data-action="install">INSTALL</button>
+        </div>
+
+        <div class="ad-cover ad-reward" hidden>
+          <p class="ad-title">CONGRATULATIONS!</p>
+          <p>You won: 1 × permission to keep playing</p>
+          <button class="ad-install" type="button" data-action="install">CONTINUE*</button>
+          <label><input type="checkbox" checked />Send me 300 notifications a day</label>
+          <button class="ad-finish" type="button" data-action="finish">*installs the game. Continue without it</button>
+        </div>
+
+        <div class="ad-cover ad-store" hidden>
+          <span class="ad-icon" style="width: 44px">🤳</span>
+          <b>Thanks for your interest!</b>
+          <p>Installing Pin Panic: Feed Saga…</p>
+          <div class="ad-progress"></div>
+          <p>Error 99: this game doesn't exist</p>
+        </div>
+      </div>
+    </dialog>
+
+    <div class="controls">
+      <div class="volume">
+        <span style="--i: 1"></span>
+        <span style="--i: 2"></span>
+        <span style="--i: 3"></span>
+        <span style="--i: 4"></span>
+        <span style="--i: 5"></span>
+        <span style="--i: 6"></span>
+        <input type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Volume" />
+      </div>
+      <button class="fullscreen" type="button" aria-label="Full screen"></button>
+    </div>
+
+    <dialog class="terminal" aria-label="Feed terminal">
+      <div class="terminal-inner">
+        <h2>Feed terminal</h2>
+
+        <div class="page">
+          <p class="block info">
+            This terminal regulates the feeds of your social networks. Sort them out, and only keep
+            what matters…
+          </p>
+          <div class="block cross">
+            <label><input type="checkbox" name="refuse" checked />I do not accept the Terms and Conditions</label>
+            <p class="error" hidden>Do NOT forget to accept our terms and conditions</p>
+          </div>
+          <button class="button" type="button" data-action="restart">Restart <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+          <button class="button dark" type="button" data-action="close">Close <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+          <p class="small">
+            To <u>Continue</u>, CLICK <button type="button" data-action="next">here</button>.
+          </p>
+        </div>
+
+        <div class="page" hidden>
+          <p class="block info">Select 3 interests</p>
+          <div class="block cross">
+            <div class="interests">
+              <label><input type="checkbox" name="interest" checked />Ponies</label>
+              <label><input type="checkbox" name="interest" checked />Cats</label>
+              <label><input type="checkbox" name="interest" checked />Dogs</label>
+              <label><input type="checkbox" name="interest" checked />BFM TV</label>
+              <label><input type="checkbox" name="interest" checked />Manu</label>
+              <label><input type="checkbox" name="interest" checked />Queen Fatima</label>
+              <label><input type="checkbox" name="interest" checked />Jul</label>
+              <label><input type="checkbox" name="interest" checked />Cordula</label>
+              <label><input type="checkbox" name="all" checked />Select all</label>
+              <label><input type="checkbox" name="none" />Deselect all</label>
+            </div>
+            <p class="error" hidden>You must select 3 different interests</p>
+          </div>
+          <button class="button" type="button" data-action="close">Cancel <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+          <button class="button dark" type="button" data-action="next">Continue <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+        </div>
+
+        <div class="page" hidden>
+          <p class="block info">
+            By confirming your choices, you will see fewer posts.<br />
+            Are you SURE that you want to continue?
+          </p>
+          <div class="block cross">
+            <div class="slider" data-speed="1">
+              <button
+                type="button"
+                role="slider"
+                aria-label="Y"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                Y
+              </button>
+            </div>
+          </div>
+          <div class="block cross">
+            <div class="slider" data-speed="0.6">
+              <button
+                type="button"
+                role="slider"
+                aria-label="E"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                E
+              </button>
+            </div>
+          </div>
+          <div class="block cross">
+            <div class="slider" data-speed="0.3">
+              <button
+                type="button"
+                role="slider"
+                aria-label="S"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                S
+              </button>
+            </div>
+            <p class="error" hidden>Drag the letters to confirm your answer</p>
+          </div>
+          <button class="button" type="button" data-action="next">Confirm <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+        </div>
+
+        <div class="page" hidden>
+          <p class="block info">You have regulated your feeds!</p>
+          <div class="block cross success">
+            <svg width="41" height="40" viewBox="0 0 41 40">
+              <path d="M20.5 0c5.835 0 11.1 2.378 14.834 6.196L18.506 21.997l-9.054-8.502-6.035 5.668 15.089 14.17 4.527-4.25 16.793-15.77A19.53 19.53 0 0141 20c0 11.046-9.178 20-20.5 20S0 31.046 0 20 9.178 0 20.5 0z" />
+            </svg>
+            <p>Fewer posts are coming, and they are slower.</p>
+          </div>
+          <button class="button" type="button" data-action="next">Finish <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+        </div>
+      </div>
+      <ol class="steps">
+        <li>1</li>
+        <li>2</li>
+        <li>3</li>
+        <li>4</li>
+      </ol>
+    </dialog>
+
+    <dialog class="report" aria-label="Mission report">
+      <h2>Mission report</h2>
+      <div class="report-head">
+        <p>From : &lt;YouKnowWho&gt;<br />To : &lt;Agent X&gt;</p>
+        <p>29/06/2020<br />Contract #257468</p>
+      </div>
+      <div class="report-body">
+        <p>Congratulations, Agent X.</p>
+        <p>
+          You've made your way through the <i>infinite scroll</i>. Thanks to the crucial information
+          you collected, we made the first step towards a brighter future.
+        </p>
+        <p>Good job !</p>
+      </div>
+      <dl>
+        <div>
+          <dt>Elapsed time</dt>
+          <dd class="report-time"></dd>
+        </div>
+        <div>
+          <dt>Posts dodged</dt>
+          <dd class="report-dodged"></dd>
+        </div>
+        <div>
+          <dt>Posts hit</dt>
+          <dd class="report-hit"></dd>
+        </div>
+      </dl>
+      <button class="button again" type="button">Play again <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+    </dialog>
+
+    <p class="unsupported-message">This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
