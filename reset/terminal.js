@@ -64,8 +64,9 @@ export function createTerminal({ onComplete, onRestart, onClose }) {
     })
     for (const type of ['pointerup', 'pointercancel']) thumb.addEventListener(type, () => (last = undefined))
     thumb.addEventListener('keydown', (event) => {
-      const step = { ArrowRight: 0.1, ArrowLeft: -0.1 }[event.key]
+      const step = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1 }[event.key]
       if (!step) return
+      event.preventDefault()
       event.stopPropagation() // the agent stays there
       if (!isDone(slider)) setSlider(slider, slider.value + step * speed)
     })

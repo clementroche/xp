@@ -1,4 +1,4 @@
-// The factory of level 1: what is drawn, and where the agent can walk.
+// The intro and the factory of level 1: what is drawn, and where the agent can walk.
 
 import { transform } from './math.js'
 import { load, loadGlb, loadObj } from './models.js'
@@ -6,7 +6,7 @@ import { load, loadGlb, loadObj } from './models.js'
 export const POSTS = ['instagram', 'youtube', 'twitter', 'whatsapp', 'facebook', 'snapchat']
 
 // Keep in sync with scene.wgsl
-export const MATERIAL = { metal: 0, green: 1, post: 2, sign: 3, terminal: 4, body: 5, white: 6 }
+export const MATERIAL = { metal: 0, green: 1, post: 2, sign: 3, terminal: 4, body: 5, white: 6, paper: 7, phone: 8 }
 const LINE = { green: 0, black: 1, white: 2 }
 
 export const FLOATS_PER_VERTEX = 9 // position, normal, uv, material
@@ -23,6 +23,14 @@ const MATERIALS = {
   bordure_black: 'metal',
   soustapis_green: 'green',
   machine_green: 'green',
+  // Intro
+  model_floor: 'paper',
+  model_interact: 'paper',
+  model_spawn: 'paper',
+  model_pipes_vert: 'green',
+  model_smartphone: 'paper',
+  model_smartphone_cam: 'paper',
+  model_smartphone_screen: 'phone',
 }
 
 // Copies are numbered, like model_border_2
@@ -101,8 +109,25 @@ function createGround(zones) {
   }
 }
 
+const isDrawn = ({ name, geometry }) => geometry && getMaterial(name)
+const getZones = ({ nodes }) => nodes.filter(({ name, geometry }) => geometry && name.startsWith('zone_'))
+
+async function loadIntro() {
+  const [intro, lines] = await Promise.all([loadGlb('models/intro.glb'), loadObj('models/intro-lines.obj')])
+  const isPhone = ({ name }) => name.startsWith('model_smartphone')
+  const isStill = (object) => !isPhone(object)
+  const drawn = intro.nodes.filter(isDrawn)
+  return {
+    still: { mesh: createMesh(drawn.filter(isStill)), lines: createLines(lines.filter(isStill), 'black') },
+    phone: { mesh: createMesh(drawn.filter(isPhone)), lines: createLines(lines.filter(isPhone), 'black') },
+    spawn: intro.find('zone_spawn').matrix.slice(12, 15),
+    getGround: createGround(getZones(intro)),
+  }
+}
+
 export async function loadLevel() {
-  const [level, levelLines, treadmill, treadmillLines, character, ...posts] = await Promise.all([
+  const [intro, level, levelLines, treadmill, treadmillLines, character, ...posts] = await Promise.all([
+    loadIntro(),
     loadGlb('models/level.glb'),
     loadObj('models/level-lines.obj'),
     loadGlb('models/treadmill.glb'),
@@ -125,12 +150,11 @@ export async function loadLevel() {
     }),
   ])
 
-  const isDrawn = ({ name, geometry }) => geometry && getMaterial(name)
   const isBelt = ({ name }) => name.startsWith('tapis')
-  const zones = level.nodes.filter(({ name, geometry }) => geometry && name.startsWith('zone_'))
   const getPlace = (name) => level.find(name).matrix.slice(12, 15)
 
   return {
+    intro,
     character,
     posts,
     level: { mesh: createMesh(level.nodes.filter(isDrawn)), lines: createLines(levelLines) },
@@ -147,6 +171,6 @@ export async function loadLevel() {
       .map(({ matrix, extras }) => ({ x: matrix[12], z: matrix[14], zone: extras.zone })),
     checkpoints: ['zone_chekpoint_A', 'zone_chekpoint_B'].map((name) => ({ name, place: getPlace(name) })),
     spawn: getPlace('zone_spawn'),
-    getGround: createGround(zones),
+    getGround: createGround(getZones(level)),
   }
 }

@@ -99,6 +99,7 @@ export function createHud() {
 
     closeReport() {
       report.close()
+      lost = 0
     },
   }
 }

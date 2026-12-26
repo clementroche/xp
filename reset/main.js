@@ -1,3 +1,4 @@
+import { createAd } from './ad.js'
 import { createCharacter } from './character.js'
 import { createHud } from './hud.js'
 import { loadLevel } from './level.js'
@@ -26,6 +27,8 @@ const TRAIL_DURATION = 0.7
 const EDGES = [-7, 6] // where the machines at the ends of the treadmills catch the agent
 const AGENT_SIZE = 0.2 // from its middle
 const PENALTY = 10 // minutes
+const AD_EVERY = 3 // falls
+const AD_PENALTY = 30 // minutes
 
 const VIEWS = {
   far: { angle: normalize([1.1, 6, 6]), distance: 7 },
@@ -33,15 +36,26 @@ const VIEWS = {
 }
 const LEAST_ASPECT = 1.1 // narrower screens see from further away
 const LOOK_HEIGHT = 0.75
+const INTRO = {
+  view: { angle: normalize([1.1, 2.6, 6]), distance: 8 },
+  // Where the camera is before it follows the agent, and what it looks at
+  opening: { eye: [16, 4.8, 12.9], target: [0, 3, 7.6], duration: 3.5 },
+  float: 0.25, // how far down the phone goes
+  screen: [0, 4.35, -1.28],
+  enterDuration: 2.2,
+}
 const FOLLOW = 3 // per second
 const LOOK = { x: 0.2, y: 0.4 } // how far the pointer moves the camera
 const SHAKE = { distance: 0.2, duration: 0.8, wiggles: 8 }
 
 const expoOut = (t) => (t === 1 ? 1 : 1 - 2 ** (-10 * t))
 const quintOut = (t) => 1 - (1 - t) ** 5
+const quintIn = (t) => t ** 5
+const cubicInOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3)
 const linear = (t) => t
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 
-const canvas = document.querySelector('canvas')
+const canvas = document.querySelector('body > canvas')
 const volume = document.querySelector('.volume')
 const bars = [...volume.querySelectorAll('span')]
 const slider = volume.querySelector('input')
@@ -54,6 +68,8 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
   const look = { x: new Tween(0), y: new Tween(0) }
   const view = { x: new Tween(0), y: new Tween(0), z: new Tween(0), distance: new Tween(VIEWS.far.distance) }
   const shake = new Tween(1)
+  const opening = new Tween(0) // from the opening shot of the intro to the agent
+  const entering = new Tween(0) // from the agent to the inside of the phone
   const checkpoints = level.checkpoints.map(({ name, place: [x, y, z] }) => ({
     name,
     place: [x, y - 0.035, z],
@@ -62,12 +78,19 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
   const trails = Array.from({ length: TRAILS }, () => ({ alpha: new Tween(0) }))
   const camera = [0, 0, 0] // the point that it follows
   let nextTrail = 0
-  let spawn = level.spawn
+  let stage = 'intro'
+  let ground = level.intro.getGround
+  let spawn = level.intro.spawn
   let treadmill // that carries the agent
   let untilStop = 0 // seconds left in the current move
   let untilUp = 0 // seconds left on the ground
+  let untilLevel = 0 // seconds left on the way into the phone
+  let nextStep // asked for during the current move
+  let sinceAppeared = 0
+  let falls = 0 // since the last ad
   let time = 0
   let elapsed = 0
+  let isPaused = true // by the briefing, then by ads
   let hasStarted = false
   let isOver = false
   let isSlowed = false
@@ -75,9 +98,9 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
 
   const place = (x, y, z) => [x, y, z].forEach((value, i) => tweens[i].to(value, 0))
   const getPlace = () => ({ x: agent.x.value, y: agent.y.value, z: agent.z.value, angle: agent.angle.value })
-  const setView = (name) => {
-    VIEWS[name].angle.forEach((value, i) => view['xyz'[i]].to(value, 1, quintOut))
-    view.distance.to(VIEWS[name].distance, 1, quintOut)
+  const setView = ({ angle, distance }, duration = 1) => {
+    angle.forEach((value, i) => view['xyz'[i]].to(value, duration, quintOut))
+    view.distance.to(distance, duration, quintOut)
   }
 
   function respawn() {
@@ -86,6 +109,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     treadmill = undefined
     untilStop = 0
     untilUp = 0
+    nextStep = undefined
     character.stop('run')
     character.stop('fall')
     character.play('idle')
@@ -100,6 +124,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     },
     onRestart() {
       spawn = level.spawn
+      for (const { green } of checkpoints) green.to(0, 0)
       closeTerminal()
       respawn()
       jumpCamera()
@@ -110,8 +135,23 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
   function closeTerminal() {
     if (!terminal.isOpen) return
     terminal.close()
-    setView('far')
+    setView(VIEWS.far)
   }
+
+  const ad = createAd({
+    onStart() {
+      sound.setAd(true)
+    },
+    onFail() {
+      sound.play('fail', { gain: 0.25 })
+    },
+    onWatched() {
+      sound.setAd(false)
+      isPaused = false
+      hud.loseTime(AD_PENALTY)
+    },
+    onRefused: restart,
+  })
 
   function jumpCamera() {
     ;['x', 'y', 'z'].forEach((axis, i) => (camera[i] = agent[axis].value))
@@ -127,6 +167,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
 
   function fall() {
     stats.hit++
+    falls++
     sound.play('post')
     hud.notify()
     hud.loseTime(PENALTY)
@@ -136,6 +177,7 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     }
     untilUp = FALL_DURATION
     untilStop = 0
+    nextStep = undefined
     place(agent.x.value, agent.y.value, agent.z.value)
     character.stop('idle')
     character.stop('run')
@@ -173,57 +215,122 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
     hud.openReport({ elapsed, ...stats })
   }
 
+  // The lines first, then the metal
+  function appear() {
+    for (const tween of Object.values(appeared)) tween.to(0, 0)
+    appeared.green.to(1, 10, expoOut)
+    sinceAppeared = 0
+  }
+
+  function enterPhone() {
+    const duration = INTRO.enterDuration
+    untilLevel = duration
+    entering.to(1, duration, quintIn)
+    agent.y.to(agent.y.value + 1.1, duration / 2)
+    agent.z.to(INTRO.screen[2] - 0.6, duration / 2, quintIn)
+    hud.setCaption()
+    sound.play('enter')
+  }
+
+  function startLevel() {
+    stage = 'level'
+    ground = level.getGround
+    spawn = level.spawn
+    untilLevel = 0
+    for (const { alpha } of trails) alpha.to(0, 0)
+    respawn()
+    jumpCamera()
+    setView(VIEWS.far, 0)
+    appear()
+    sound.setStage('level')
+    sound.play('level')
+    hud.setCaption('controls')
+  }
+
+  function restart() {
+    hud.closeReport()
+    treadmills.reset()
+    scene.setTerminal('green')
+    for (const { green } of checkpoints) green.to(0, 0)
+    spawn = level.spawn
+    stats = { hit: 0, dodged: 0 }
+    falls = 0
+    elapsed = 0
+    isPaused = false
+    hasStarted = false
+    isOver = false
+    isSlowed = false
+    respawn()
+    jumpCamera()
+    hud.setCaption('controls')
+  }
+
+  function move([stepX, stepZ]) {
+    if (isPaused || isOver || untilUp > 0 || untilLevel > 0) return
+    if (untilStop > 0) {
+      nextStep = [stepX, stepZ]
+      return
+    }
+    const hits = ground(agent.x.value + stepX, agent.z.value + stepZ)
+    if (!hits.length) return
+    if (stage === 'level') hasStarted = true
+    const names = hits.map(({ name }) => name)
+    let x = agent.x.value + stepX
+    let z = agent.z.value + stepZ
+    let { y } = hits[0]
+
+    const checkpoint = checkpoints.find(({ name }) => names.includes(name))
+    if (checkpoint) {
+      y = agent.y.value
+      spawn = [checkpoint.place[0], y, checkpoint.place[2]]
+      checkpoint.green.to(1, 2, expoOut)
+    }
+    treadmill = undefined
+    if (stage === 'level' && !hits[0].name.startsWith('zone_treadmill')) {
+      x = Math.floor(x) + 0.5
+      z = Math.floor(z) + 0.5
+    }
+
+    leaveTrail()
+    sound.dash()
+    character.play('run')
+    untilStop = MOVE_DURATION
+    agent.x.to(x, MOVE_DURATION, easeOut)
+    agent.y.to(y, MOVE_DURATION, easeOut)
+    agent.z.to(z, MOVE_DURATION, easeOut)
+    // The shortest way around
+    const angle = Math.atan2(stepX, stepZ)
+    const turn = angle - agent.angle.value
+    agent.angle.to(agent.angle.value + Math.atan2(Math.sin(turn), Math.cos(turn)), MOVE_DURATION, easeOut)
+
+    hud.setCaption(names.includes('zone_tuto') ? 'story' : undefined)
+    if (stage === 'intro') return
+    if (names.includes('zone_endgame')) finish()
+    if (names.includes('zone_terminal') && !isSlowed) {
+      if (terminal.isOpen) return
+      terminal.open()
+      setView(VIEWS.close)
+    } else {
+      closeTerminal()
+    }
+  }
+
   respawn()
   jumpCamera()
-  VIEWS.far.angle.forEach((value, i) => view['xyz'[i]].to(value, 0))
-  // The lines first, then the metal
-  appeared.green.to(1, 10, expoOut)
-  hud.setCaption('controls')
+  setView(INTRO.view, 0)
+  sound.setStage('intro')
 
   return {
-    move([stepX, stepZ]) {
-      if (isOver || untilStop > 0 || untilUp > 0) return
-      hasStarted = true
-      const hits = level.getGround(agent.x.value + stepX, agent.z.value + stepZ)
-      if (!hits.length) return
-      const names = hits.map(({ name }) => name)
-      let x = agent.x.value + stepX
-      let z = agent.z.value + stepZ
-      let { y } = hits[0]
+    move,
+    restart,
 
-      const checkpoint = checkpoints.find(({ name }) => names.includes(name))
-      if (checkpoint) {
-        y = agent.y.value
-        spawn = [checkpoint.place[0], y, checkpoint.place[2]]
-        checkpoint.green.to(1, 2, expoOut)
-      }
-      treadmill = undefined
-      if (!hits[0].name.startsWith('zone_treadmill')) {
-        x = Math.floor(x) + 0.5
-        z = Math.floor(z) + 0.5
-      }
-
-      leaveTrail()
-      sound.dash()
-      character.play('run')
-      untilStop = MOVE_DURATION
-      agent.x.to(x, MOVE_DURATION, easeOut)
-      agent.y.to(y, MOVE_DURATION, easeOut)
-      agent.z.to(z, MOVE_DURATION, easeOut)
-      // The shortest way around
-      const angle = Math.atan2(stepX, stepZ)
-      const turn = angle - agent.angle.value
-      agent.angle.to(agent.angle.value + Math.atan2(Math.sin(turn), Math.cos(turn)), MOVE_DURATION, easeOut)
-
-      hud.setCaption(names.includes('zone_tuto') ? 'story' : undefined)
-      if (names.includes('zone_endgame')) finish()
-      if (names.includes('zone_terminal') && !isSlowed) {
-        if (terminal.isOpen) return
-        terminal.open()
-        setView('close')
-      } else {
-        closeTerminal()
-      }
+    // The walk to the phone, or straight to the level
+    begin(isSkipped) {
+      isPaused = false
+      if (isSkipped) return startLevel()
+      appear()
+      opening.to(1, INTRO.opening.duration, cubicInOut)
+      hud.setCaption('controls')
     },
 
     look(x, y) {
@@ -231,28 +338,13 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
       look.y.to(y * LOOK.y, 2, quintOut)
     },
 
-    restart() {
-      hud.closeReport()
-      treadmills.reset()
-      scene.setTerminal('green')
-      for (const { green } of checkpoints) green.to(0, 0)
-      spawn = level.spawn
-      stats = { hit: 0, dodged: 0 }
-      elapsed = 0
-      hasStarted = false
-      isOver = false
-      isSlowed = false
-      respawn()
-      jumpCamera()
-      hud.setCaption('controls')
-    },
-
     update(delta) {
-      const previous = time
+      const previous = sinceAppeared
       time += delta
-      if (previous < 1 && time >= 1) appeared.black.to(1, 10, expoOut)
-      if (previous < 1.5 && time >= 1.5) appeared.solid.to(1, 3, expoOut)
-      if (hasStarted && !isOver) elapsed += delta
+      sinceAppeared += delta
+      if (previous < 1 && sinceAppeared >= 1) appeared.black.to(1, 10, expoOut)
+      if (previous < 1.5 && sinceAppeared >= 1.5) appeared.solid.to(1, 3, expoOut)
+      if (hasStarted && !isOver && !isPaused) elapsed += delta
 
       const animated = [
         ...tweens,
@@ -260,6 +352,8 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         ...Object.values(look),
         ...Object.values(view),
         shake,
+        opening,
+        entering,
         ...checkpoints.map(({ green }) => green),
         ...trails.map(({ alpha }) => alpha),
       ]
@@ -270,18 +364,38 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
         if (untilStop <= 0) {
           character.stop('run')
           const { x, z } = agent
-          const isOnTreadmill = level.getGround(x.value, z.value)[0]?.name.startsWith('zone_treadmill')
-          treadmill = isOnTreadmill ? treadmills.find(z.value) : undefined
+          const names = ground(x.value, z.value).map(({ name }) => name)
+          treadmill = names[0]?.startsWith('zone_treadmill') ? treadmills.find(z.value) : undefined
+          const step = nextStep
+          nextStep = undefined
+          if (names.includes('zone_interact')) enterPhone()
+          else if (step) move(step)
         }
       }
 
-      treadmills.update(delta, [camera[0], camera[1] + 5, camera[2] + 5])
-      if (treadmill) agent.x.to(agent.x.value + treadmill.velocity * delta, 0)
+      if (untilLevel > 0) {
+        untilLevel -= delta
+        if (untilLevel <= 0) startLevel()
+      }
+
+      if (stage === 'level') treadmills.update(delta, [camera[0], camera[1] + 5, camera[2] + 5])
+      if (treadmill) {
+        // The machines at both ends stop an agent that has fallen
+        const x = agent.x.value + treadmill.velocity * delta
+        agent.x.to(untilUp > 0 ? Math.min(Math.max(x, EDGES[0]), EDGES[1]) : x, 0)
+      }
 
       if (untilUp > 0) {
         untilUp -= delta
-        if (untilUp <= 0) respawn()
-      } else if (!isOver) {
+        if (untilUp <= 0) {
+          respawn()
+          if (falls >= AD_EVERY) {
+            falls = 0
+            isPaused = true
+            ad.open()
+          }
+        }
+      } else if (stage === 'level' && !isOver) {
         checkTouch()
       }
       character.update(delta)
@@ -289,16 +403,27 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
       const follow = 1 - Math.exp(-FOLLOW * delta)
       ;['x', 'y', 'z'].forEach((axis, i) => (camera[i] += (agent[axis].value - camera[i]) * follow))
       const distance = view.distance.value * Math.max(LEAST_ASPECT / (canvas.clientWidth / canvas.clientHeight), 1)
-      const target = [camera[0], camera[1] + LOOK_HEIGHT, camera[2]]
+      let target = [camera[0], camera[1] + LOOK_HEIGHT, camera[2]]
       const wiggle = Math.sin(shake.value * SHAKE.wiggles * Math.PI) * (1 - shake.value) * SHAKE.distance
-      const eye = [
+      let eye = [
         camera[0] + view.x.value * distance + look.x.value + wiggle,
         camera[1] + view.y.value * distance + look.y.value,
         camera[2] + view.z.value * distance,
       ]
+      const phone = -(Math.sin(time) / 2 + 0.5) * INTRO.float
+      if (stage === 'intro') {
+        const [x, y, z] = [INTRO.screen[0], INTRO.screen[1] + phone, INTRO.screen[2]]
+        eye = mix(mix(INTRO.opening.eye, eye, opening.value), [x, y, z + 0.15], entering.value)
+        // It turns to the screen before it goes there
+        const turn = cubicInOut(Math.min((2 * entering.elapsed) / INTRO.enterDuration, 1))
+        target = mix(mix(INTRO.opening.target, target, opening.value), [x, y, z - 1], turn)
+      }
 
       hud.update(elapsed)
       scene.draw({
+        stage,
+        phone,
+        fade: stage === 'intro' ? Math.max(entering.value * 5 - 4, 0) : 0,
         time,
         eye,
         target,
@@ -308,7 +433,8 @@ function createGame({ level, character, treadmills, scene, sound, hud }) {
           solid: appeared.solid.value,
         },
         treadmills: treadmills.all,
-        agent: getPlace(),
+        // Once inside the phone, it is hidden
+        agent: untilLevel > 0 && untilLevel < INTRO.enterDuration / 2 ? undefined : getPlace(),
         checkpoints: checkpoints.map(({ place: at, green }) => ({ place: at, green: green.value })),
         trails: trails.flatMap(({ alpha }, index) => (alpha.value ? [{ index, alpha: alpha.value }] : [])),
       })
@@ -321,8 +447,11 @@ function updateVolume(sound) {
   sound.setVolume(slider.valueAsNumber)
 }
 
-function listen(game, sound) {
-  const start = () => sound.start()
+function listen(game, sound, scene) {
+  const start = () => {
+    sound.start()
+    scene.playVideos()
+  }
   window.addEventListener('pointerup', start)
   window.addEventListener('keydown', start)
 
@@ -358,6 +487,15 @@ function listen(game, sound) {
     game.look((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2)
   })
 
+  const briefing = document.querySelector('.briefing')
+  briefing.addEventListener('click', ({ target }) => {
+    const action = target.closest('[data-action]')?.dataset.action
+    if (!action) return
+    briefing.close()
+    game.begin(action === 'skip')
+  })
+  briefing.show()
+
   document.querySelector('.again').addEventListener('click', game.restart)
   for (const button of document.querySelectorAll('.button')) {
     button.addEventListener('pointerenter', () => sound.play('hover'))
@@ -368,6 +506,8 @@ function listen(game, sound) {
     updateVolume(sound)
     localStorage.setItem('reset-volume', slider.value)
   })
+  // The arrow keys move the agent again
+  slider.addEventListener('pointerup', () => slider.blur())
 
   const fullscreen = document.querySelector('.fullscreen')
   fullscreen.hidden = !document.fullscreenEnabled
@@ -386,7 +526,7 @@ async function init() {
   updateVolume(sound)
   const treadmills = createTreadmills(level.treadmills)
   const game = createGame({ level, character, treadmills, scene, sound, hud: createHud() })
-  listen(game, sound)
+  listen(game, sound, scene)
 
   let last
   function frame(now) {

@@ -9,6 +9,8 @@ struct Uniforms {
   green: f32,
   black: f32,
   solid: f32,
+  dotsHeight: f32,
+  dotsSpacing: f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -28,6 +30,8 @@ const POST = 2u;
 const SIGN = 3u;
 const TERMINAL = 4u;
 const BODY = 5u;
+const PAPER = 7u;
+const PHONE = 8u;
 
 // The only light shines straight down
 const LIGHT = vec3f(0.0, 1.0, 0.0);
@@ -98,6 +102,8 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
   let terminal = textureSample(terminal_texture, smooth_sampler, in.uv).rgb;
   let toEye = normalize(uniforms.eye - in.world);
 
+  let feed = getFeed(in.world);
+
   switch in.material {
     case METAL: {
       return vec4f(getMetal(normalize(in.normal), toEye) * uniforms.solid, 1.0);
@@ -122,10 +128,37 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
       normal *= getSign(dot(normal, toEye));
       return vec4f(LIGHT_COLOR * saturate(dot(normal, LIGHT)), 1.0);
     }
+    case PAPER: {
+      return vec4f(vec3f(mix(0.84, 0.97, in.normal.y * 0.5 + 0.5)), 1.0);
+    }
+    case PHONE: {
+      return vec4f(feed, 1.0);
+    }
     default: {
       return vec4f(1.0);
     }
   }
+}
+
+// The screen of the phone: posts that scroll forever, as outlines
+const FEED_SPEED = 0.35;
+const FEED_STEP = 0.62; // between two posts
+
+fn getBox(p: vec2f, size: vec2f) -> f32 {
+  let d = abs(p) - size;
+  return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+fn getFeed(world: vec3f) -> vec3f {
+  let y = (world.y - uniforms.time * FEED_SPEED) / FEED_STEP;
+  let p = vec2f(world.x, (fract(y) - 0.5) * FEED_STEP);
+  let frame = abs(getBox(p, vec2f(0.34, 0.26)));
+  let portrait = abs(length(p - vec2f(-0.25, 0.17)) - 0.045);
+  let name = getBox(p - vec2f(0.0, 0.17), vec2f(0.14, 0.004));
+  let picture = abs(getBox(p - vec2f(0.0, -0.06), vec2f(0.29, 0.14)));
+  let distance = min(min(frame, portrait), min(name, picture));
+  let pixel = length(fwidth(world.xy));
+  return GREEN * (1.0 - smoothstep(0.004, 0.004 + pixel, distance));
 }
 
 fn getSign(x: f32) -> f32 {
@@ -199,7 +232,6 @@ fn trailFragment(in: Line) -> @location(0) vec4f {
 
 const DOTS_SIZE = 50.0;
 const DOTS_CELLS = 100u;
-const DOTS_SPACING = 50.0 / 942.0;
 const DOTS_RADIUS = 0.2;
 const DOTS_HEIGHT = 0.1;
 
@@ -262,13 +294,13 @@ fn dotsVertex(@builtin(vertex_index) index: u32) -> Dots {
   var out: Dots;
   out.ground = center + vec2f(cell) * size - DOTS_SIZE / 2.0;
   let wave = snoise(vec3f(out.ground * 0.2, uniforms.time * 0.2)) * DOTS_HEIGHT;
-  out.clip = uniforms.projection * uniforms.view * vec4f(out.ground.x, wave, out.ground.y, 1.0);
+  out.clip = uniforms.projection * uniforms.view * vec4f(out.ground.x, uniforms.dotsHeight + wave, out.ground.y, 1.0);
   return out;
 }
 
 @fragment
 fn dotsFragment(in: Dots) -> @location(0) vec4f {
-  let diagonal = vec2f(in.ground.x + in.ground.y, in.ground.y - in.ground.x) * sqrt(0.5) / DOTS_SPACING;
+  let diagonal = vec2f(in.ground.x + in.ground.y, in.ground.y - in.ground.x) * sqrt(0.5) / uniforms.dotsSpacing;
   let distance = length(fract(diagonal) * 2.0 - 1.0);
   let blur = 2.0 * max(length(dpdx(diagonal)), length(dpdy(diagonal)));
   let edge = blur * 0.5;

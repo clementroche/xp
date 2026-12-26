@@ -363,6 +363,312 @@
           var(--corner) 100% 100% / 2px 6px;
       }
 
+      /* Briefing */
+
+      .briefing,
+      .ad {
+        position: fixed;
+        inset: 44px 0 0;
+        width: 100%;
+        max-width: none;
+        height: calc(100% - 44px);
+        max-height: none;
+        margin: 0;
+        overflow-y: auto;
+      }
+
+      .briefing {
+        background: var(--black);
+        line-height: 1.35;
+      }
+
+      .briefing-inner {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: clamp(14px, 3.5vh, 36px);
+        width: min(660px, 100%);
+        min-height: 100%;
+        margin: auto;
+        padding: 24px 24px 32px;
+      }
+
+      .briefing h2 {
+        display: grid;
+        gap: 10px;
+        margin-bottom: clamp(0px, 2vh, 24px);
+        color: var(--green);
+        fill: currentColor;
+      }
+
+      .briefing h2 div {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .briefing h2 svg {
+        height: clamp(30px, 6vh, 56px);
+      }
+
+      .briefing h2 .erase {
+        height: clamp(22px, 4.4vh, 40px);
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+      }
+
+      .briefing em {
+        color: var(--green);
+        font-style: normal;
+      }
+
+      .briefing .later {
+        color: #757575;
+      }
+
+      .actions {
+        width: min(360px, 100%);
+      }
+
+      .skip {
+        margin-top: 8px;
+        padding: 8px 0;
+        color: var(--grey-light);
+        font-size: 13px;
+        text-decoration: underline;
+      }
+
+      .skip:hover {
+        color: #fff;
+      }
+
+      /* Ad */
+
+      .ad {
+        background: rgb(0 0 0 / 0.85);
+      }
+
+      .ad:not([open]) {
+        display: none;
+      }
+
+      .ad [data-view] {
+        position: absolute;
+        inset: 0;
+        width: min(400px, 100% - 32px);
+        height: fit-content;
+        margin: auto;
+      }
+
+      .ad-offer {
+        padding: 32px;
+        border: 1px solid var(--grey-light);
+        background: var(--grey);
+      }
+
+      .ad-offer h2 {
+        margin-bottom: 20px;
+        color: var(--green);
+        font: 18px/1.4 'Cindie E';
+        text-transform: uppercase;
+      }
+
+      .ad-offer .button {
+        margin-top: 24px;
+      }
+
+      .ad-offer .skip {
+        width: 100%;
+        color: #757575;
+        font-size: 11px;
+      }
+
+      .ad-playable {
+        --yellow: #ffd21f;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px;
+        overflow: hidden;
+        border: 4px solid var(--yellow);
+        border-radius: 20px;
+        background: radial-gradient(circle at 50% 30%, #a43bff, #4a10b8);
+        font-family: system-ui, sans-serif;
+        text-align: center;
+      }
+
+      .ad-countdown {
+        align-self: center;
+        padding: 3px 12px;
+        border-radius: 99px;
+        background: rgb(0 0 0 / 0.45);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ad-title {
+        display: grid;
+        place-items: center;
+        min-height: 2.2em;
+        color: var(--yellow);
+        font-size: 25px;
+        font-weight: 900;
+        line-height: 1.1;
+        text-shadow: 0 3px 0 #2a0670;
+      }
+
+      .ad-playable canvas {
+        width: auto;
+        max-width: 100%;
+        height: min(300px, 100vh - 330px);
+        min-height: 150px;
+        margin: 0 auto;
+        aspect-ratio: 320 / 300;
+        border-radius: 12px;
+        cursor: pointer;
+      }
+
+      .ad-app {
+        display: grid;
+        grid-template-columns: 44px 1fr auto;
+        align-items: center;
+        gap: 10px;
+        font-size: 11px;
+        line-height: 1.3;
+        text-align: left;
+      }
+
+      .ad-app b {
+        font-size: 15px;
+      }
+
+      .ad-icon {
+        display: grid;
+        place-items: center;
+        height: 44px;
+        border-radius: 11px;
+        background: var(--yellow);
+        font-size: 26px;
+      }
+
+      .ad-install {
+        padding: 12px 18px;
+        border-radius: 99px;
+        background: #1fd655;
+        box-shadow: 0 4px 0 #0b7a2b;
+        color: #fff;
+        font-size: 16px;
+        font-weight: 900;
+        animation: pulse 0.6s infinite alternate;
+      }
+
+      @keyframes pulse {
+        to {
+          transform: scale(1.08);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .ad-install {
+          animation: none;
+        }
+      }
+
+      .ad-close {
+        position: absolute;
+        z-index: 1;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: rgb(255 255 255 / 0.25);
+        font-size: 13px;
+        line-height: 24px;
+        transition: inset 0.15s;
+      }
+
+      .ad-close[data-corner='0'] {
+        inset: 12px 12px auto auto;
+      }
+
+      .ad-close[data-corner='1'] {
+        inset: 12px auto auto 12px;
+      }
+
+      .ad-close[data-corner='2'] {
+        inset: calc(100% - 100px) auto auto 12px;
+      }
+
+      .ad-close[data-corner='3'] {
+        inset: calc(100% - 100px) 12px auto auto;
+      }
+
+      .ad-cover {
+        position: absolute;
+        z-index: 2;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 24px;
+      }
+
+      .ad-reward {
+        background: rgb(42 6 112 / 0.94);
+      }
+
+      .ad-reward .ad-install {
+        padding: 18px 32px;
+        font-size: 22px;
+      }
+
+      .ad-reward .ad-title {
+        min-height: 0;
+      }
+
+      .ad-reward label {
+        display: flex;
+        gap: 8px;
+        font-size: 11px;
+      }
+
+      .ad-finish {
+        padding: 8px;
+        color: #a98be8;
+        font-size: 11px;
+        text-decoration: underline;
+      }
+
+      .ad-store {
+        background: #fff;
+        color: #222;
+      }
+
+      .ad-progress {
+        width: 80%;
+        height: 8px;
+        overflow: hidden;
+        border-radius: 8px;
+        background: #ddd;
+      }
+
+      .ad-progress::after {
+        content: '';
+        display: block;
+        width: 99%;
+        height: 100%;
+        background: #1fd655;
+        animation: install 2s ease-out;
+      }
+
+      @keyframes install {
+        from {
+          width: 0;
+        }
+      }
+
       /* Terminal and mission report */
 
       dialog {
@@ -752,6 +1058,10 @@
         id="arrow"
         d="M16 6L9.683 0 8.21 1.416l3.795 3.624H0v1.92H12.005L8.21 10.584 9.683 12z"
       />
+      <path
+        id="logo"
+        d="M3.18 12c.12 0 .18-.06.18-.18V7.2h16.98l1.98 4.656c.04.096.112.144.216.144h2.232c.104 0 .156-.04.156-.12l-.024-.096-2.088-4.872a3.548 3.548 0 001.584-1.314c.4-.596.6-1.262.6-1.998 0-.656-.162-1.258-.486-1.806A3.66 3.66 0 0023.202.486 3.484 3.484 0 0021.396 0H1.14C1.02 0 .96.06.96.18v11.64c0 .12.06.18.18.18h2.04zm18.096-6.876H3.36V2.088h17.916c.384 0 .7.152.948.456.248.304.372.656.372 1.056 0 .256-.056.502-.168.738a1.458 1.458 0 01-.468.57c-.2.144-.428.216-.684.216zM34.836 12c.12 0 .18-.06.18-.18V9.948c0-.12-.06-.18-.18-.18H28.32V7.032h6.516c.12 0 .18-.06.18-.18V4.98c0-.12-.06-.18-.18-.18H28.32V2.232h6.516c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18H26.1c-.12 0-.18.06-.18.18v11.64c0 .12.06.18.18.18h8.736zm9.564 0c.696 0 1.318-.174 1.866-.522a3.588 3.588 0 001.272-1.374 3.8 3.8 0 00.45-1.8 3.22 3.22 0 00-.474-1.68 3.579 3.579 0 00-1.302-1.272 3.55 3.55 0 00-1.812-.48h-4.8c-.36 0-.642-.13-.846-.39a1.443 1.443 0 01-.306-.918c0-.336.106-.642.318-.918.212-.276.49-.414.834-.414h4.8c.32 0 .58.11.78.33.2.22.336.506.408.858.016.12.076.18.18.18h2.052c.12 0 .18-.06.18-.18a3.578 3.578 0 00-.558-1.728A3.687 3.687 0 0046.146.456 3.458 3.458 0 0044.4 0h-4.8a3.34 3.34 0 00-1.8.516 3.793 3.793 0 00-1.308 1.356c-.32.56-.48 1.148-.48 1.764 0 .608.162 1.178.486 1.71a3.66 3.66 0 001.314 1.278c.552.32 1.148.48 1.788.48h4.8c.344 0 .634.136.87.408.236.272.354.588.354.948 0 .344-.118.648-.354.912a1.122 1.122 0 01-.87.396h-4.8c-.36 0-.644-.116-.852-.348a1.315 1.315 0 01-.336-.84c-.008-.12-.072-.18-.192-.18h-2.04c-.12 0-.18.06-.18.18.04.64.218 1.22.534 1.74.316.52.74.93 1.272 1.23.532.3 1.13.45 1.794.45h4.8zm28.26 0c.12 0 .18-.06.18-.18v-1.716c0-.12-.06-.18-.18-.18h-21V7.032h21c.12 0 .18-.06.18-.18V5.136c0-.12-.06-.18-.18-.18h-21v-2.88h21c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18H49.44c-.12 0-.18.06-.18.18v11.64c0 .12.06.18.18.18h23.22zm6.06 0c.12 0 .18-.06.18-.18V2.316h2.64c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18h-7.68c-.12 0-.18.06-.18.18v1.956c0 .12.06.18.18.18h2.64v9.504c0 .12.06.18.18.18h2.04z"
+      />
     </svg>
     <canvas></canvas>
 
@@ -761,7 +1071,7 @@
           <path d="M3 9.153V13H0V9.153h3zm5-3.076V13H5V6.077h3zM13 3v10h-3V3h3zm5-3v13h-3V0h3z" />
         </svg>
         <svg class="logo" role="img" aria-label="Reset" width="82" height="12" viewBox="0 0 82 12">
-          <path d="M3.18 12c.12 0 .18-.06.18-.18V7.2h16.98l1.98 4.656c.04.096.112.144.216.144h2.232c.104 0 .156-.04.156-.12l-.024-.096-2.088-4.872a3.548 3.548 0 001.584-1.314c.4-.596.6-1.262.6-1.998 0-.656-.162-1.258-.486-1.806A3.66 3.66 0 0023.202.486 3.484 3.484 0 0021.396 0H1.14C1.02 0 .96.06.96.18v11.64c0 .12.06.18.18.18h2.04zm18.096-6.876H3.36V2.088h17.916c.384 0 .7.152.948.456.248.304.372.656.372 1.056 0 .256-.056.502-.168.738a1.458 1.458 0 01-.468.57c-.2.144-.428.216-.684.216zM34.836 12c.12 0 .18-.06.18-.18V9.948c0-.12-.06-.18-.18-.18H28.32V7.032h6.516c.12 0 .18-.06.18-.18V4.98c0-.12-.06-.18-.18-.18H28.32V2.232h6.516c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18H26.1c-.12 0-.18.06-.18.18v11.64c0 .12.06.18.18.18h8.736zm9.564 0c.696 0 1.318-.174 1.866-.522a3.588 3.588 0 001.272-1.374 3.8 3.8 0 00.45-1.8 3.22 3.22 0 00-.474-1.68 3.579 3.579 0 00-1.302-1.272 3.55 3.55 0 00-1.812-.48h-4.8c-.36 0-.642-.13-.846-.39a1.443 1.443 0 01-.306-.918c0-.336.106-.642.318-.918.212-.276.49-.414.834-.414h4.8c.32 0 .58.11.78.33.2.22.336.506.408.858.016.12.076.18.18.18h2.052c.12 0 .18-.06.18-.18a3.578 3.578 0 00-.558-1.728A3.687 3.687 0 0046.146.456 3.458 3.458 0 0044.4 0h-4.8a3.34 3.34 0 00-1.8.516 3.793 3.793 0 00-1.308 1.356c-.32.56-.48 1.148-.48 1.764 0 .608.162 1.178.486 1.71a3.66 3.66 0 001.314 1.278c.552.32 1.148.48 1.788.48h4.8c.344 0 .634.136.87.408.236.272.354.588.354.948 0 .344-.118.648-.354.912a1.122 1.122 0 01-.87.396h-4.8c-.36 0-.644-.116-.852-.348a1.315 1.315 0 01-.336-.84c-.008-.12-.072-.18-.192-.18h-2.04c-.12 0-.18.06-.18.18.04.64.218 1.22.534 1.74.316.52.74.93 1.272 1.23.532.3 1.13.45 1.794.45h4.8zm28.26 0c.12 0 .18-.06.18-.18v-1.716c0-.12-.06-.18-.18-.18h-21V7.032h21c.12 0 .18-.06.18-.18V5.136c0-.12-.06-.18-.18-.18h-21v-2.88h21c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18H49.44c-.12 0-.18.06-.18.18v11.64c0 .12.06.18.18.18h23.22zm6.06 0c.12 0 .18-.06.18-.18V2.316h2.64c.12 0 .18-.06.18-.18V.18c0-.12-.06-.18-.18-.18h-7.68c-.12 0-.18.06-.18.18v1.956c0 .12.06.18.18.18h2.64v9.504c0 .12.06.18.18.18h2.04z" />
+          <use href="#logo" />
         </svg>
         <svg width="32" height="13" viewBox="0 0 32 13">
           <path d="M30 0v3h1.999v7H30v3H0V0h30zm-2 2H2v9h26V2zM15 4v5H4V4h11z" />
@@ -796,6 +1106,81 @@
     </div>
 
     <ul class="notifications"></ul>
+
+    <dialog class="briefing" aria-label="Briefing">
+      <div class="briefing-inner">
+        <h2 role="img" aria-label="Reset">
+          <div>
+            <svg viewBox="0 0 35.1 12"><use href="#logo" /></svg>
+            <svg class="erase" viewBox="0 0 34 24"><path d="M12 1.5H32.5V22.5H12L1.5 12zM16.5 7l10 10m0-10l-10 10" /></svg>
+          </div>
+          <svg viewBox="35.9 0 46.1 12"><use href="#logo" /></svg>
+        </h2>
+        <p>
+          Welcome! It's a pleasure to see you again, Agent X.<br />
+          But this is serious, and we need you.
+        </p>
+        <p>
+          Your mission is simple:<br />
+          <em>jam the infernal, addictive and time-consuming machine that is the smartphone.</em>
+        </p>
+        <p>
+          With our cutting-edge technology, we'll slip you into the heart of this machine, where you
+          can act from the inside.
+        </p>
+        <div>
+          <p>But be quick, time flies inside a smartphone. Once you're in, you must:</p>
+          <ul>
+            <li>- stop the infinite scroll,</li>
+            <li class="later">- silence the notifications,</li>
+            <li class="later">- and unmask the sponsored posts.</li>
+          </ul>
+        </div>
+        <div class="actions">
+          <button class="button" type="button" data-action="start">Start <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+          <button class="skip" type="button" data-action="skip">Skip the intro</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="ad" aria-label="Advertisement">
+      <div class="ad-offer" data-view="offer">
+        <h2>You got distracted 3 times</h2>
+        <p>Watch a short ad to continue from your last checkpoint. It's free, it only costs you time!</p>
+        <button class="button" type="button" data-action="watch">Watch the ad <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
+        <button class="skip" type="button" data-action="refuse">
+          No thanks, I'd rather lose everything and start from the beginning
+        </button>
+      </div>
+
+      <div class="ad-playable" data-view="ad" hidden>
+        <p class="ad-countdown"></p>
+        <button class="ad-close" type="button" data-action="install" aria-label="Close" data-corner="0">✕</button>
+        <p class="ad-title" aria-live="polite"></p>
+        <canvas></canvas>
+        <div class="ad-app">
+          <span class="ad-icon">🤳</span>
+          <p><b>Pin Panic: Feed Saga</b><br />★★★★★ 5.0 (1 review, ours)</p>
+          <button class="ad-install" type="button" data-action="install">INSTALL</button>
+        </div>
+
+        <div class="ad-cover ad-reward" hidden>
+          <p class="ad-title">CONGRATULATIONS!</p>
+          <p>You won: 1 × permission to keep playing</p>
+          <button class="ad-install" type="button" data-action="install">CONTINUE*</button>
+          <label><input type="checkbox" checked />Send me 300 notifications a day</label>
+          <button class="ad-finish" type="button" data-action="finish">*installs the game. Continue without it</button>
+        </div>
+
+        <div class="ad-cover ad-store" hidden>
+          <span class="ad-icon" style="width: 44px">🤳</span>
+          <b>Thanks for your interest!</b>
+          <p>Installing Pin Panic: Feed Saga…</p>
+          <div class="ad-progress"></div>
+          <p>Error 99: this game doesn't exist</p>
+        </div>
+      </div>
+    </dialog>
 
     <div class="controls">
       <div class="volume">

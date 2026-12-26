@@ -7,6 +7,10 @@ const SAMPLES = 4
 const FOV = (40 * Math.PI) / 180
 const NEAR = 0.1
 const FAR = 200
+const STAGES = {
+  intro: { background: [1, 1, 1, 1], glow: 0, dots: { height: -2, spacing: 0.5 } },
+  level: { background: [0, 0, 0, 1], glow: 0.6, dots: { height: 0, spacing: 50 / 942 } },
+}
 const MAX_PIXEL_RATIO = 2
 const LINE_WIDTH = 1.2 // CSS pixels
 const GLOW_HEIGHT = 270
@@ -63,6 +67,8 @@ export async function createScene(canvas, level, character) {
   }
   const add = ({ mesh, lines }) => ({ mesh: addMesh(mesh), lines: addLines(lines) })
   const models = {
+    intro: add(level.intro.still),
+    phone: add(level.intro.phone),
     level: add(level.level),
     treadmill: add(level.treadmill),
     belt: add(level.belt),
@@ -194,7 +200,7 @@ export async function createScene(canvas, level, character) {
     canvas.height = height
 
     const attachment = { sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
-    const glowSize = [Math.max(Math.round((GLOW_HEIGHT * width) / height), 1), GLOW_HEIGHT]
+    const glowSize = [Math.min(Math.max(Math.round((GLOW_HEIGHT * width) / height), 1), limit), GLOW_HEIGHT]
     const textures = [
       createTexture([width, height], attachment),
       createTexture([width, height], { ...attachment, format: DEPTH_FORMAT }),
@@ -265,11 +271,32 @@ export async function createScene(canvas, level, character) {
       device.queue.writeBuffer(pointBuffer, trails[index].first * 32, trail)
     },
 
+    // Some browsers only play videos after a click, a tap or a key
+    playVideos() {
+      for (const video of [screens.sign.video, ...Object.values(terminalVideos)]) {
+        if (video.paused) video.play().catch(() => {})
+      }
+    },
+
     setTerminal(color) {
       screens.terminal.video = terminalVideos[color]
     },
 
-    draw({ time, eye, target, appeared, treadmills, agent: place, checkpoints, trails: visibleTrails }) {
+    // `phone` is its height, and `fade` goes from 0 to 1, all black
+    draw({
+      stage,
+      phone,
+      fade,
+      time,
+      eye,
+      target,
+      appeared,
+      treadmills,
+      agent: place,
+      checkpoints,
+      trails: visibleTrails,
+    }) {
+      const { background, glow, dots: sheet } = STAGES[stage]
       resize()
       updateScreens()
       const { width, height } = targets
@@ -278,18 +305,20 @@ export async function createScene(canvas, level, character) {
       uniforms.set(lookAt(eye, target), 0)
       uniforms.set(perspective(FOV, width / height, NEAR, FAR), 16)
       uniforms.set([...eye, time, width, height, LINE_WIDTH * pixelRatio], 32)
-      uniforms.set([appeared.green, appeared.black, appeared.solid], 39)
+      uniforms.set([appeared.green, appeared.black, appeared.solid, sheet.height, sheet.spacing], 39)
       device.queue.writeBuffer(uniformBuffer, 0, uniforms)
 
       if (time - seedTime > NOISE_EVERY) {
         seed = Math.random()
         seedTime = time
       }
-      postUniforms.set([seed, pixelRatio])
+      postUniforms.set([seed, pixelRatio, glow, fade])
       device.queue.writeBuffer(postUniformBuffer, 0, postUniforms)
 
-      placeAgent(place, (i, ...point) => characterVertices.set(point, i * FLOATS_PER_VERTEX))
-      device.queue.writeBuffer(vertexBuffer, agent.base * FLOATS_PER_VERTEX * 4, characterVertices)
+      if (place) {
+        placeAgent(place, (i, ...point) => characterVertices.set(point, i * FLOATS_PER_VERTEX))
+        device.queue.writeBuffer(vertexBuffer, agent.base * FLOATS_PER_VERTEX * 4, characterVertices)
+      }
 
       let used = 0
       const addInstances = (list) => {
@@ -300,7 +329,7 @@ export async function createScene(canvas, level, character) {
       }
       const origin = addInstances([[0, 0, 0, 0]])
       const posts = treadmills.flatMap((treadmill) => treadmill.posts)
-      const things = [
+      const levelThings = () => [
         { ...models.level, at: origin },
         { ...models.treadmill, at: addInstances(treadmills.map(({ x, z }) => [x, 0, z, 0])) },
         { ...models.belt, at: addInstances(treadmills.map(({ x, z, offset }) => [x + offset, 0, z, 0])) },
@@ -308,9 +337,16 @@ export async function createScene(canvas, level, character) {
           ...model,
           at: addInstances(posts.filter((post) => post.type === type).map(({ x, z }) => [x, 1, z, type])),
         })),
-        { mesh: agent, at: origin },
       ]
-      const checkpointsAt = addInstances(checkpoints.map(({ place: at, green }) => [...at, green]))
+      const introThings = () => [
+        { ...models.intro, at: origin },
+        { ...models.phone, at: addInstances([[0, phone, 0, 0]]) },
+      ]
+      const things = stage === 'intro' ? introThings() : levelThings()
+      if (place) things.push({ mesh: agent, at: origin })
+      const checkpointsAt = addInstances(
+        (stage === 'intro' ? [] : checkpoints).map(({ place: at, green }) => [...at, green]),
+      )
       const trailsAt = addInstances(visibleTrails.map(({ alpha }) => [0, 0, 0, alpha]))
       device.queue.writeBuffer(instanceBuffer, 0, instances, 0, used * 4)
 
@@ -322,7 +358,7 @@ export async function createScene(canvas, level, character) {
             resolveTarget: targets.scene,
             loadOp: 'clear',
             storeOp: 'discard',
-            clearValue: [0, 0, 0, 1],
+            clearValue: background,
           },
         ],
         depthStencilAttachment: {
@@ -347,8 +383,10 @@ export async function createScene(canvas, level, character) {
 
       pass.setPipeline(dots)
       pass.draw(DOTS_VERTICES)
-      pass.setPipeline(checkpoint)
-      pass.draw(24, checkpointsAt.count, 0, checkpointsAt.first)
+      if (checkpointsAt.count) {
+        pass.setPipeline(checkpoint)
+        pass.draw(24, checkpointsAt.count, 0, checkpointsAt.first)
+      }
       pass.setPipeline(trailLine)
       visibleTrails.slice(0, trailsAt.count).forEach(({ index }, i) => drawLines(trails[index], trailsAt.first + i, 1))
       pass.end()

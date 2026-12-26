@@ -1,6 +1,8 @@
 struct Uniforms {
   seed: f32,
   grain: f32, // pixels
+  bloom: f32,
+  fade: f32,
 }
 
 @group(0) @binding(0) var smooth_sampler: sampler;
@@ -11,7 +13,6 @@ struct Uniforms {
 override HORIZONTAL = true;
 
 const NOISE = 0.1;
-const BLOOM = 0.6;
 const RADIUS = 14;
 const SIGMA = 5.0; // 20 pixels for a height of 1080
 
@@ -63,6 +64,6 @@ fn random(p: vec2f) -> f32 {
 fn finalFragment(in: Screen) -> @location(0) vec4f {
   let noise = random(floor(in.position.xy / uniforms.grain) + uniforms.seed * 1000.0) - 0.5;
   let color = saturate(textureSampleLevel(source, smooth_sampler, in.uv, 0.0).rgb - noise * NOISE);
-  let light = textureSampleLevel(glow, smooth_sampler, in.uv, 0.0).rgb * BLOOM;
-  return vec4f(color + light - color * light, 1.0);
+  let light = textureSampleLevel(glow, smooth_sampler, in.uv, 0.0).rgb * uniforms.bloom;
+  return vec4f((color + light - color * light) * (1.0 - uniforms.fade), 1.0);
 }
