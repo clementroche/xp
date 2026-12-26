@@ -183,7 +183,7 @@ fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32) -> vec3f {
   let floorNormal = normalize(vec3f(gradient * wall * 1.3 * detail(0.3, footprint), 1));
   let normal = turn(floorNormal * vec3f(toWorld.x, 1, toWorld.y), scene.angle);
   let glint = studio(world, reflect(ray, normal), 120);
-  let bare = ALUMINIUM * (glint * 1.5 + 0.35);
+  let bare = ALUMINIUM * (glint * 0.65 + 0.3);
   let ink = INK + glint * GOLD * (0.004 + 0.16 * wall * detail(0.3, footprint));
   color = mix(color, mix(ink, bare, saturate(hot * 1.3)), cut);
   return color;

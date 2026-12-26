@@ -1,3 +1,4 @@
+import { Brush } from './brush.js'
 import { Chips } from './chips.js'
 import { readDrawing, strokeEnd, strokeSegments, wholeStroke } from './drawing.js'
 import { Scratch } from './sound.js'
@@ -5,7 +6,6 @@ import { Tween } from './tween.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 const clamp = (v, min, max) => Math.min(Math.max(v, min), max)
-const mix = (a, b, t) => a + (b - a) * t
 
 // Millimeters. The size and the thickness are the real ones, 9 × 6 × 0.05 inches.
 const HALF = [114.3, 76.2, 0.635]
@@ -20,8 +20,6 @@ const FRESH_WIDTH = 1024
 const RANGE = 1.6
 const COOLING = 1.1 // per second, how fast a new cut gets as dark as the others
 
-const NIB = 0.19 // radius of the tool
-const STEP = 0.35 // mm between two points of a stroke
 const CHIPS = 1.6 // per mm
 
 const FOV = radians(26)
@@ -62,6 +60,7 @@ const chips = new Chips()
 let introduced = false // whether the camera has left the first view
 let side = 0
 let stroke // being drawn
+let brush
 let pinch
 let tilting = false
 let travelled = 0 // by the tool, since the last frame
@@ -159,27 +158,33 @@ function zoomAt(x, y, zoom, point = project(x, y)) {
 
 const getPosition = ({ clientX, clientY }) => [clientX, clientY]
 
-function getRadius(event) {
-  const isPen = event.pointerType === 'pen' && event.pressure > 0
-  return isPen ? mix(NIB * 0.55, NIB * 1.5, event.pressure) : NIB
-}
+const getPressure = ({ pointerType, pressure }) =>
+  pointerType === 'pen' && pressure > 0 ? pressure : undefined
 
-function engrave(event) {
-  const point = project(...getPosition(event))
+function engrave(point) {
+  if (!point) return
   const last = stroke.at(-1)
-  const distance = last ? Math.hypot(point[0] - last[0], point[1] - last[1]) : Infinity
-  if (distance < STEP / Math.sqrt(view.zoom.value)) return
-  stroke.push([...point, getRadius(event)].map((v) => Math.round(v * 1000) / 1000))
+  stroke.push(point.map((v) => Math.round(v * 1000) / 1000))
   engraver.engrave(side, strokeSegments(stroke, stroke.length - 1))
   if (!last || !isOnMetal(point)) return
+  const distance = Math.hypot(point[0] - last[0], point[1] - last[1])
+  if (!distance) return
   travelled += distance
-  const direction = scale(subtract(point, last), 1 / distance)
+  const direction = [(point[0] - last[0]) / distance, (point[1] - last[1]) / distance]
   for (chipsDue += distance * CHIPS; chipsDue > 1; chipsDue--)
-    chips.spawn([...point, LIFT + HALF[2] * 2], direction)
+    chips.spawn([point[0], point[1], LIFT + HALF[2] * 2], direction)
+}
+
+function startStroke(event) {
+  const point = project(...getPosition(event))
+  brush = new Brush(point, getPressure(event))
+  stroke = []
+  engrave([...point, brush.radius])
 }
 
 function endStroke() {
   if (!stroke) return
+  engrave(brush.end())
   engraver.engrave(side, strokeEnd(stroke))
   strokes[side].push(stroke)
   stroke = undefined
@@ -222,8 +227,7 @@ function onPointerDown(event) {
   if (isOnPlaque(project(...getPosition(event)))) {
     scratch ??= new Scratch()
     scratch.context.resume()
-    stroke = []
-    engrave(event)
+    startStroke(event)
   } else tilting = true
 }
 
@@ -241,8 +245,8 @@ function onPointerMove(event) {
     const distance = Math.hypot(...subtract(a, b))
     zoomAt(...scale(add(a, b), 0.5), (pinch.zoom * distance) / pinch.distance, pinch.point)
   } else if (stroke) {
-    const events = event.getCoalescedEvents?.() ?? []
-    for (const e of events.length ? events : [event]) engrave(e)
+    // One point per frame, like tldraw: the time between points sets the smoothing and the thickness
+    engrave(brush.move(project(...position), getPressure(event) ?? brush.pressure))
   } else if (tilting) {
     const [dx, dy] = subtract(position, last)
     view.yaw.to(clamp(view.yaw.value - dx * 0.004, -MAX_YAW, MAX_YAW), 0)
