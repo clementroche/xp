@@ -3,7 +3,7 @@ import { createSolid } from './solids.js'
 import { Tween } from './tween.js'
 
 const SAMPLES = 4
-const PICTURE = 'rgba16float' // the scanlines go over 1
+const PICTURE = 'rgba16float' // colours of the tape go under 0 and over 1
 const FLOATS_PER_VERTEX = 6
 
 const FOV = (40 * Math.PI) / 180
@@ -30,24 +30,14 @@ const LAYER = { from: 0.25, to: 3.75 }
 const MARGIN = 0.75 // between the walls and the sides of the screen
 const LINE = 1 // half the width of an edge, in CSS pixels
 
-const REST = {
-  wave: 0.7,
-  jitter: 0.1,
-  speed: 0.08,
-  roll: 0,
-  scanlines: 1,
-  shift: [0.0005, 0.001],
-}
-const GLITCH = {
-  wave: 30,
-  jitter: 30,
-  speed: 0.5,
-  roll: 5,
-  scanlines: 6,
-  shift: [0.002, 0.002],
-}
-const GRAIN = 0.1
+// The tape, in good condition and when it skips
+const REST = { wave: 0.7, jitter: 0.15, speed: 0.08, roll: 0, wear: 1, color: 1.2 }
+const GLITCH = { wave: 30, jitter: 30, speed: 0.5, roll: 5, wear: 8, color: 1.6 }
+const PITCH = 2.5 // height of a line, in CSS pixels
+const SCANLINES = 0.28
+const NOISE = 0.11
 const GLOW = 0.25
+const HIT = { from: 3, to: 12, fade: 5 } // speeds that shake the tape a little and a lot, then per second
 const INTRO = 4 // seconds
 const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
 
@@ -58,6 +48,7 @@ const cursor = document.querySelector('.cursor')
 const isCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const glitch = new Tween(0)
+const impact = { y: 0, strength: 0 }
 const tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
 
 // What the camera sees, in the plane of the headline
@@ -78,6 +69,7 @@ const world = new World({
     { normal: [0, 0, -layer], distance: -LAYER.from },
   ],
   project: (point, depth) => point.map((v) => (v * (DISTANCE - depth)) / DISTANCE),
+  onHit: shake,
 })
 
 function addSolids() {
@@ -93,6 +85,14 @@ function addSolids() {
     const z = (layer * (LAYER.from + LAYER.to)) / 2
     world.add(solid, layer, [columns[i] * (view.width - 2 * MARGIN), y, z])
   })
+}
+
+// A hit shakes the lines around it, unless they already shake more
+function shake([, y, z], speed) {
+  const strength = Math.min((speed - HIT.from) / (HIT.to - HIT.from), 1)
+  if (isCalm || strength <= impact.strength) return
+  impact.y = 0.5 - (y * DISTANCE) / (DISTANCE - z) / view.height
+  impact.strength = strength
 }
 
 function onPointerMove(event) {
@@ -293,7 +293,7 @@ async function init() {
   device.queue.writeBuffer(vertexBuffer, 0, vertexData)
   const sceneBuffer = createBuffer(96, GPUBufferUsage.UNIFORM)
   const solidsBuffer = createBuffer(SOLIDS.length * 32, GPUBufferUsage.STORAGE)
-  const tapeBuffer = createBuffer(48, GPUBufferUsage.UNIFORM)
+  const tapeBuffer = createBuffer(64, GPUBufferUsage.UNIFORM)
   const trilinear = device.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -317,13 +317,26 @@ async function init() {
     })
   const sceneGroup = bind(sceneLayout, sceneBuffer, solidsBuffer, headline.createView(), trilinear)
 
+  // The exact number of pixels, when the browser tells: the scanlines would show any stretching
+  let exact = [0, 0]
+  const observer = new ResizeObserver(([{ devicePixelContentBoxSize: box }]) => {
+    exact = [box[0].inlineSize, box[0].blockSize]
+  })
+  try {
+    observer.observe(canvas, { box: 'device-pixel-content-box' })
+  } catch {
+    // Not in Safari
+  }
+
   let targets
   function resize() {
     const ratio = Math.min(window.devicePixelRatio, 2)
     const limit = device.limits.maxTextureDimension2D
     const fit = (v) => Math.max(1, Math.min(Math.round(v), limit))
-    const width = fit(canvas.clientWidth * ratio)
-    const height = fit(canvas.clientHeight * ratio)
+    // Only to correct the rounding: it can be late, or for a denser screen
+    const correct = (v, i) => fit(Math.abs(exact[i] - v) <= 1 ? exact[i] : v)
+    const width = correct(canvas.clientWidth * ratio, 0)
+    const height = correct(canvas.clientHeight * ratio, 1)
     if (targets && canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
@@ -400,17 +413,14 @@ async function init() {
       tilt.x, tilt.y, view.width * HEADLINE_WIDTH, 0,
       LINE * ratio, 0, 0, 0,
     ]))
-    const mix = (from, to) => from + (to - from) * glitch.value
+    impact.strength *= Math.exp(-delta * HIT.fade)
+    const mix = (name) => REST[name] + (GLITCH[name] - REST[name]) * glitch.value
     // prettier-ignore
     device.queue.writeBuffer(tapeBuffer, 0, new Float32Array([
-      canvas.clientWidth, canvas.clientHeight, time,
-      mix(REST.wave, GLITCH.wave),
-      mix(REST.jitter, GLITCH.jitter),
-      mix(REST.speed, GLITCH.speed),
-      mix(REST.roll, GLITCH.roll),
-      mix(REST.scanlines, GLITCH.scanlines),
-      ...REST.shift.map((v, i) => mix(v, GLITCH.shift[i])),
-      GRAIN, GLOW,
+      canvas.clientWidth, canvas.clientHeight, time, Math.max(2, Math.round(PITCH * ratio)),
+      mix('wave'), mix('jitter'), mix('speed'), mix('roll'),
+      impact.y, impact.strength, isCalm ? 0 : mix('wear'), SCANLINES,
+      mix('color'), NOISE, GLOW, 0,
     ]))
 
     const encoder = device.createCommandEncoder()

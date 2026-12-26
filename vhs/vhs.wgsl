@@ -1,16 +1,22 @@
-// A worn tape on an old TV: lines that slide sideways, colours that don't line up, scanlines, a glow
-// and grain.
+// A worn VHS tape, on the screen of an old TV.
+//
+// The tape works by whole lines: each one slides on its own, with its own noise. It keeps the
+// brightness rather sharp, but smears the colour to the right. The picture is black and white, so all
+// the colour comes from the tape mistaking fine details for it.
 
 struct Tape {
   resolution: vec2f, // in CSS pixels
   time: f32,
+  pitch: f32, // height of a line, in pixels of the screen
   wave: f32, // slow bends that go down the picture
   jitter: f32, // of each line
   speed: f32,
   roll: f32, // how many pictures it has rolled by
+  impact: vec2f, // how far down the screen, how strong
+  wear: f32, // snow, dropouts and torn lines
   scanlines: f32,
-  shift: vec2f, // of the red and of the blue, in opposite directions
-  grain: f32,
+  color: f32,
+  noise: f32,
   glow: f32,
 }
 
@@ -21,8 +27,16 @@ struct Tape {
 
 override HORIZONTAL = true;
 
-const RADIUS = 6;
-const SCANLINES = 2000.0; // radians from the top to the bottom
+const TAU = 6.283185;
+const RADIUS = 6; // of the glow
+const RATE = 30.0; // pictures per second on the tape, for all that flickers
+const CARRIER = 4.3; // width of a detail that turns into colour, in CSS pixels
+const SMEAR = 28; // of the colour, in CSS pixels
+const REACH = 14.0; // of a line towards the next one, in CSS pixels
+const REACH_STEPS = 10.0;
+const TORN = 0.03; // height of the strip at the bottom, where the video heads switch
+const BAND = vec3f(15.0, 4.5, 0.05); // tracking: seconds between two, to cross the screen, height
+const IMPACT = 0.07; // height of the lines that a hit shakes
 
 struct Varyings {
   @builtin(position) clip: vec4f,
@@ -50,21 +64,123 @@ fn noise(x: f32) -> f32 {
   return 2.0 * mix(slopes.x * t, slopes.y * (t - 1.0), ease);
 }
 
-fn play(uv: vec2f) -> vec3f {
-  let y = uv.y + tape.time * tape.speed;
-  // To the power of 3, for bends that are rare but large
-  let bend = pow(abs(noise(y * 4.5) * 0.2), 3.0) * sign(noise(y * 4.5)) * tape.wave * tape.wave;
-  let slide = bend + noise(y * 75.0) * tape.jitter * 0.001;
-  let place = vec2f(uv.x + slide, uv.y + tape.roll);
+// From 0 to 1, stretched along a line and different on the next one
+fn streaks(x: f32, seed: f32) -> f32 {
+  let cell = floor(x);
+  return mix(hash(vec2f(cell, seed)), hash(vec2f(cell + 1.0, seed)), smoothstep(0.0, 1.0, fract(x)));
+}
 
-  let color = vec3f(
-    textureSampleLevel(source, repeated, place + tape.shift, 0.0).r,
-    textureSampleLevel(source, repeated, place, 0.0).g,
-    textureSampleLevel(source, repeated, place - tape.shift, 0.0).b,
+fn bump(distance: f32, size: f32) -> f32 {
+  return exp(-distance * distance / (size * size));
+}
+
+// How badly the tape is read at this height, from 0 to about 1
+fn tracking(y: f32) -> f32 {
+  let turn = tape.time / BAND.x;
+  // Not always after the same time, and never in the first seconds
+  let start = 0.45 + 0.2 * hash(vec2f(floor(turn), 3.0));
+  let progress = (fract(turn) - start) * BAND.x / BAND.y;
+  return bump(y - 1.2 + progress * 1.4, BAND.z);
+}
+
+fn brightness(place: vec2f) -> f32 {
+  // Past the sides there is no picture, it doesn't come back on the other one
+  let inside = step(0.0, place.x) * step(place.x, 1.0);
+  return dot(textureSampleLevel(source, repeated, place, 0.0).rgb, vec3f(0.299, 0.587, 0.114)) * inside;
+}
+
+fn toRgb(y: f32, iq: vec2f) -> vec3f {
+  return y + vec3f(
+    dot(iq, vec2f(0.956, 0.621)),
+    dot(iq, vec2f(-0.272, -0.647)),
+    dot(iq, vec2f(-1.106, 1.703)),
   );
-  // Green lines between pink ones
-  let line = fract(place.y) * SCANLINES;
-  return color * (1.0 + 0.1 * tape.scanlines + vec3f(sin(line), cos(line), sin(line)) * 0.4 * tape.scanlines);
+}
+
+struct Line {
+  y: f32, // of its middle
+  seed: f32, // changes with each picture
+  torn: f32,
+  band: f32,
+  hit: f32,
+  slide: f32,
+}
+
+fn getLine(index: f32) -> Line {
+  var line: Line;
+  let y = (index + 0.5) * tape.pitch / f32(textureDimensions(source).y);
+  let picture = floor(tape.time * RATE);
+  line.y = y;
+  line.seed = index + fract(picture * 0.6180339) * 4096.0;
+  line.torn = smoothstep(1.0 - TORN, 1.0, y);
+  line.band = tracking(y) * min(tape.wear, 1.0);
+  line.hit = tape.impact.y * bump(y - tape.impact.x, IMPACT);
+
+  // To the power of 3, for bends that are rare but large
+  let own = hash(vec2f(line.seed, 1.0)) - 0.5;
+  let flow = y + tape.time * tape.speed;
+  let bend = noise(flow * 4.5) * 0.2;
+  line.slide = bend * bend * bend * tape.wave * tape.wave
+    + (noise(flow * 75.0) + own * 0.2) * tape.jitter * 0.001
+    + line.torn * line.torn * 0.12 + line.torn * own * 0.05
+    + line.band * (own * 0.015 + 0.012)
+    + line.hit * (own * 0.02 + noise(y * 40.0 + picture) * 0.09);
+  return line;
+}
+
+@fragment
+fn tapeFragment(in: Varyings) -> @location(0) vec4f {
+  let index = floor(in.clip.y / tape.pitch);
+  let line = getLine(index);
+  let seed = line.seed;
+  let pixel = 1.0 / tape.resolution;
+
+  // Lines that slide a lot are read at their middle only, to be as sharp as each other
+  let height = mix(in.uv.y, line.y, smoothstep(0.5, 3.0, abs(line.slide) * tape.resolution.x));
+  let place = vec2f(in.uv.x + line.slide, height + tape.roll);
+
+  // Rather sharp, but it reaches to where the next line has gone: a thin edge doesn't break into dots
+  let gap = clamp(getLine(index + 1.0).slide - line.slide, -REACH * pixel.x, REACH * pixel.x);
+  var luma = brightness(place) * 0.6
+    + (brightness(place - vec2f(pixel.x * 0.7, 0.0)) + brightness(place + vec2f(pixel.x * 0.7, 0.0))) * 0.2;
+  for (var i = 1.0; i <= REACH_STEPS; i += 1.0) {
+    luma = max(luma, brightness(place + vec2f(gap * i / REACH_STEPS, 0.0)) * 0.8);
+  }
+
+  // Colour is stored as a fast wave on top of the brightness, so details as thin as the wave are read
+  // as colour, late and blurred. The hue turns slowly from line to line.
+  let phase = index * 0.11 + floor(tape.time * RATE) * 0.05;
+  var iq = vec2f(0.0);
+  var weights = 0.0;
+  for (var i = 0; i < SMEAR; i++) {
+    let offset = f32(i);
+    let weight = (offset + 1.0) * exp(-offset / 5.0);
+    let x = place.x - offset * pixel.x;
+    let angle = x * tape.resolution.x / CARRIER * TAU + phase;
+    iq += vec2f(cos(angle), sin(angle)) * brightness(vec2f(x, place.y)) * weight;
+    weights += weight;
+  }
+  iq *= 2.0 * tape.color / weights;
+
+  // Noise
+  let x = in.uv.x * tape.resolution.x;
+  let grain = streaks(x / 5.0, seed) * 0.6 + streaks(x / 1.3, seed + 0.5) * 0.4 - 0.5;
+  luma += grain * tape.noise * (1.0 + 0.15 * tape.wear);
+  iq += (vec2f(streaks(x / 40.0, seed + 0.2), streaks(x / 40.0, seed + 0.7)) - 0.5) * tape.noise * 0.35;
+
+  // Snow, where the tape is hardly read
+  let lost = clamp(line.torn * 0.8 * min(tape.wear, 1.0) + line.band * 0.55 + line.hit * 0.5, 0.0, 1.0);
+  let snow = streaks(x / 9.0, seed + 0.3) * streaks(x / 2.0, seed + 0.9);
+  luma = mix(luma, luma * 0.7, lost) + smoothstep(0.75 - lost * 0.4, 1.0, snow) * lost;
+
+  // Dropouts: where the tape has lost its coating, a line starts white then fades
+  let chance = 0.0009 * tape.wear + lost * 0.03;
+  let edge = hash(vec2f(seed, 5.0)) * tape.resolution.x;
+  let size = 12.0 + 90.0 * pow(hash(vec2f(seed, 6.0)), 3.0);
+  let dropout = step(hash(vec2f(seed, 4.0)), chance) * step(edge, x) * exp(-max(x - edge, 0.0) / size);
+  luma = mix(luma, 0.9, dropout * step(0.05, dropout));
+
+  return vec4f(toRgb(luma, iq), 1.0);
 }
 
 @fragment
@@ -75,21 +191,22 @@ fn blur(in: Varyings) -> @location(0) vec4f {
   for (var i = -RADIUS; i <= RADIUS; i++) {
     let offset = f32(i);
     let weight = exp(-0.5 * offset * offset / 9.0);
-    sum += textureSampleLevel(source, repeated, in.uv + texel * offset, 0.0).rgb * weight;
+    let color = textureSampleLevel(source, repeated, in.uv + texel * offset, 0.0).rgb;
+    sum += clamp(color, vec3f(0.0), vec3f(1.0)) * weight;
     weights += weight;
   }
   return vec4f(sum / weights, 1.0);
 }
 
 @fragment
-fn tapeFragment(in: Varyings) -> @location(0) vec4f {
-  return vec4f(play(in.uv), 1.0);
-}
-
-@fragment
 fn screenFragment(in: Varyings) -> @location(0) vec4f {
-  let picture = textureSampleLevel(source, repeated, in.uv, 0.0).rgb;
+  let picture = clamp(textureSampleLevel(source, repeated, in.uv, 0.0).rgb, vec3f(0.0), vec3f(1.0));
   let glow = textureSampleLevel(blurred, repeated, in.uv, 0.0).rgb * tape.glow;
-  let grain = hash(floor(in.uv * tape.resolution) + fract(tape.time * 7.13) * 911.0) - 0.5;
-  return vec4f(1.0 - (1.0 - min(picture, vec3f(1.0))) * (1.0 - glow) - grain * tape.grain, 1.0);
+  let color = 1.0 - (1.0 - picture) * (1.0 - glow);
+  // They belong to the screen, so they don't move, and are as many pixels high as each other. Green
+  // is a little lower than red and blue.
+  let angle = floor(in.clip.y % tape.pitch) / tape.pitch * TAU;
+  let light = 0.5 + 0.5 * cos(vec3f(angle, angle - 0.7, angle));
+  // Brighter between them, to make up for the darker lines
+  return vec4f(color * mix(vec3f(1.0), light, tape.scanlines) * (1.0 + 0.5 * tape.scanlines), 1.0);
 }

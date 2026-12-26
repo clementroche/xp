@@ -151,11 +151,11 @@ class Body {
   }
 }
 
-// `normal` goes from `body` to the other one, which is a wall or the pointer when it isn't a body
+// Returns how fast they hit each other. `normal` goes from `body` to the other one, which is a wall or the pointer when it isn't a body
 function bounce(body, { normal, point }, { other, velocity = [0, 0, 0] }) {
   const relative = subtract(other ? other.velocityAt(point) : velocity, body.velocityAt(point))
   const approach = dot(relative, normal)
-  if (approach >= 0) return
+  if (approach >= 0) return 0
   const give = (direction) => body.give(point, direction) + (other?.give(point, direction) ?? 0)
   const strength = (-(1 + BOUNCE) * approach) / give(normal)
 
@@ -168,13 +168,15 @@ function bounce(body, { normal, point }, { other, velocity = [0, 0, 0] }) {
   }
   body.push(scale(impulse, -1), point)
   other?.push(impulse, point)
+  return -approach
 }
 
 export class World {
   // `getWalls` returns the planes around a layer, as { normal, distance }: a point is outside when it
   // is further than the distance along the normal.
-  constructor({ getWalls, project }) {
+  constructor({ getWalls, project, onHit }) {
     this.getWalls = getWalls
+    this.onHit = onHit // with where it is, and how fast
     this.project = project // from the screen to the depth of a body
     this.bodies = []
     this.pointer = { target: null, position: null, velocity: [0, 0] }
@@ -249,7 +251,7 @@ export class World {
       edges: [[0, 0, 1]],
     })
     if (!contact) return
-    bounce(body, contact, { velocity: [...velocity, 0] })
+    this.onHit(contact.point, bounce(body, contact, { velocity: [...velocity, 0] }))
     body.move(scale(contact.normal, -contact.depth))
   }
 
@@ -259,7 +261,7 @@ export class World {
     if (distance > a.solid.radius + b.solid.radius) return
     const contact = collide(a, b)
     if (!contact) return
-    bounce(a, contact, { other: b })
+    this.onHit(contact.point, bounce(a, contact, { other: b }))
     const share = b.solid.mass / (a.solid.mass + b.solid.mass)
     a.move(scale(contact.normal, -contact.depth * share))
     b.move(scale(contact.normal, contact.depth * (1 - share)))
@@ -271,7 +273,8 @@ export class World {
       const side = furthest(body.points, normal)
       const depth = side.distance - distance
       if (depth <= 0) continue
-      bounce(body, { normal, point: average(side.points) }, {})
+      const point = average(side.points)
+      this.onHit(point, bounce(body, { normal, point }, {}))
       body.move(scale(normal, -depth))
     }
   }
