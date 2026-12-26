@@ -1,6 +1,8 @@
 // The agent: its bones move on the CPU, which leaves its pose at hand for the trails.
 
-import { compose, multiply } from './math.js'
+import { compose, cross, dot, multiply, normalize, subtract } from './math.js'
+
+const SHARP = Math.cos((16 * Math.PI) / 180) // between two faces, for their edge to be in the trails
 
 function lerpInto(out, values, size, from, to, t) {
   for (let i = 0; i < size; i++) out[i] = values[from * size + i] * (1 - t) + values[to * size + i] * t
@@ -27,7 +29,7 @@ export function createCharacter({ nodes, skin, clips }) {
   const weights = join('weights', Float32Array)
   const indices = [...parts[0].indices, ...[...parts[1].indices].map((index) => index + counts[0])]
 
-  // Each edge once. Vertices are split where the normal changes, so they are compared by place.
+  // Each sharp edge once. Vertices are split where the normal changes, so they are compared by place.
   const places = new Map()
   const same = Array.from({ length: count }, (_, i) => {
     const key = [0, 1, 2].map((axis) => rest[i * 3 + axis].toFixed(4)).join()
@@ -35,11 +37,18 @@ export function createCharacter({ nodes, skin, clips }) {
     return places.get(key)
   })
   const edges = new Map()
+  const getPoint = (i) => [...rest.subarray(i * 3, i * 3 + 3)]
   for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.slice(i, i + 3).map(getPoint)
+    const normal = normalize(cross(subtract(b, a), subtract(c, a)))
     for (let side = 0; side < 3; side++) {
       const a = same[indices[i + side]]
       const b = same[indices[i + ((side + 1) % 3)]]
-      if (a !== b) edges.set(Math.min(a, b) * count + Math.max(a, b), [a, b])
+      if (a === b) continue
+      const key = Math.min(a, b) * count + Math.max(a, b)
+      const edge = edges.get(key)
+      if (edge) edge.isSharp = dot(edge.normal, normal) < SHARP
+      else edges.set(key, { points: [a, b], normal, isSharp: true })
     }
   }
 
@@ -61,7 +70,7 @@ export function createCharacter({ nodes, skin, clips }) {
     positions,
     counts,
     indices,
-    edges: [...edges.values()],
+    edges: [...edges.values()].filter(({ isSharp }) => isSharp).map(({ points }) => points),
 
     play(name) {
       times[name] = 0

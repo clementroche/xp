@@ -20,6 +20,8 @@ const DOTS_VERTICES = 100 * 100 * 6
 const POST_SIZE = 512
 
 export const TRAILS = 8
+// Its size, roughly
+const AGENT = { depth: 0.5, height: 1.1 }
 
 const ALPHA = {
   color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
@@ -80,7 +82,8 @@ export async function createScene(canvas, level, character) {
     characterVertices[i * FLOATS_PER_VERTEX + 8] = i < bodyCount ? MATERIAL.body : MATERIAL.white
   }
   const agent = addMesh({ vertices: characterVertices, indices: character.indices })
-  const trail = new Float32Array(character.edges.length * 8)
+  // The edges of the agent, then the path of its dash
+  const trail = new Float32Array((character.edges.length + 1) * 8)
   const trails = Array.from({ length: TRAILS }, () => addLines(trail))
 
   function createBuffer(data, usage) {
@@ -163,7 +166,7 @@ export async function createScene(canvas, level, character) {
       fragment: { module: postModule, entryPoint: fragment, targets: [{ format }], constants },
     })
 
-  const [solid, line, trailLine, dots, checkpoint, bright, blurX, blurY, final] = await Promise.all([
+  const [solid, line, trailLine, trailPath, dots, checkpoint, bright, blurX, blurY, final] = await Promise.all([
     createPipeline('solidVertex', 'solidFragment', {
       buffers: [
         {
@@ -180,6 +183,7 @@ export async function createScene(canvas, level, character) {
     }),
     createPipeline('lineVertex', 'lineFragment'),
     createPipeline('lineVertex', 'trailFragment', { blend: ALPHA }),
+    createPipeline('pathVertex', 'pathFragment', { blend: ALPHA }),
     createPipeline('dotsVertex', 'dotsFragment', { buffers: [], blend: ALPHA }),
     createPipeline('checkpointVertex', 'checkpointFragment', { blend: ALPHA }),
     createPostPipeline('brightFragment', FORMAT),
@@ -245,14 +249,18 @@ export async function createScene(canvas, level, character) {
     }
   }
 
-  // The agent, turned and moved to its place
-  function placeAgent({ x, y, z, angle }, write) {
+  // The agent, turned and moved to its place. `stretch` is how far its back and its feet are left behind.
+  function placeAgent({ x, y, z, angle, stretch: [sx, sy, sz] = [0, 0, 0] }, write) {
     const { positions } = character
     const cos = Math.cos(angle)
     const sin = Math.sin(angle)
+    const length = Math.hypot(sx, sz) || 1
     for (let i = 0; i < positions.length / 3; i++) {
       const [px, py, pz] = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]
-      write(i, x + px * cos + pz * sin, y + py, z - px * sin + pz * cos)
+      const [ox, oz] = [px * cos + pz * sin, pz * cos - px * sin]
+      const back = Math.min(Math.max(0.5 - (ox * sx + oz * sz) / length / AGENT.depth, 0), 1)
+      const behind = back * 0.6 + Math.max(1 - py / AGENT.height, 0) * 0.4
+      write(i, x + ox - sx * behind, y + py - sy * behind, z + oz - sz * behind)
     }
   }
 
@@ -260,14 +268,15 @@ export async function createScene(canvas, level, character) {
   let seedTime = 0
 
   return {
-    // Leaves the shape of the agent behind, as lines
-    setTrail(index, place) {
+    // Leaves the shape of the agent behind, and a line of light up to where it goes
+    setTrail(index, place, end) {
       const placed = []
       placeAgent(place, (i, ...point) => (placed[i] = point))
       character.edges.forEach(([a, b], i) => {
         trail.set(placed[a], i * 8)
         trail.set(placed[b], i * 8 + 4)
       })
+      trail.set([place.x, place.y, place.z, 0, ...end], character.edges.length * 8)
       device.queue.writeBuffer(pointBuffer, trails[index].first * 32, trail)
     },
 
@@ -388,7 +397,15 @@ export async function createScene(canvas, level, character) {
         pass.draw(24, checkpointsAt.count, 0, checkpointsAt.first)
       }
       pass.setPipeline(trailLine)
-      visibleTrails.slice(0, trailsAt.count).forEach(({ index }, i) => drawLines(trails[index], trailsAt.first + i, 1))
+      const edges = character.edges.length
+      const drawnTrails = visibleTrails.slice(0, trailsAt.count)
+      drawnTrails.forEach(({ index }, i) => {
+        drawLines({ first: trails[index].first, count: edges }, trailsAt.first + i, 1)
+      })
+      pass.setPipeline(trailPath)
+      drawnTrails.forEach(({ index }, i) => {
+        drawLines({ first: trails[index].first + edges, count: 1 }, trailsAt.first + i, 1)
+      })
       pass.end()
 
       for (const { pipeline, view, group } of targets.passes) {

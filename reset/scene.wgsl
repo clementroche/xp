@@ -225,7 +225,42 @@ fn lineFragment(in: Line) -> @location(0) vec4f {
 
 @fragment
 fn trailFragment(in: Line) -> @location(0) vec4f {
-  return vec4f(GREEN * in.alpha, in.alpha);
+  // It breaks apart, edge by edge, before it is gone
+  if (in.threshold > in.alpha * 1.6) {
+    discard;
+  }
+  let alpha = 0.2 + 0.6 * in.alpha;
+  return vec4f(GREEN, 1.0) * alpha;
+}
+
+// ---- The light that a dash leaves on the ground, from the last position to the new one
+
+const PATH_WIDTH = 0.36;
+
+struct Path {
+  @builtin(position) clip: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) alpha: f32,
+}
+
+@vertex
+fn pathVertex(@builtin(vertex_index) index: u32, @location(0) instance: vec4f) -> Path {
+  const CORNERS = array(vec2f(0, -1), vec2f(1, -1), vec2f(0, 1), vec2f(0, 1), vec2f(1, -1), vec2f(1, 1));
+  let corner = CORNERS[index % 6u];
+  let start = points[index / 6u * 2u].xyz;
+  let end = points[index / 6u * 2u + 1u].xyz;
+  let along = (end - start).xz;
+  let across = vec2f(-along.y, along.x) / max(length(along), 1e-6) * corner.y * PATH_WIDTH / 2.0;
+  let world = mix(start, end, corner.x) + vec3f(across.x, 0.03, across.y);
+  return Path(uniforms.projection * uniforms.view * vec4f(world, 1.0), corner, instance.w);
+}
+
+@fragment
+fn pathFragment(in: Path) -> @location(0) vec4f {
+  // Its end catches up with the agent
+  let shown = smoothstep(0.0, 0.3, in.uv.x * 0.7 + in.alpha * 1.3 - 0.7);
+  let edge = smoothstep(0.78, 0.85, abs(in.uv.y));
+  return vec4f(GREEN, 1.0) * mix(0.3, 1.0, edge) * shown * sqrt(in.alpha);
 }
 
 // ---- Dots on the ground, that wave like a sheet
