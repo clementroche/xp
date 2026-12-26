@@ -16,6 +16,7 @@ struct Scene {
   line: f32, // half the width of an edge, in pixels
   camera: f32, // how far it is from the headline
   pixel: f32, // its size, at a distance of 1
+  stamp: vec2f, // how much of its texture is on the screen
 }
 
 struct Solid {
@@ -200,4 +201,17 @@ fn headlineVertex(@builtin(vertex_index) index: u32) -> HeadlineVaryings {
 @fragment
 fn headlineFragment(in: HeadlineVaryings) -> @location(0) vec4f {
   return textureSample(headline, trilinear, in.uv);
+}
+
+// The date, that the camera wrote on the tape. It takes the place of the headline in the bindings.
+@vertex
+fn stampVertex(@builtin(vertex_index) index: u32) -> HeadlineVaryings {
+  let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+  let clip = vec4f(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0, 0.0, 1.0);
+  return HeadlineVaryings(clip, corner * scene.stamp);
+}
+
+@fragment
+fn stampFragment(in: HeadlineVaryings) -> @location(0) vec4f {
+  return textureSampleLevel(headline, trilinear, in.uv, 0.0);
 }

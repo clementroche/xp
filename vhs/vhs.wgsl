@@ -25,9 +25,11 @@ struct Tape {
 @group(0) @binding(1) var repeated: sampler;
 @group(0) @binding(2) var source: texture_2d<f32>;
 @group(0) @binding(3) var blurred: texture_2d<f32>;
+@group(0) @binding(4) var player: texture_2d<f32>;
 
 override HORIZONTAL = true;
 
+const COLUMN = 2.0; // width of a pixel of the display, in CSS pixels
 const TAU = 6.283185;
 const RADIUS = 6; // of the glow
 const RATE = 30.0; // pictures per second on the tape, for all that flickers
@@ -177,7 +179,12 @@ fn tapeFragment(in: Varyings) -> @location(0) vec4f {
   let dropout = step(hash(vec2f(seed, 4.0)), chance) * step(edge, x) * exp(-max(x - edge, 0.0) / size);
   luma = mix(luma, 0.9, dropout * step(0.05, dropout));
 
-  return vec4f(toRgb(luma, iq), 1.0);
+  // The player and the TV write over the picture, out of reach of the tape. Its alpha is already
+  // multiplied.
+  let column = in.uv.x * tape.resolution.x / COLUMN;
+  let spot = vec2f(column, index + 0.5) / vec2f(textureDimensions(player));
+  let display = textureSampleLevel(player, repeated, spot, 0.0);
+  return vec4f(toRgb(luma, iq) * (1.0 - display.a) + display.rgb, 1.0);
 }
 
 @fragment

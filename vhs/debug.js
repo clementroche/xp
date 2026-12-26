@@ -31,7 +31,7 @@ const STYLE = `
   .toggle, .panel { position: fixed; right: 12px; background: rgb(12 12 12 / 0.85); color: #fff; }
   .toggle { bottom: 12px; height: 40px; padding: 0 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
   .panel {
-    top: 64px; width: 320px; max-width: calc(100% - 24px); max-height: calc(100% - 128px);
+    top: 136px; width: 320px; max-width: calc(100% - 24px); max-height: calc(100% - 200px);
     overflow: auto; overscroll-behavior: contain; padding: 4px 16px 16px; font-size: 13px;
   }
   .panel[hidden] { display: none; }

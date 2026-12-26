@@ -1,3 +1,4 @@
+import { COLUMN, layers, MARGIN as INSET, ROW, updateDisplay, VOLUME } from './display.js'
 import { World } from './physics.js'
 import { createSolid } from './solids.js'
 import { createSound } from './sound.js'
@@ -65,6 +66,7 @@ const random = ([min, max]) => min + Math.random() * (max - min)
 const sound = createSound(slider.valueAsNumber)
 const glitch = new Tween(0)
 const band = { wait: random(BAND.every), y: BAND.from }
+let skipping = 0 // seconds left
 const impact = { y: 0, strength: 0 }
 const tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
 
@@ -155,6 +157,7 @@ function onPointerUp(event) {
 // The tape skips, then the picture comes back
 function skip() {
   if (isCalm) return
+  skipping = HICCUP.duration
   glitch.to(Math.max(glitch.value, HICCUP.amount), 0)
   glitch.to(0, HICCUP.duration, easeOutQuint)
 }
@@ -163,6 +166,8 @@ function loseTracking() {
   band.wait = 0
   band.y = BAND.from
 }
+
+const isBandOn = () => !isCalm && band.wait <= 0
 
 function moveBand(delta) {
   band.wait -= delta
@@ -181,7 +186,6 @@ function throwOne() {
 }
 
 function updateButton() {
-  button.textContent = sound.isOn ? 'Sound on' : 'Sound off'
   button.setAttribute('aria-pressed', sound.isOn)
 }
 
@@ -197,6 +201,16 @@ function startSound({ target }) {
   if (!controls.contains(target) && !sound.isOn) toggleSound()
 }
 
+// Over what the display shows of them, whose lines are `line` CSS pixels high
+function placeControls(line) {
+  const { style } = controls
+  style.setProperty('--row', `${ROW * line}px`)
+  style.setProperty('--step', `${VOLUME.width * COLUMN}px`)
+  style.setProperty('--bars', VOLUME.bars)
+  style.top = `${(INSET.y - 3) * line}px`
+  style.right = `${INSET.x * COLUMN}px`
+}
+
 function setVolume() {
   sound.setVolume(slider.valueAsNumber)
   // Moving it turns the sound on
@@ -206,11 +220,10 @@ function setVolume() {
 let rolls = 0
 
 function updateSound(delta) {
-  const isBandOn = !isCalm && band.wait <= 0
   sound.update({
     skip: glitch.value,
     // Fades in and out at the ends of the screen
-    band: isBandOn ? Math.min(Math.max(Math.min(band.y, 1 - band.y) * 5 + 0.5, 0), 1) : 0,
+    band: isBandOn() ? Math.min(Math.max(Math.min(band.y, 1 - band.y) * 5 + 0.5, 0), 1) : 0,
   })
   const newRolls = Math.round(glitch.value * GLITCH.roll)
   if (newRolls < rolls) sound.roll()
@@ -335,6 +348,7 @@ async function init() {
       { binding: 1, visibility: FRAGMENT, sampler: {} },
       { binding: 2, visibility: FRAGMENT, texture: {} },
       { binding: 3, visibility: FRAGMENT, texture: {} },
+      { binding: 4, visibility: FRAGMENT, texture: {} },
     ],
   })
   const layout = (bindGroupLayout) =>
@@ -360,31 +374,43 @@ async function init() {
       vertex: { module: vhsModule },
       fragment: { module: vhsModule, entryPoint, constants, targets: [{ format: targetFormat }] },
     })
-  const [solidPipeline, headlinePipeline, tapePipeline, blurX, blurY, screenPipeline] =
-    await Promise.all([
-      createScenePipeline('solid', {
-        buffers: [
-          {
-            arrayStride: FLOATS_PER_VERTEX * 4,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x3' },
-            ],
-          },
-        ],
-        depth: { depthWriteEnabled: true, depthCompare: 'less' },
-      }),
-      createScenePipeline('headline', {
-        topology: 'triangle-strip',
-        target: { blend: { color: blend, alpha: blend } },
-        // Always between the two layers, by the order they are drawn in
-        depth: { depthWriteEnabled: false, depthCompare: 'always' },
-      }),
-      createPass('tapeFragment', PICTURE),
-      createPass('blur', PICTURE, { HORIZONTAL: 1 }),
-      createPass('blur', PICTURE, { HORIZONTAL: 0 }),
-      createPass('screenFragment', format),
-    ])
+  const [
+    solidPipeline,
+    headlinePipeline,
+    stampPipeline,
+    tapePipeline,
+    blurX,
+    blurY,
+    screenPipeline,
+  ] = await Promise.all([
+    createScenePipeline('solid', {
+      buffers: [
+        {
+          arrayStride: FLOATS_PER_VERTEX * 4,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x3' },
+            { shaderLocation: 1, offset: 12, format: 'float32x3' },
+          ],
+        },
+      ],
+      depth: { depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    createScenePipeline('headline', {
+      topology: 'triangle-strip',
+      target: { blend: { color: blend, alpha: blend } },
+      // Always between the two layers, by the order they are drawn in
+      depth: { depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    createScenePipeline('stamp', {
+      topology: 'triangle-strip',
+      target: { blend: { color: blend, alpha: blend } },
+      depth: { depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    createPass('tapeFragment', PICTURE),
+    createPass('blur', PICTURE, { HORIZONTAL: 1 }),
+    createPass('blur', PICTURE, { HORIZONTAL: 0 }),
+    createPass('screenFragment', format),
+  ])
 
   const createBuffer = (size, usage) =>
     device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
@@ -396,7 +422,7 @@ async function init() {
   }
   const vertexBuffer = createFilled(vertices, GPUBufferUsage.VERTEX)
   const planesBuffer = createFilled(planes, GPUBufferUsage.STORAGE)
-  const sceneBuffer = createBuffer(96, GPUBufferUsage.UNIFORM)
+  const sceneBuffer = createBuffer(112, GPUBufferUsage.UNIFORM)
   const solidsBuffer = createBuffer(world.bodies.length * 48, GPUBufferUsage.STORAGE)
   const tapeBuffer = createBuffer(64, GPUBufferUsage.UNIFORM)
   const trilinear = device.createSampler({
@@ -420,14 +446,9 @@ async function init() {
         resource: resource instanceof GPUBuffer ? { buffer: resource } : resource,
       })),
     })
-  const sceneGroup = bind(
-    sceneLayout,
-    sceneBuffer,
-    solidsBuffer,
-    headline.createView(),
-    trilinear,
-    planesBuffer,
-  )
+  const bindScene = (picture) =>
+    bind(sceneLayout, sceneBuffer, solidsBuffer, picture.createView(), trilinear, planesBuffer)
+  const sceneGroup = bindScene(headline)
 
   // The exact number of pixels, when the browser tells: the scanlines would show any stretching
   let exact = [0, 0]
@@ -463,13 +484,31 @@ async function init() {
     }
     const size = [width, height]
     const multisampled = { sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT }
+    // Its lines are those of the screen
+    const pitch = Math.max(2, Math.round(PITCH * ratio))
+    const display = [Math.ceil(canvas.clientWidth / COLUMN), Math.ceil(height / pitch)]
+    const createDisplay = () => {
+      const { COPY_DST, RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage
+      const usage = COPY_DST | RENDER_ATTACHMENT | TEXTURE_BINDING
+      const texture = device.createTexture({ size: display, format: 'rgba8unorm', usage })
+      textures.push(texture)
+      return texture
+    }
+    const [player, camera] = [createDisplay(), createDisplay()]
+    const playerView = player.createView()
+    placeControls((pitch * canvas.clientHeight) / height)
     // The glow is as wide on a dense screen as on any other
     const half = [fit(canvas.clientWidth / 2), fit(canvas.clientHeight / 2)]
     const [scene, picture, glowX, glowY] = [create(size), create(size), create(half), create(half)]
     const read = (source, blurred = source) =>
-      bind(vhsLayout, tapeBuffer, repeated, source, blurred)
+      bind(vhsLayout, tapeBuffer, repeated, source, blurred, playerView)
     targets = {
       textures,
+      pitch,
+      display,
+      written: { player, camera },
+      isWritten: false,
+      stampGroup: bindScene(camera),
       scene,
       color: create(size, multisampled),
       depth: create(size, { ...multisampled, format: 'depth24plus' }),
@@ -480,6 +519,25 @@ async function init() {
       ],
       screenGroup: read(picture, glowY),
     }
+  }
+
+  function drawDisplay() {
+    const changes = updateDisplay(...targets.display, {
+      time,
+      isSkipping: skipping > 0,
+      isTracking: isBandOn(),
+      isOn: sound.isOn,
+      volume: slider.valueAsNumber,
+    })
+    for (const [name, texture] of Object.entries(targets.written)) {
+      if (!changes[name] && targets.isWritten) continue
+      device.queue.copyExternalImageToTexture(
+        { source: layers[name] },
+        { texture, premultipliedAlpha: true },
+        targets.display,
+      )
+    }
+    targets.isWritten = true
   }
 
   function drawFullscreen(encoder, pipeline, view, group) {
@@ -509,9 +567,11 @@ async function init() {
     last = now
     resize()
     time += delta
+    skipping -= delta
     glitch.update(delta)
     moveBand(delta)
     updateSound(delta)
+    drawDisplay()
 
     const easing = 1 - Math.exp(-delta * TILT_EASING)
     tilt.x += (tilt.targetX - tilt.x) * easing
@@ -528,12 +588,13 @@ async function init() {
       ...viewProjection(),
       tilt.x, tilt.y, view.width * HEADLINE_WIDTH, 0,
       LINE * ratio, DISTANCE, view.height / DISTANCE / canvas.height, 0,
+      canvas.clientWidth / COLUMN / targets.display[0], canvas.height / targets.pitch / targets.display[1], 0, 0,
     ]))
     impact.strength *= Math.exp(-delta * HIT.fade)
     const mix = (name) => REST[name] + (GLITCH[name] - REST[name]) * glitch.value
     // prettier-ignore
     device.queue.writeBuffer(tapeBuffer, 0, new Float32Array([
-      canvas.clientWidth, canvas.clientHeight, time, Math.max(2, Math.round(PITCH * ratio)),
+      canvas.clientWidth, canvas.clientHeight, time, targets.pitch,
       mix('wave'), mix('jitter'), mix('speed'), mix('roll'),
       impact.y, impact.strength, isCalm ? 0 : mix('wear'), SCANLINES,
       mix('color'), NOISE, GLOW, band.y,
@@ -557,6 +618,9 @@ async function init() {
     pass.setPipeline(headlinePipeline)
     pass.draw(4)
     drawLayer(pass, 1)
+    pass.setPipeline(stampPipeline)
+    pass.setBindGroup(0, targets.stampGroup)
+    pass.draw(4)
     pass.end()
 
     for (const step of targets.passes) drawFullscreen(encoder, ...step)
