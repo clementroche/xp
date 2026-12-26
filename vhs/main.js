@@ -21,12 +21,16 @@ const TILT_EASING = 4 // per second
 // Solids float on two layers, in front of the headline (1) and behind it (-1), and stay on theirs
 const SOLIDS = [
   ['box', 1],
-  ['tetrahedron', -1],
   ['icosahedron', -1],
   ['octahedron', 1],
-  ['tetrahedron', 1],
+  ['tetrahedron', -1],
+  ['triangularPrism', 1],
+  ['hexagonalPrism', -1],
+  ['dodecahedron', 1],
+  ['pyramid', -1],
+  ['cuboctahedron', -1],
 ]
-const SMALL = { below: 768, size: 0.65 }
+const SMALL = { below: 768, size: 0.65, count: 6 } // only the first ones
 const LAYER = { from: 0.25, to: 3.75 }
 const MARGIN = 0.75 // between the walls and the sides of the screen
 const LINE = 1 // half the width of an edge, in CSS pixels
@@ -86,20 +90,26 @@ const world = new World({
 })
 
 function addSolids() {
-  const size = window.innerWidth <= SMALL.below ? SMALL.size : 1
-  const cached = {}
-  // One per column, so that none starts inside another
-  const columns = SOLIDS.map((_, i) => (i + 0.5) / SOLIDS.length - 0.5).sort(
-    () => Math.random() - 0.5,
-  )
-  SOLIDS.forEach(([name, layer], i) => {
-    const solid = (cached[name] ??= createSolid(name, size))
-    const y = (Math.random() - 0.5) * (view.height - 2 * (MARGIN + size))
-    const z = (layer * (LAYER.from + LAYER.to)) / 2
-    const body = world.add(solid, layer, [columns[i] * (view.width - 2 * MARGIN), y, z])
-    body.name = name
-    body.rang = 0 // when
-  })
+  const isSmall = window.innerWidth <= SMALL.below
+  const size = isSmall ? SMALL.size : 1
+  const solids = isSmall ? SOLIDS.slice(0, SMALL.count) : SOLIDS
+  const room = [view.width - 2 * MARGIN, view.height - 2 * MARGIN]
+  const isWide = room[0] > room[1]
+  for (const layer of [-1, 1]) {
+    const names = solids.filter((solid) => solid[1] === layer).map(([name]) => name)
+    // Spread along the longest side of the screen, so that none starts inside another
+    const places = names.map((_, i) => (i + 0.5) / names.length - 0.5)
+    places.sort(() => Math.random() - 0.5)
+    names.forEach((name, i) => {
+      const along = places[i] * Math.max(...room)
+      const across = (Math.random() - 0.5) * Math.max(Math.min(...room) - 2 * size, 0)
+      const z = (layer * (LAYER.from + LAYER.to)) / 2
+      const position = isWide ? [along, across, z] : [across, along, z]
+      const body = world.add(createSolid(name, size), layer, position)
+      body.name = name
+      body.rang = 0 // when
+    })
+  }
 }
 
 function onHit(point, speed, ...bodies) {
@@ -299,22 +309,24 @@ async function init() {
   const vhsModule = device.createShaderModule({ label: 'vhs', code: vhsCode })
 
   addSolids()
-  // The same solid twice shares its triangles
-  const ranges = new Map()
   const vertices = []
-  for (const { solid } of world.bodies) {
-    if (ranges.has(solid)) continue
-    ranges.set(solid, [solid.triangles.length, vertices.length])
+  const planes = []
+  for (const body of world.bodies) {
+    const { solid } = body
+    body.vertices = [solid.triangles.length, vertices.length]
+    body.planes = [planes.length, solid.planes.length]
     vertices.push(...solid.triangles)
+    planes.push(...solid.planes)
   }
 
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const sceneLayout = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
-      { binding: 1, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 1, visibility: VERTEX | FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 2, visibility: FRAGMENT, texture: {} },
       { binding: 3, visibility: FRAGMENT, sampler: {} },
+      { binding: 4, visibility: FRAGMENT, buffer: { type: 'read-only-storage' } },
     ],
   })
   const vhsLayout = device.createBindGroupLayout({
@@ -376,11 +388,16 @@ async function init() {
 
   const createBuffer = (size, usage) =>
     device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-  const vertexData = new Float32Array(vertices.flat())
-  const vertexBuffer = createBuffer(vertexData.byteLength, GPUBufferUsage.VERTEX)
-  device.queue.writeBuffer(vertexBuffer, 0, vertexData)
+  const createFilled = (rows, usage) => {
+    const data = new Float32Array(rows.flat())
+    const buffer = createBuffer(data.byteLength, usage)
+    device.queue.writeBuffer(buffer, 0, data)
+    return buffer
+  }
+  const vertexBuffer = createFilled(vertices, GPUBufferUsage.VERTEX)
+  const planesBuffer = createFilled(planes, GPUBufferUsage.STORAGE)
   const sceneBuffer = createBuffer(96, GPUBufferUsage.UNIFORM)
-  const solidsBuffer = createBuffer(SOLIDS.length * 32, GPUBufferUsage.STORAGE)
+  const solidsBuffer = createBuffer(world.bodies.length * 48, GPUBufferUsage.STORAGE)
   const tapeBuffer = createBuffer(64, GPUBufferUsage.UNIFORM)
   const trilinear = device.createSampler({
     magFilter: 'linear',
@@ -403,7 +420,14 @@ async function init() {
         resource: resource instanceof GPUBuffer ? { buffer: resource } : resource,
       })),
     })
-  const sceneGroup = bind(sceneLayout, sceneBuffer, solidsBuffer, headline.createView(), trilinear)
+  const sceneGroup = bind(
+    sceneLayout,
+    sceneBuffer,
+    solidsBuffer,
+    headline.createView(),
+    trilinear,
+    planesBuffer,
+  )
 
   // The exact number of pixels, when the browser tells: the scanlines would show any stretching
   let exact = [0, 0]
@@ -472,7 +496,7 @@ async function init() {
     pass.setPipeline(solidPipeline)
     world.bodies.forEach((body, i) => {
       if (body.layer !== layer) return
-      const [count, first] = ranges.get(body.solid)
+      const [count, first] = body.vertices
       pass.draw(count, 1, first, i)
     })
   }
@@ -494,14 +518,16 @@ async function init() {
     tilt.y += (tilt.targetY - tilt.y) * easing
 
     const poses = world.update(delta)
-    const solids = poses.flatMap(({ position, rotation }) => [...rotation, ...position, 0])
+    const solids = poses.flatMap(({ position, rotation }, i) => {
+      return [...rotation, ...position, 0, ...world.bodies[i].planes, 0, 0]
+    })
     device.queue.writeBuffer(solidsBuffer, 0, new Float32Array(solids))
     const ratio = canvas.width / canvas.clientWidth
     // prettier-ignore
     device.queue.writeBuffer(sceneBuffer, 0, new Float32Array([
       ...viewProjection(),
       tilt.x, tilt.y, view.width * HEADLINE_WIDTH, 0,
-      LINE * ratio, 0, 0, 0,
+      LINE * ratio, DISTANCE, view.height / DISTANCE / canvas.height, 0,
     ]))
     impact.strength *= Math.exp(-delta * HIT.fade)
     const mix = (name) => REST[name] + (GLITCH[name] - REST[name]) * glitch.value

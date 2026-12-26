@@ -4,45 +4,40 @@ const GOLDEN = (1 + Math.sqrt(5)) / 2
 const EPSILON = 1e-4
 const signs = [-1, 1]
 
-// Every solid has a radius of 1, apart from the box, whose side is 1. As they are all regular, they
-// are as hard to turn around any axis: their inertia is a single number, here for a mass of 1.
-const DEFINITIONS = {
-  box: {
-    points: signs.flatMap((x) => signs.flatMap((y) => signs.map((z) => [x / 2, y / 2, z / 2]))),
-    volume: 1,
-    inertia: 1 / 6,
-  },
-  tetrahedron: {
-    points: [
-      [1, 1, 1],
-      [-1, -1, 1],
-      [-1, 1, -1],
-      [1, -1, -1],
-    ].map(normalize),
-    volume: 8 / (9 * Math.sqrt(3)),
-    inertia: 2 / 15,
-  },
-  octahedron: {
-    points: [0, 1, 2].flatMap((axis) =>
-      signs.map((sign) => [0, 1, 2].map((i) => (i === axis ? sign : 0))),
-    ),
-    volume: 4 / 3,
-    inertia: 1 / 5,
-  },
-  icosahedron: {
-    points: signs
-      .flatMap((a) =>
-        signs.flatMap((b) => [
-          [0, a, b * GOLDEN],
-          [a, b * GOLDEN, 0],
-          [b * GOLDEN, 0, a],
-        ]),
-      )
-      .map(normalize),
-    volume: 2.536,
-    inertia: 0.2895,
-  },
+// The corners around the middle of a regular polygon
+const polygon = (sides, radius, y) =>
+  Array.from({ length: sides }, (_, i) => {
+    const angle = (i / sides) * 2 * Math.PI
+    return [Math.cos(angle) * radius, y, Math.sin(angle) * radius]
+  })
+// A coordinate at 0, the others at ±a and ±b, in the three directions
+const rectangles = (a, b) =>
+  signs.flatMap((s) =>
+    signs.flatMap((t) => [
+      [0, s * a, t * b],
+      [s * a, t * b, 0],
+      [t * b, 0, s * a],
+    ]),
+  )
+const cube = signs.flatMap((x) => signs.flatMap((y) => signs.map((z) => [x, y, z])))
+
+// Convex, with their centre of mass at 0. The heights of the prisms and of the pyramid make them as
+// hard to turn around any axis as the regular ones: the inertia of a solid is a single number.
+const POINTS = {
+  box: cube,
+  tetrahedron: cube.filter(([x, y, z]) => x * y * z > 0),
+  octahedron: [0, 1, 2].flatMap((axis) =>
+    signs.map((sign) => [0, 1, 2].map((i) => (i === axis ? sign : 0))),
+  ),
+  icosahedron: rectangles(1, GOLDEN),
+  dodecahedron: [...cube, ...rectangles(1 / GOLDEN, GOLDEN)],
+  cuboctahedron: rectangles(1, 1),
+  hexagonalPrism: signs.flatMap((sign) => polygon(6, 1, sign * Math.sqrt(5 / 8))),
+  triangularPrism: signs.flatMap((sign) => polygon(3, 1, sign * Math.sqrt(3 / 8))),
+  pyramid: [...polygon(4, 1, -Math.sqrt(1 / 6)), [0, Math.sqrt(3 / 2), 0]],
 }
+// From the centre to the furthest corner. It's 1 for the others.
+const RADII = { box: Math.sqrt(3) / 2 }
 
 // The faces of a convex solid, from its points only: each plane that has all the others behind it
 function findFaces(points) {
@@ -82,36 +77,45 @@ function unique(directions) {
   )
 }
 
-// Triangles, each corner with how far it is from the three sides: a pixel is on an edge when one of
-// these gets to 0. The diagonal of a square is no edge, so nothing gets to 0 there.
+// Each corner with the normal of its face
 function triangulate(faces) {
-  return faces.flatMap(({ corners }) =>
-    corners.slice(2).flatMap((_, i) => {
-      const isFirst = i === 0
-      const isLast = i === corners.length - 3
-      return [
-        [...corners[0], 1, Number(!isLast), Number(!isFirst)],
-        [...corners[i + 1], 0, 1, Number(!isFirst)],
-        [...corners[i + 2], 0, Number(!isLast), 1],
-      ]
-    }),
+  return faces.flatMap(({ normal, corners }) =>
+    corners
+      .slice(2)
+      .flatMap((corner, i) => [corners[0], corners[i + 1], corner].map((p) => [...p, ...normal])),
   )
 }
 
+// Adds up the tetrahedra that go from the centre to each triangle, with a density of 1
+function weigh(triangles) {
+  let mass = 0
+  let inertia = 0
+  for (let i = 0; i < triangles.length; i += 3) {
+    const [a, b, c] = triangles.slice(i, i + 3).map((corner) => corner.slice(0, 3))
+    const volume = Math.abs(dot(a, cross(b, c))) / 6
+    const sum = add(add(a, b), c)
+    mass += volume
+    inertia += (volume / 30) * (dot(a, a) + dot(b, b) + dot(c, c) + dot(sum, sum))
+  }
+  return { mass, inertia }
+}
+
 export function createSolid(name, size = 1) {
-  const { volume, inertia, ...definition } = DEFINITIONS[name]
-  const points = definition.points.map((point) => scale(point, size))
+  const radius = (RADII[name] ?? 1) * size
+  const longest = Math.max(...POINTS[name].map((point) => Math.hypot(...point)))
+  const points = POINTS[name].map((point) => scale(point, radius / longest))
   const faces = findFaces(points)
   const sides = faces.flatMap(({ corners }) =>
     corners.map((corner, i) => normalize(subtract(corners[(i + 1) % corners.length], corner))),
   )
+  const triangles = triangulate(faces)
   return {
     points,
     normals: unique(faces.map(({ normal }) => normal)),
     edges: unique(sides),
-    triangles: triangulate(faces),
-    radius: Math.max(...points.map((point) => Math.hypot(...point))),
-    mass: volume * size ** 3,
-    inertia: volume * size ** 3 * inertia * size ** 2,
+    triangles,
+    planes: faces.map(({ normal, corners }) => [...normal, dot(normal, corners[0])]),
+    radius,
+    ...weigh(triangles),
   }
 }

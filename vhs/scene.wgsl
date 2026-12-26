@@ -1,45 +1,175 @@
-// The headline, and solids that are black with white edges.
+// The headline, and solids of dark glass with white edges. Behind a face, rays go on through the solid:
+// they bend, show the edges at the back, and come out on the headline or on the lights.
+
+const GLASS = vec3f(1.42, 1.45, 1.49); // how much it bends red, green and blue
+const BOUNCES = 3; // inside a solid
+const SMOKE = 0.35; // light lost per unit of glass
+const BACK = 0.4; // edges at the back, next to those in front
+
+// Tubes on the ceiling and on the floor, only seen in the glass
+const TUBES = vec3f(5.5, 3.0, 0.16); // how high, how far apart, half their width
+const TUBE_LIGHT = vec2f(5.0, 1.6); // ceiling, floor
 
 struct Scene {
   viewProjection: mat4x4f,
   headline: vec4f, // rotation around x, rotation around y, size
   line: f32, // half the width of an edge, in pixels
+  camera: f32, // how far it is from the headline
+  pixel: f32, // its size, at a distance of 1
 }
 
 struct Solid {
   rotation: vec4f,
   position: vec4f,
+  planes: vec4f, // the first one, how many
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read> solids: array<Solid>;
 @group(0) @binding(2) var headline: texture_2d<f32>;
 @group(0) @binding(3) var trilinear: sampler;
+@group(0) @binding(4) var<storage, read> planes: array<vec4f>; // normal, distance
 
 struct SolidVaryings {
   @builtin(position) clip: vec4f,
-  @location(0) sides: vec3f,
+  @location(0) position: vec3f, // both in the space of the solid
+  @location(1) @interpolate(flat) normal: vec3f,
+  @location(2) @interpolate(flat) index: u32,
+}
+
+fn rotate(q: vec4f, v: vec3f) -> vec3f {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+
+fn unrotate(q: vec4f, v: vec3f) -> vec3f {
+  return rotate(vec4f(-q.xyz, q.w), v);
 }
 
 @vertex
 fn solidVertex(
   @location(0) position: vec3f,
-  @location(1) sides: vec3f,
+  @location(1) normal: vec3f,
   @builtin(instance_index) index: u32,
 ) -> SolidVaryings {
   let solid = solids[index];
-  let t = 2.0 * cross(solid.rotation.xyz, position);
-  let rotated = position + solid.rotation.w * t + cross(solid.rotation.xyz, t);
-  return SolidVaryings(scene.viewProjection * vec4f(rotated + solid.position.xyz, 1.0), sides);
+  let world = rotate(solid.rotation, position) + solid.position.xyz;
+  return SolidVaryings(scene.viewProjection * vec4f(world, 1.0), position, normal, index);
+}
+
+// How much of a pixel is on an edge, for a ray that meets a face at this point. An edge is where
+// another plane cuts the one of the face.
+fn edges(solid: Solid, normal: vec3f, point: vec3f, ray: vec3f, pixel: f32) -> f32 {
+  var line = 0.0;
+  for (var i = u32(solid.planes.x); i < u32(solid.planes.x + solid.planes.y); i++) {
+    let plane = planes[i];
+    let across = plane.xyz - dot(plane.xyz, normal) * normal;
+    let size = length(across);
+    // The face itself, or the opposite one
+    if (size < 0.001) { continue; }
+    let away = across / size;
+    let distance = (plane.w - dot(plane.xyz, point)) / size;
+    // A pixel covers more of a face that is seen from the side
+    let slant = length(away - normal * dot(ray, away) / dot(ray, normal));
+    let pixels = distance / (pixel * slant);
+    line = max(line, 1.0 - smoothstep(scene.line - 0.5, scene.line + 0.5, pixels));
+  }
+  return line;
+}
+
+fn fresnel(cosine: f32) -> f32 {
+  return 0.04 + 0.96 * pow(1.0 - saturate(cosine), 5.0);
+}
+
+// What a ray sees once it's out, in the space of the world
+fn surroundings(origin: vec3f, ray: vec3f, pixel: f32) -> vec3f {
+  var light = vec3f(0.0);
+
+  // The same turn as the headline, the other way
+  let s = sin(scene.headline.xy);
+  let c = cos(scene.headline.xy);
+  let toHeadline = mat3x3f(
+    vec3f(c.y, 0.0, s.y),
+    vec3f(s.y * s.x, c.x, -c.y * s.x),
+    vec3f(-s.y * c.x, s.x, c.y * c.x),
+  );
+  let start = toHeadline * origin;
+  let along = toHeadline * ray;
+  let far = -start.z / along.z;
+  if (far > 0.0) {
+    let uv = (start.xy + along.xy * far) / scene.headline.z * vec2f(1.0, -1.0) + 0.5;
+    if (all(uv == saturate(uv))) {
+      let texels = f32(textureDimensions(headline).x) * pixel / scene.headline.z;
+      light = textureSampleLevel(headline, trilinear, uv, log2(max(texels, 1.0))).rgb;
+    }
+  }
+
+  let isUp = ray.y > 0.0;
+  let height = select(-TUBES.x, TUBES.x, isUp);
+  let hit = origin + ray * (height - origin.y) / (ray.y + select(-0.001, 0.001, isUp));
+  let offset = abs(fract(hit.x / TUBES.y) - 0.5) * TUBES.y;
+  let tube = 1.0 - smoothstep(TUBES.z * 0.5, TUBES.z * 1.5, offset);
+  // As long as the room
+  let ends = 1.0 - smoothstep(5.0, 9.0, length(hit.xz));
+  return light + tube * ends * select(TUBE_LIGHT.y, TUBE_LIGHT.x, isUp);
+}
+
+// What is seen through a face, for one colour
+fn glass(solid: Solid, start: vec3f, normal: vec3f, view: vec3f, bend: f32, pixel: f32) -> vec3f {
+  var ray = refract(view, normal, 1.0 / bend);
+  var point = start;
+  var strength = 1.0;
+  var light = vec3f(0.0);
+  for (var bounce = 0; bounce < BOUNCES; bounce++) {
+    // The first plane that it goes out by
+    var travel = 1e6;
+    var exit = vec3f(0.0);
+    for (var i = u32(solid.planes.x); i < u32(solid.planes.x + solid.planes.y); i++) {
+      let plane = planes[i];
+      let speed = dot(plane.xyz, ray);
+      if (speed < 0.0001) { continue; }
+      let distance = max((plane.w - dot(plane.xyz, point)) / speed, 0.0);
+      if (distance < travel) {
+        travel = distance;
+        exit = plane.xyz;
+      }
+    }
+    point += ray * travel;
+    strength *= exp(-SMOKE * travel);
+    light += strength * BACK * edges(solid, exit, point, ray, pixel);
+
+    // Some of it goes out, unless it comes too much from the side, and the rest stays in
+    let out = refract(ray, -exit, bend);
+    if (any(out != vec3f(0.0))) {
+      let reflected = fresnel(dot(out, exit));
+      let origin = rotate(solid.rotation, point) + solid.position.xyz;
+      let seen = surroundings(origin, rotate(solid.rotation, out), pixel);
+      light += strength * (1.0 - reflected) * seen;
+      strength *= reflected;
+    }
+    ray = reflect(ray, exit);
+  }
+  return light;
 }
 
 @fragment
 fn solidFragment(in: SolidVaryings) -> @location(0) vec4f {
-  // As far as the diagonal of a square is concerned, it's 1 all over the triangle: no width there
-  let pixel = max(fwidth(in.sides), vec3f(1e-6));
-  let distance = in.sides / pixel;
-  let edges = 1.0 - smoothstep(vec3f(scene.line - 0.5), vec3f(scene.line + 0.5), distance);
-  return vec4f(vec3f(max(max(edges.x, edges.y), edges.z)), 1.0);
+  let solid = solids[in.index];
+  let camera = unrotate(solid.rotation, vec3f(0.0, 0.0, scene.camera) - solid.position.xyz);
+  let offset = in.position - camera;
+  let view = normalize(offset);
+  let pixel = scene.pixel * length(offset);
+
+  let line = edges(solid, in.normal, in.position, view, pixel);
+  let reflected = fresnel(-dot(view, in.normal));
+  let through = vec3f(
+    glass(solid, in.position, in.normal, view, GLASS.r, pixel).r,
+    glass(solid, in.position, in.normal, view, GLASS.g, pixel).g,
+    glass(solid, in.position, in.normal, view, GLASS.b, pixel).b,
+  );
+  let origin = rotate(solid.rotation, in.position) + solid.position.xyz;
+  let mirrored = surroundings(origin, rotate(solid.rotation, reflect(view, in.normal)), pixel);
+  return vec4f(mix(mix(through, mirrored, reflected), vec3f(1.0), line), 1.0);
 }
 
 struct HeadlineVaryings {

@@ -8,7 +8,17 @@ const MAINS = 50 // Hz
 const LAYERS = ['hiss', 'hum', 'tracking', 'dropouts', 'glitch', 'hits']
 
 // Lighter solids are higher. Partials are far from a musical scale, like struck metal.
-const PITCHES = { box: 520, tetrahedron: 1130, octahedron: 760, icosahedron: 340 }
+const PITCHES = {
+  tetrahedron: 1130,
+  pyramid: 940,
+  triangularPrism: 850,
+  octahedron: 760,
+  box: 520,
+  hexagonalPrism: 455,
+  cuboctahedron: 395,
+  icosahedron: 340,
+  dodecahedron: 290,
+}
 const PARTIALS = [
   [1, 1, 0.5],
   [2.76, 0.5, 0.28],
