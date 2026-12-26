@@ -1,4 +1,5 @@
 import { COLUMN, layers, MARGIN as INSET, ROW, updateDisplay, VOLUME } from './display.js'
+import { drawLogo } from './logo.js'
 import { World } from './physics.js'
 import { createSolid } from './solids.js'
 import { createSound } from './sound.js'
@@ -13,8 +14,6 @@ const DISTANCE = 10 // from the camera to the headline
 const NEAR = 0.1
 const FAR = 100
 
-// Still hosted by the original
-const HEADLINE = 'https://2021.basement.studio/images/textures/hero.png'
 const HEADLINE_WIDTH = 6 / (2 * Math.tan(FOV / 2) * DISTANCE) // over the width of the screen
 const TILT = 0.1 // radians, when the pointer is on a side
 const TILT_EASING = 4 // per second
@@ -47,7 +46,8 @@ const HIT = { from: 3, to: 12, fade: 5 } // speeds that shake the tape a little 
 // The tracking is lost now and then, in a band that goes up: seconds between two, to cross the screen
 const BAND = { every: [9, 18], duration: 4.5, from: 1.2, to: -0.2 }
 const DROPOUTS = 2 // heard per second, when the tape doesn't skip
-const INTRO = 4 // seconds
+const INTRO = 2.5 // seconds
+const OPENING = { delay: 1.2, end: 10 } // of the channel, in seconds. Then only its colours move.
 const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
 
 const easeInQuint = (t) => t ** 5
@@ -227,35 +227,6 @@ const loadText = async (name) => {
   return response.text()
 }
 
-// Same words and same places as the picture, for when it can't be loaded
-function drawHeadline() {
-  const picture = new OffscreenCanvas(2048, 2048)
-  const context = picture.getContext('2d')
-  context.lineWidth = 6
-  context.lineJoin = 'round'
-  context.strokeStyle = '#fff'
-  const write = (text, [left, right, bottom], { size, weight = 900, outline = false }) => {
-    context.font = `${weight} ${size}px 'Archivo Black', 'Arial Black', system-ui, sans-serif`
-    context.save()
-    context.translate(left, bottom)
-    context.scale((right - left) / context.measureText(text).width, 1)
-    if (outline) context.strokeText(text, 0, 0)
-    context.fillStyle = outline ? '#000' : '#fff'
-    context.fillText(text, 0, 0)
-    context.restore()
-  }
-  write('A', [135, 420, 951], { size: 350, outline: true })
-  write('DIGITAL', [500, 1920, 951], { size: 350 })
-  write('STUDIO', [500, 1920, 1260], { size: 350, outline: true })
-  write('making cool shit that performs.', [1265, 1915, 1362], { size: 52, weight: 500 })
-  return picture.convertToBlob()
-}
-
-async function loadHeadline() {
-  const response = await fetch(HEADLINE).catch(() => null)
-  return response?.ok ? response.blob() : drawHeadline()
-}
-
 // With its smaller versions, for the thin lines not to break
 async function createTexture(device, blob) {
   const { width, height } = await createImageBitmap(blob)
@@ -293,7 +264,7 @@ async function init() {
   const [sceneCode, vhsCode, headline] = await Promise.all([
     loadText('./scene.wgsl'),
     loadText('./vhs.wgsl'),
-    loadHeadline().then((blob) => createTexture(device, blob)),
+    drawLogo().then((blob) => createTexture(device, blob)),
   ])
   const sceneModule = device.createShaderModule({ label: 'scene', code: sceneCode })
   const vhsModule = device.createShaderModule({ label: 'vhs', code: vhsCode })
@@ -563,7 +534,8 @@ async function init() {
       ...viewProjection(),
       tilt.x, tilt.y, view.width * HEADLINE_WIDTH, 0,
       LINE * ratio, DISTANCE, view.height / DISTANCE / canvas.height, 0,
-      canvas.clientWidth / COLUMN / targets.display[0], canvas.height / targets.pitch / targets.display[1], 0, 0,
+      canvas.clientWidth / COLUMN / targets.display[0], canvas.height / targets.pitch / targets.display[1],
+      isCalm ? OPENING.end : time - OPENING.delay, 0,
     ]))
     impact.strength *= Math.exp(-delta * HIT.fade)
     const mix = (name) => REST[name] + (GLITCH[name] - REST[name]) * glitch.value

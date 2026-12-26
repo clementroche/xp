@@ -1,4 +1,4 @@
-// The headline, and solids of dark glass with white edges. Behind a face, rays go on through the solid:
+// The logo of the channel, and solids of dark glass with white edges. Behind a face, rays go on through the solid:
 // they bend, show the edges at the back, and come out on the headline or on the lights.
 
 const GLASS = vec3f(1.42, 1.45, 1.49); // how much it bends red, green and blue
@@ -10,6 +10,13 @@ const BACK = 0.4; // edges at the back, next to those in front
 const TUBES = vec3f(5.5, 3.0, 0.16); // how high, how far apart, half their width
 const TUBE_LIGHT = vec2f(5.0, 1.6); // ceiling, floor
 
+// The ring, in the space of the logo, which goes from 0 to 1
+const RING_CENTER = vec2f(0.56, 0.5);
+const RING_TILT = vec2f(0.966, 0.259); // cosine and sine
+const RING_SIZE = vec2f(0.34, 0.225); // outside, inside
+const RING_OPEN = 0.56; // how much it's turned to the camera
+const RING_SPIN = 0.22; // turns per second
+
 struct Scene {
   viewProjection: mat4x4f,
   headline: vec4f, // rotation around x, rotation around y, size
@@ -17,6 +24,7 @@ struct Scene {
   camera: f32, // how far it is from the headline
   pixel: f32, // its size, at a distance of 1
   stamp: vec2f, // how much of its texture is on the screen
+  opening: f32, // seconds since the channel has started
 }
 
 struct Solid {
@@ -78,6 +86,63 @@ fn edges(solid: Solid, normal: vec3f, point: vec3f, ray: vec3f, pixel: f32) -> f
   return line;
 }
 
+// Below 0 inside a hexagon of this size
+fn hexagon(p: vec2f, size: f32) -> f32 {
+  let q = abs(p);
+  return max(q.x * 0.866 + q.y * 0.5, q.y) - size * 0.866;
+}
+
+fn ringDistance(p: vec2f, open: f32) -> f32 {
+  let flat = vec2f(p.x, p.y / open);
+  // The hole is off the centre, for a side to look closer
+  return max(hexagon(flat, RING_SIZE.x), -hexagon(flat + vec2f(0.02, 0.012), RING_SIZE.y));
+}
+
+// Red, yellow, green and blue, all around
+fn wheel(turn: f32) -> vec3f {
+  let colors = array(vec3f(0.95, 0.08, 0.1), vec3f(0.95, 0.85, 0.12), vec3f(0.08, 0.68, 0.2), vec3f(0.1, 0.16, 0.8));
+  let place = fract(turn) * 4.0;
+  let i = u32(place) % 4u;
+  return mix(colors[i], colors[(i + 1u) % 4u], smoothstep(0.1, 0.9, fract(place)));
+}
+
+// `pixel` is the size of one, in the same space as `uv`. Its alpha is already multiplied.
+fn logo(uv: vec2f, pixel: f32) -> vec4f {
+  let time = scene.opening;
+  let offset = (uv - RING_CENTER) * vec2f(1.0, -1.0);
+  let p = vec2f(dot(offset, RING_TILT), dot(offset, vec2f(-RING_TILT.y, RING_TILT.x)));
+  var color = vec4f(0.0);
+
+  // A line of light comes from the left, then gets as short as the ring
+  let head = mix(-0.7, 0.9, smoothstep(0.0, 1.5, time));
+  let ends = mix(0.8, RING_SIZE.x, smoothstep(1.6, 2.3, time));
+  let line = smoothstep(1.5, 0.5, abs(p.y) / pixel) * smoothstep(0.0, 0.25, head - p.x)
+    * step(abs(p.x), ends) * smoothstep(2.6, 2.3, time);
+  color = vec4f(vec3f(1.0, 0.95, 0.8) * line, line);
+
+  // The line was the ring seen from its side
+  let turned = smoothstep(2.2, 3.7, time);
+  if (turned > 0.0) {
+    let open = RING_OPEN * max(turned, 0.01);
+    let distance = ringDistance(p, open);
+    let slope = vec2f(ringDistance(p + vec2f(0.001, 0.0), open), ringDistance(p + vec2f(0.0, 0.001), open)) - distance;
+    let covered = saturate(0.5 - distance / max(length(slope) * 1000.0 * pixel, 0.00001));
+    let turn = atan2(p.y / open, p.x) / 6.283185;
+    let light = mix(vec3f(1.0, 0.95, 0.8), wheel(turn - time * RING_SPIN), smoothstep(2.4, 3.4, time));
+    color = mix(color, vec4f(light, 1.0), covered);
+  }
+
+  // Each word comes in its turn
+  let level = log2(max(f32(textureDimensions(headline).x) * pixel, 1.0));
+  let letters = textureSampleLevel(headline, trilinear, uv, level);
+  let first = letters.a - max(letters.g, letters.b);
+  let shown = max(first, 0.0) * smoothstep(0.8, 1.6, time)
+    + letters.g * smoothstep(3.4, 3.6, time)
+    + letters.b * smoothstep(3.7, 4.3, time);
+  let amount = shown / max(letters.a, 0.001);
+  return vec4f(vec3f(letters.r * amount), shown) + color * (1.0 - shown);
+}
+
 fn fresnel(cosine: f32) -> f32 {
   return 0.04 + 0.96 * pow(1.0 - saturate(cosine), 5.0);
 }
@@ -100,8 +165,7 @@ fn surroundings(origin: vec3f, ray: vec3f, pixel: f32) -> vec3f {
   if (far > 0.0) {
     let uv = (start.xy + along.xy * far) / scene.headline.z * vec2f(1.0, -1.0) + 0.5;
     if (all(uv == saturate(uv))) {
-      let texels = f32(textureDimensions(headline).x) * pixel / scene.headline.z;
-      light = textureSampleLevel(headline, trilinear, uv, log2(max(texels, 1.0))).rgb;
+      light = logo(uv, pixel / scene.headline.z).rgb;
     }
   }
 
@@ -200,7 +264,8 @@ fn headlineVertex(@builtin(vertex_index) index: u32) -> HeadlineVaryings {
 // Its alpha is already multiplied
 @fragment
 fn headlineFragment(in: HeadlineVaryings) -> @location(0) vec4f {
-  return textureSample(headline, trilinear, in.uv);
+  let pixel = max(length(dpdx(in.uv)), length(dpdy(in.uv)));
+  return logo(in.uv, pixel);
 }
 
 // The date, that the camera wrote on the tape. It takes the place of the headline in the bindings.

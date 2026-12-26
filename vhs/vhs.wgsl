@@ -1,8 +1,7 @@
 // A worn VHS tape, on the screen of an old TV.
 //
 // The tape works by whole lines: each one slides on its own, with its own noise. It keeps the
-// brightness rather sharp, but smears the colour to the right. The picture is black and white, so all
-// the colour comes from the tape mistaking fine details for it.
+// brightness rather sharp, but smears the colour to the right, and mistakes fine details for colour.
 
 struct Tape {
   resolution: vec2f, // in CSS pixels
@@ -82,10 +81,16 @@ fn tracking(y: f32) -> f32 {
   return bump(y - tape.band, BAND);
 }
 
-fn brightness(place: vec2f) -> f32 {
+fn read(place: vec2f) -> vec3f {
   // Past the sides there is no picture, it doesn't come back on the other one
   let inside = step(0.0, place.x) * step(place.x, 1.0);
-  return dot(textureSampleLevel(source, repeated, place, 0.0).rgb, vec3f(0.299, 0.587, 0.114)) * inside;
+  return textureSampleLevel(source, repeated, place, 0.0).rgb * inside;
+}
+
+const LUMA = vec3f(0.299, 0.587, 0.114);
+
+fn brightness(place: vec2f) -> f32 {
+  return dot(read(place), LUMA);
 }
 
 fn toRgb(y: f32, iq: vec2f) -> vec3f {
@@ -150,16 +155,19 @@ fn tapeFragment(in: Varyings) -> @location(0) vec4f {
   // as colour, late and blurred. The hue turns slowly from line to line.
   let phase = index * 0.11 + floor(tape.time * RATE) * 0.05;
   var iq = vec2f(0.0);
+  var own = vec2f(0.0); // of the picture itself
   var weights = 0.0;
   for (var i = 0; i < SMEAR; i++) {
     let offset = f32(i);
     let weight = (offset + 1.0) * exp(-offset / 5.0);
     let x = place.x - offset * pixel.x;
     let angle = x * tape.resolution.x / CARRIER * TAU + phase;
-    iq += vec2f(cos(angle), sin(angle)) * brightness(vec2f(x, place.y)) * weight;
+    let color = read(vec2f(x, place.y));
+    iq += vec2f(cos(angle), sin(angle)) * dot(color, LUMA) * weight;
+    own += vec2f(dot(color, vec3f(0.596, -0.274, -0.322)), dot(color, vec3f(0.211, -0.523, 0.312))) * weight;
     weights += weight;
   }
-  iq *= 2.0 * tape.color / weights;
+  iq = (iq * 2.0 * tape.color + own) / weights;
 
   // Noise
   let x = in.uv.x * tape.resolution.x;
