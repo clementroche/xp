@@ -15,7 +15,8 @@ const RING_CENTER = vec2f(0.56, 0.5);
 const RING_TILT = vec2f(0.966, 0.259); // cosine and sine
 const RING_SIZE = vec2f(0.34, 0.225); // outside, inside
 const RING_OPEN = 0.56; // how much it's turned to the camera
-const RING_SPIN = 0.22; // turns per second
+const RING_SPIN = 0.22; // turns per second, of its colours
+const RING_FADE = 0.45; // how long the fade is, next to the whole ring
 
 struct Scene {
   viewProjection: mat4x4f,
@@ -92,8 +93,8 @@ fn hexagon(p: vec2f, size: f32) -> f32 {
   return max(q.x * 0.866 + q.y * 0.5, q.y) - size * 0.866;
 }
 
-fn ringDistance(p: vec2f, open: f32) -> f32 {
-  let flat = vec2f(p.x, p.y / open);
+fn ringDistance(p: vec2f) -> f32 {
+  let flat = vec2f(p.x, p.y / RING_OPEN);
   // The hole is off the centre, for a side to look closer
   return max(hexagon(flat, RING_SIZE.x), -hexagon(flat + vec2f(0.02, 0.012), RING_SIZE.y));
 }
@@ -113,23 +114,22 @@ fn logo(uv: vec2f, pixel: f32) -> vec4f {
   let p = vec2f(dot(offset, RING_TILT), dot(offset, vec2f(-RING_TILT.y, RING_TILT.x)));
   var color = vec4f(0.0);
 
-  // A line of light comes from the left, then gets as short as the ring
+  // A line of light crosses from the left to the right
   let head = mix(-0.7, 0.9, smoothstep(0.0, 1.5, time));
-  let ends = mix(0.8, RING_SIZE.x, smoothstep(1.6, 2.3, time));
+  let tail = mix(-1.0, 0.9, smoothstep(1.3, 2.6, time));
   let line = smoothstep(1.5, 0.5, abs(p.y) / pixel) * smoothstep(0.0, 0.25, head - p.x)
-    * step(abs(p.x), ends) * smoothstep(2.6, 2.3, time);
+    * smoothstep(0.0, 0.25, p.x - tail);
   color = vec4f(vec3f(1.0, 0.95, 0.8) * line, line);
 
-  // The line was the ring seen from its side
-  let turned = smoothstep(2.2, 3.7, time);
-  if (turned > 0.0) {
-    let open = RING_OPEN * max(turned, 0.01);
-    let distance = ringDistance(p, open);
-    let slope = vec2f(ringDistance(p + vec2f(0.001, 0.0), open), ringDistance(p + vec2f(0.0, 0.001), open)) - distance;
+  // Then the colours of the ring fade in along it, from its left corner and over the top
+  let turn = atan2(p.y / RING_OPEN, p.x) / 6.283185;
+  let reached = smoothstep(1.7, 3.9, time) * (1.0 + RING_FADE);
+  let visible = smoothstep(0.0, RING_FADE, reached - fract(0.5 - turn));
+  if (visible > 0.0) {
+    let distance = ringDistance(p);
+    let slope = vec2f(ringDistance(p + vec2f(0.001, 0.0)), ringDistance(p + vec2f(0.0, 0.001))) - distance;
     let covered = saturate(0.5 - distance / max(length(slope) * 1000.0 * pixel, 0.00001));
-    let turn = atan2(p.y / open, p.x) / 6.283185;
-    let light = mix(vec3f(1.0, 0.95, 0.8), wheel(turn - time * RING_SPIN), smoothstep(2.4, 3.4, time));
-    color = mix(color, vec4f(light, 1.0), covered);
+    color = mix(color, vec4f(wheel(turn - time * RING_SPIN), 1.0), covered * visible);
   }
 
   // Each word comes in its turn
