@@ -61,12 +61,12 @@
         opacity: 1;
       }
 
-      #steps,
-      .explaining #tools {
+      #back,
+      .showing #tools {
         display: none;
       }
 
-      .explaining #steps {
+      .showing #back {
         display: flex;
       }
 
@@ -80,17 +80,63 @@
           flex-wrap: wrap;
         }
 
-        .explaining #parts {
-          display: none;
+        #parts button {
+          padding-block: 8px;
         }
       }
 
-      .hidden {
+      /* For the text to be readable on the metal */
+      body::after {
+        content: '';
         position: absolute;
-        width: 1px;
-        height: 1px;
+        inset: auto 0 0;
+        height: 260px;
+        background: linear-gradient(transparent, #0009);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.6s;
+      }
+
+      .showing::after {
+        opacity: 1;
+      }
+
+      nav,
+      #caption {
+        z-index: 1;
+      }
+
+      #caption {
+        position: absolute;
+        bottom: 60px;
+        left: 24px;
+        max-width: min(62ch, calc(100vw - 48px));
+        margin: 0;
+        pointer-events: none;
+        text-wrap: pretty;
+      }
+
+      #labels {
+        position: absolute;
+        inset: 0;
         overflow: hidden;
-        clip-path: inset(50%);
+        pointer-events: none;
+        font-size: 14px;
+        line-height: 1.3;
+      }
+
+      #labels div {
+        position: absolute;
+        opacity: 0;
+        text-align: center;
+        text-shadow: 0 0 6px #000;
+        white-space: nowrap;
+      }
+
+      #labels small {
+        display: block;
+        font-size: inherit;
+        opacity: 0.8;
       }
 
       button {
@@ -127,20 +173,19 @@
   </head>
   <body>
     <canvas
-      aria-label="The Pioneer plaque. Draw to engrave it, click a part to explain it."
+      aria-label="The Pioneer plaque. Draw to engrave it, click a part to see what it means."
     ></canvas>
     <nav id="tools">
       <button id="flip">Flip</button>
       <button id="undo" disabled>Undo</button>
       <button id="clear" disabled>Clear</button>
     </nav>
-    <nav id="steps">
-      <button id="close">Plaque</button>
-      <button id="previous">Previous</button>
-      <button id="next">Next</button>
+    <nav id="back">
+      <button id="close">Back to the plaque</button>
     </nav>
-    <nav id="parts" aria-label="Explain a part"></nav>
-    <div class="hidden" aria-live="polite"></div>
+    <nav id="parts" aria-label="Show a part"></nav>
+    <div id="labels" aria-hidden="true"></div>
+    <p id="caption" aria-live="polite"></p>
     <p id="unsupported">This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>
