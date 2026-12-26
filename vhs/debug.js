@@ -14,12 +14,6 @@ const ROWS = [
     detail: 'The band that goes up the screen',
     color: '#5cc2ff',
   },
-  {
-    key: 'dropouts',
-    name: 'Dropouts',
-    detail: 'Small ticks, more when it skips',
-    color: '#b9e35c',
-  },
   { key: 'glitch', name: 'Glitch', detail: 'The start and each click', color: '#ff5c8a' },
 ]
 

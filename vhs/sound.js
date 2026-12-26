@@ -5,7 +5,7 @@ const LOUDEST = 1 // with the slider at its end
 const LOOP = 5 // seconds of noise before it repeats
 const MAINS = 50 // Hz
 
-const LAYERS = ['hiss', 'hum', 'tracking', 'dropouts', 'glitch']
+const LAYERS = ['hiss', 'hum', 'tracking', 'glitch']
 
 const random = (min, max) => min + Math.random() * (max - min)
 
@@ -108,14 +108,6 @@ export function createGraph(context) {
     node.onended = () => envelope.disconnect()
   }
 
-  // From the left (-1) to the right (1)
-  function place(pan, layer) {
-    const node = new StereoPannerNode(context, { pan: Math.min(Math.max(pan, -1), 1) })
-    node.connect(layer)
-    setTimeout(() => node.disconnect(), 2000)
-    return node
-  }
-
   return {
     output,
     layers,
@@ -131,12 +123,6 @@ export function createGraph(context) {
       ease(whine.frequency, 45 + skip * 260 + random(-1, 1) * 60 * skip)
       ease(wow.gain, 0.0012 + skip * 0.006)
       ease(flutter.gain, 0.00006 + skip * 0.0006)
-    },
-
-    dropout() {
-      const output = place(random(-0.8, 0.8), layers.dropouts)
-      const level = random(0.15, 0.6)
-      burst(output, { level, decay: random(0.004, 0.03), frequency: random(1800, 6000), Q: 1.5 })
     },
 
     // The picture has rolled by once
@@ -209,7 +195,6 @@ export function createSound(volume) {
     },
 
     update: play('update'),
-    dropout: play('dropout'),
     roll: play('roll'),
   }
 }

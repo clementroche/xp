@@ -45,7 +45,6 @@ const GLOW = 0.25
 const HIT = { from: 3, to: 12, fade: 5 } // speeds that shake the tape a little and a lot, then per second
 // The tracking is lost now and then, in a band that goes up: seconds between two, to cross the screen
 const BAND = { every: [9, 18], duration: 4.5, from: 1.2, to: -0.2 }
-const DROPOUTS = 2 // heard per second, when the tape doesn't skip
 const INTRO = 2.5 // seconds
 const OPENING = { delay: 1.2, end: 10 } // of the channel, in seconds. Then only its colours move.
 const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
@@ -205,8 +204,6 @@ function updateSound(delta) {
   const newRolls = Math.round(glitch.value * GLITCH.roll)
   if (newRolls < rolls) sound.roll()
   rolls = newRolls
-  const wear = 1 + glitch.value * 6
-  if (!isCalm && Math.random() < delta * DROPOUTS * wear) sound.dropout()
 }
 
 function viewProjection() {
