@@ -30,8 +30,11 @@ fn screenVertex(@builtin(vertex_index) index: u32) -> Screen {
   return Screen(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), uv);
 }
 
+// One pixel that is not a number would turn the whole bloom black. Its bits tell, comparisons may be optimised away.
 fn getSource(uv: vec2f) -> vec3f {
-  return textureSampleLevel(source, smooth_sampler, uv, 0.0).rgb;
+  let color = textureSampleLevel(source, smooth_sampler, uv, 0.0).rgb;
+  let is_number = (bitcast<vec3u>(color) & vec3u(0x7f800000u)) != vec3u(0x7f800000u);
+  return clamp(select(vec3f(0.0), color, is_number), vec3f(0.0), vec3f(64.0));
 }
 
 // The bloom is a chain of smaller and smaller pictures, each one blurred by the way down and the way up.

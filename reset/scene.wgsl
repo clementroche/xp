@@ -134,7 +134,7 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
       return vec4f(terminal * uniforms.solid, 1.0);
     }
     case BODY: {
-      var normal = normalize(facet);
+      var normal = facet / max(length(facet), 1e-9);
       normal *= getSign(dot(normal, toEye));
       return vec4f(LIGHT_COLOR * saturate(dot(normal, LIGHT)), 1.0);
     }
@@ -284,8 +284,8 @@ fn wallFragment(in: Wall) -> @location(0) vec4f {
   let pixel = fwidth(in.uv.y);
   // Reflections that drift inside the glass
   let drift = snoise(vec3f(in.uv.x * 0.7, in.uv.y * 1.2 - in.uv.x * 0.3, uniforms.time * 0.4));
-  let reflection = pow(1.0 - abs(drift), 10.0) * 0.35;
-  let glass = 0.09 + 0.2 * pow(1.0 - in.uv.y, 3.0) + reflection;
+  let reflection = pow(saturate(1.0 - abs(drift)), 10.0) * 0.35;
+  let glass = 0.09 + 0.2 * pow(saturate(1.0 - in.uv.y), 3.0) + reflection;
   let edge = max(smoothstep(0.93 - pixel, 0.93 + pixel, in.uv.y), 1.0 - smoothstep(0.03, 0.03 + 2.0 * pixel, in.uv.y));
   // It starts behind the agent, not inside
   let shown = smoothstep(0.05, 0.4, in.uv.x) * smoothstep(0.0, 0.5, in.life);
