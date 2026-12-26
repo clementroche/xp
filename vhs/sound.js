@@ -125,10 +125,16 @@ export function createGraph(context) {
       ease(flutter.gain, 0.00006 + skip * 0.0006)
     },
 
-    // The picture has rolled by once
-    roll() {
-      strike(layers.glitch, { level: 0.5, decay: 0.16, from: 120, to: 45 })
-      burst(layers.glitch, { level: 0.5, decay: 0.05, frequency: 900, Q: 1 })
+    // A knock, or the picture that has rolled by once. `strength` goes from 0 to 1.
+    thump(strength) {
+      const from = random(90, 160)
+      strike(layers.glitch, { level: 0.6 * strength, decay: random(0.1, 0.22), from, to: 45 })
+      burst(layers.glitch, {
+        level: 0.5 * strength,
+        decay: random(0.02, 0.08),
+        frequency: random(500, 1600),
+        Q: 1,
+      })
     },
   }
 }
@@ -195,6 +201,6 @@ export function createSound(volume) {
     },
 
     update: play('update'),
-    roll: play('roll'),
+    thump: play('thump'),
   }
 }

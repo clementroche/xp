@@ -18,6 +18,7 @@ struct Tape {
   noise: f32,
   glow: f32,
   band: f32, // how far down the screen the tracking is lost
+  shove: f32, // to the side, in widths of the screen
 }
 
 @group(0) @binding(0) var<uniform> tape: Tape;
@@ -124,7 +125,9 @@ fn getLine(index: f32) -> Line {
   let own = hash(vec2f(line.seed, 1.0)) - 0.5;
   let flow = y + tape.time * tape.speed;
   let bend = noise(flow * 4.5) * 0.2;
-  line.slide = bend * bend * bend * tape.wave * tape.wave
+  // The top of the picture takes longer to line up again
+  let shove = tape.shove * (0.25 + 1.6 * exp(-y * 5.0));
+  line.slide = shove + bend * bend * bend * tape.wave * tape.wave
     + (noise(flow * 75.0) + own * 0.2) * tape.jitter * 0.001
     + line.torn * line.torn * 0.12 + line.torn * own * 0.05
     + line.band * (own * 0.015 + 0.012)

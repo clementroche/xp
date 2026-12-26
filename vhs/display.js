@@ -111,12 +111,14 @@ function createLayer(draw) {
   }
 }
 
-const player = createLayer((context, { mode, counter, isTracking, isOn, bars }) => {
+const player = createLayer((context, { counter, isCut, isTracking, isOn, bars }) => {
   const { width, height } = context.canvas
   const right = width - MARGIN.x
-  write(context, mode, MARGIN.x, MARGIN.y, WHITE)
-  write(context, counter, MARGIN.x, MARGIN.y + ROW, WHITE)
-  write(context, 'SP', MARGIN.x, MARGIN.y + 2 * ROW, WHITE)
+  if (!isCut) {
+    write(context, 'PLAY >', MARGIN.x, MARGIN.y, WHITE)
+    write(context, counter, MARGIN.x, MARGIN.y + ROW, WHITE)
+    write(context, 'SP', MARGIN.x, MARGIN.y + 2 * ROW, WHITE)
+  }
 
   const label = isOn ? 'VOLUME' : 'MUTE'
   // The space after the last letter doesn't count
@@ -145,14 +147,14 @@ const camera = createLayer((context, { hour, date }) => {
 export const layers = { player: player.context, camera: camera.context }
 
 // Returns which ones have changed. `time` is in seconds, since the start of the tape.
-export function updateDisplay(columns, rows, { time, isSkipping, isTracking, isOn, volume }) {
+export function updateDisplay(columns, rows, { time, isCut, isTracking, isOn, volume }) {
   const seconds = Math.floor(time)
   const minutes = Math.floor(seconds / 60)
   const now = new Date()
   const hours = now.getHours()
   return {
     player: player.update(columns, rows, {
-      mode: isSkipping ? '>>' : 'PLAY >',
+      isCut,
       counter: `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(seconds % 60)}`,
       isTracking: isTracking && time % (2 * BLINK) < BLINK * 1.5,
       isOn,

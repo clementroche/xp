@@ -1,5 +1,6 @@
 import { COLUMN, layers, MARGIN as INSET, ROW, updateDisplay, VOLUME } from './display.js'
 import { drawLogo } from './logo.js'
+import { createKnocks } from './knocks.js'
 import { World } from './physics.js'
 import { createSolid } from './solids.js'
 import { createSound } from './sound.js'
@@ -46,11 +47,12 @@ const HIT = { from: 3, to: 12, fade: 5 } // speeds that shake the tape a little 
 // The tracking is lost now and then, in a band that goes up: seconds between two, to cross the screen
 const BAND = { every: [9, 18], duration: 4.5, from: 1.2, to: -0.2 }
 const INTRO = 2.5 // seconds
-const OPENING = { delay: 1.2, end: 10 } // of the channel, in seconds. Then only its colours move.
-const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
+const OPENING = { delay: 1.2, end: 4.5 } // of the channel, in seconds. Then only its colours move.
+// On a click: how much of GLITCH a shock can bring, how often the tracking is lost, and from which
+// level the player stops writing
+const KNOCK = { amount: 0.6, tracking: 0.3, cut: 0.55 }
 
 const easeInQuint = (t) => t ** 5
-const easeOutQuint = (t) => 1 - (1 - t) ** 5
 const canvas = document.querySelector('canvas')
 const cursor = document.querySelector('.cursor')
 const controls = document.querySelector('.sound')
@@ -64,7 +66,7 @@ const random = ([min, max]) => min + Math.random() * (max - min)
 const sound = createSound(slider.valueAsNumber)
 const glitch = new Tween(0)
 const band = { wait: random(BAND.every), y: BAND.from }
-let skipping = 0 // seconds left
+const knocks = createKnocks(Object.keys(GLITCH), onShock)
 const impact = { y: 0, strength: 0 }
 const tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
 
@@ -137,12 +139,16 @@ function onPointerUp(event) {
   if (event.pointerType !== 'mouse') world.movePointer(null)
 }
 
-// The tape skips, then the picture comes back
-function skip() {
+function knock() {
   if (isCalm) return
-  skipping = HICCUP.duration
-  glitch.to(Math.max(glitch.value, HICCUP.amount), 0)
-  glitch.to(0, HICCUP.duration, easeOutQuint)
+  knocks.hit()
+  if (Math.random() < KNOCK.tracking) loseTracking()
+}
+
+function onShock(strength) {
+  impact.y = Math.random()
+  impact.strength = strength
+  sound.thump(strength)
 }
 
 function loseTracking() {
@@ -197,12 +203,12 @@ let rolls = 0
 
 function updateSound(delta) {
   sound.update({
-    skip: glitch.value,
+    skip: Math.min(glitch.value + knocks.level * KNOCK.amount, 1),
     // Fades in and out at the ends of the screen
     band: isBandOn() ? Math.min(Math.max(Math.min(band.y, 1 - band.y) * 5 + 0.5, 0), 1) : 0,
   })
   const newRolls = Math.round(glitch.value * GLITCH.roll)
-  if (newRolls < rolls) sound.roll()
+  if (newRolls < rolls) sound.thump(1)
   rolls = newRolls
 }
 
@@ -369,7 +375,7 @@ async function init() {
   const planesBuffer = createFilled(planes, GPUBufferUsage.STORAGE)
   const sceneBuffer = createBuffer(112, GPUBufferUsage.UNIFORM)
   const solidsBuffer = createBuffer(world.bodies.length * 48, GPUBufferUsage.STORAGE)
-  const tapeBuffer = createBuffer(64, GPUBufferUsage.UNIFORM)
+  const tapeBuffer = createBuffer(80, GPUBufferUsage.UNIFORM)
   const trilinear = device.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -468,7 +474,7 @@ async function init() {
   function drawDisplay() {
     const changes = updateDisplay(...targets.display, {
       time,
-      isSkipping: skipping > 0,
+      isCut: knocks.level > KNOCK.cut,
       isTracking: isBandOn(),
       isOn: sound.isOn,
       volume: slider.valueAsNumber,
@@ -510,8 +516,8 @@ async function init() {
     last = now
     resize()
     time += delta
-    skipping -= delta
     glitch.update(delta)
+    knocks.update(delta)
     moveBand(delta)
     updateSound(delta)
     drawDisplay()
@@ -535,13 +541,17 @@ async function init() {
       isCalm ? OPENING.end : time - OPENING.delay, 0,
     ]))
     impact.strength *= Math.exp(-delta * HIT.fade)
-    const mix = (name) => REST[name] + (GLITCH[name] - REST[name]) * glitch.value
+    const mix = (name) => {
+      const amount = Math.min(glitch.value + knocks.get(name) * KNOCK.amount, 1)
+      return REST[name] + (GLITCH[name] - REST[name]) * amount
+    }
     // prettier-ignore
     device.queue.writeBuffer(tapeBuffer, 0, new Float32Array([
       canvas.clientWidth, canvas.clientHeight, time, targets.pitch,
-      mix('wave'), mix('jitter'), mix('speed'), mix('roll'),
+      mix('wave'), mix('jitter'), REST.speed + (GLITCH.speed - REST.speed) * glitch.value, GLITCH.roll * glitch.value + knocks.roll,
       impact.y, impact.strength, isCalm ? 0 : mix('wear'), SCANLINES,
       mix('color'), NOISE, GLOW, band.y,
+      knocks.shove, 0, 0, 0,
     ]))
 
     const encoder = device.createCommandEncoder()
@@ -580,7 +590,8 @@ async function init() {
 
   canvas.addEventListener('pointerdown', (event) => {
     onPointerMove(event)
-    skip()
+    // Nothing disturbs the opening
+    if (time > OPENING.delay + OPENING.end) knock()
   })
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', startSound)
@@ -597,7 +608,7 @@ async function init() {
   }
   document.body.classList.add('ready')
   if (isLocal) {
-    const tries = { tracking: loseTracking, glitch: skip }
+    const tries = { tracking: loseTracking, glitch: knock }
     import('./debug.js').then(({ createDebugger }) => createDebugger(sound, tries))
   }
   requestAnimationFrame(frame)
