@@ -21,7 +21,6 @@ const ROWS = [
     color: '#b9e35c',
   },
   { key: 'glitch', name: 'Glitch', detail: 'The start and each click', color: '#ff5c8a' },
-  { key: 'hits', name: 'Hits', detail: 'Solids, each with its own note', color: '#c59bff' },
 ]
 
 const STYLE = `

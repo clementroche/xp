@@ -46,7 +46,6 @@ const GLOW = 0.25
 const HIT = { from: 3, to: 12, fade: 5 } // speeds that shake the tape a little and a lot, then per second
 // The tracking is lost now and then, in a band that goes up: seconds between two, to cross the screen
 const BAND = { every: [9, 18], duration: 4.5, from: 1.2, to: -0.2 }
-const RING = { from: 0.6, to: 9, pause: 0.07 } // speeds that ring a little and a lot, seconds between two
 const DROPOUTS = 2 // heard per second, when the tape doesn't skip
 const INTRO = 4 // seconds
 const HICCUP = { amount: 0.35, duration: 1.2 } // on a click
@@ -88,7 +87,7 @@ const world = new World({
     { normal: [0, 0, -layer], distance: -LAYER.from },
   ],
   project: (point, depth) => point.map((v) => (v * (DISTANCE - depth)) / DISTANCE),
-  onHit,
+  onHit: shake,
 })
 
 function addSolids() {
@@ -107,23 +106,8 @@ function addSolids() {
       const across = (Math.random() - 0.5) * Math.max(Math.min(...room) - 2 * size, 0)
       const z = (layer * (LAYER.from + LAYER.to)) / 2
       const position = isWide ? [along, across, z] : [across, along, z]
-      const body = world.add(createSolid(name, size), layer, position)
-      body.name = name
-      body.rang = 0 // when
+      world.add(createSolid(name, size), layer, position)
     })
-  }
-}
-
-function onHit(point, speed, ...bodies) {
-  shake(point, speed)
-  const strength = Math.min((speed - RING.from) / (RING.to - RING.from), 1)
-  if (strength <= 0) return
-  for (const body of bodies) {
-    // Pushing goes on for a while, it's not many hits
-    const now = performance.now() / 1000
-    const isNew = now - body.rang > RING.pause
-    body.rang = now
-    if (isNew) sound.hit(body.name, strength, (point[0] / view.width) * 2)
   }
 }
 
@@ -176,13 +160,6 @@ function moveBand(delta) {
   if (band.y > BAND.to) return
   band.wait = random(BAND.every)
   band.y = BAND.from
-}
-
-// Throws a solid at random
-function throwOne() {
-  const body = world.bodies[Math.floor(Math.random() * world.bodies.length)]
-  const angle = Math.random() * 2 * Math.PI
-  body.velocity = [Math.cos(angle) * 12, Math.sin(angle) * 12, 0]
 }
 
 function updateButton() {
@@ -488,8 +465,7 @@ async function init() {
     const pitch = Math.max(2, Math.round(PITCH * ratio))
     const display = [Math.ceil(canvas.clientWidth / COLUMN), Math.ceil(height / pitch)]
     const createDisplay = () => {
-      const { COPY_DST, RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage
-      const usage = COPY_DST | RENDER_ATTACHMENT | TEXTURE_BINDING
+      const usage = GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
       const texture = device.createTexture({ size: display, format: 'rgba8unorm', usage })
       textures.push(texture)
       return texture
@@ -531,11 +507,10 @@ async function init() {
     })
     for (const [name, texture] of Object.entries(targets.written)) {
       if (!changes[name] && targets.isWritten) continue
-      device.queue.copyExternalImageToTexture(
-        { source: layers[name] },
-        { texture, premultipliedAlpha: true },
-        targets.display,
-      )
+      const [width, height] = targets.display
+      // Its alpha is either 0 or 1, so there is nothing to multiply
+      const { data } = layers[name].getImageData(0, 0, width, height)
+      device.queue.writeTexture({ texture }, data, { bytesPerRow: width * 4 }, [width, height])
     }
     targets.isWritten = true
   }
@@ -653,7 +628,7 @@ async function init() {
   }
   document.body.classList.add('ready')
   if (isLocal) {
-    const tries = { tracking: loseTracking, glitch: skip, hits: throwOne }
+    const tries = { tracking: loseTracking, glitch: skip }
     import('./debug.js').then(({ createDebugger }) => createDebugger(sound, tries))
   }
   requestAnimationFrame(frame)

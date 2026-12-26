@@ -94,10 +94,10 @@ function write(context, text, x, y, color) {
 // A canvas that is only drawn again when what it shows has changed
 function createLayer(draw) {
   const canvas = new OffscreenCanvas(1, 1)
-  const context = canvas.getContext('2d')
+  const context = canvas.getContext('2d', { willReadFrequently: true })
   let shown
   return {
-    canvas,
+    context,
     // Returns whether it has changed
     update(columns, rows, content) {
       const key = JSON.stringify([columns, rows, content])
@@ -142,7 +142,7 @@ const camera = createLayer((context, { hour, date }) => {
   write(context, date, MARGIN.x, bottom - LETTER.height, WHITE)
 })
 
-export const layers = { player: player.canvas, camera: camera.canvas }
+export const layers = { player: player.context, camera: camera.context }
 
 // Returns which ones have changed. `time` is in seconds, since the start of the tape.
 export function updateDisplay(columns, rows, { time, isSkipping, isTracking, isOn, volume }) {

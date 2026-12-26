@@ -5,26 +5,7 @@ const LOUDEST = 1 // with the slider at its end
 const LOOP = 5 // seconds of noise before it repeats
 const MAINS = 50 // Hz
 
-const LAYERS = ['hiss', 'hum', 'tracking', 'dropouts', 'glitch', 'hits']
-
-// Lighter solids are higher. Partials are far from a musical scale, like struck metal.
-const PITCHES = {
-  tetrahedron: 1130,
-  pyramid: 940,
-  triangularPrism: 850,
-  octahedron: 760,
-  box: 520,
-  hexagonalPrism: 455,
-  cuboctahedron: 395,
-  icosahedron: 340,
-  dodecahedron: 290,
-}
-const PARTIALS = [
-  [1, 1, 0.5],
-  [2.76, 0.5, 0.28],
-  [5.4, 0.25, 0.14],
-  [8.93, 0.12, 0.07],
-]
+const LAYERS = ['hiss', 'hum', 'tracking', 'dropouts', 'glitch']
 
 const random = (min, max) => min + Math.random() * (max - min)
 
@@ -163,18 +144,6 @@ export function createGraph(context) {
       strike(layers.glitch, { level: 0.5, decay: 0.16, from: 120, to: 45 })
       burst(layers.glitch, { level: 0.5, decay: 0.05, frequency: 900, Q: 1 })
     },
-
-    // `strength` from 0 to 1
-    hit(name, strength, pan) {
-      const output = place(pan, layers.hits)
-      const pitch = PITCHES[name] * random(0.98, 1.02)
-      for (const [ratio, level, decay] of PARTIALS) {
-        // Softer hits are duller too
-        const loud = 0.32 * level * strength ** (0.8 + ratio * 0.12)
-        strike(output, { level: loud, decay: decay * (0.5 + strength), from: pitch * ratio })
-      }
-      burst(output, { level: 0.5 * strength, decay: 0.02, frequency: pitch * 3, Q: 0.8 })
-    },
   }
 }
 
@@ -242,6 +211,5 @@ export function createSound(volume) {
     update: play('update'),
     dropout: play('dropout'),
     roll: play('roll'),
-    hit: play('hit'),
   }
 }
