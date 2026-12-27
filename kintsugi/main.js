@@ -7,7 +7,7 @@ import { add, blend, cross, mix, multiply, normalize, rotate, subtract, turn } f
 
 const HOME = { position: [0, 0, 0], rotation: [0, 0, 0, 1] }
 const REST = { x: -14.6, z: 4.2, turn: 0.42 } // where the shard waits on the table
-const TABLE = { from: 14, to: 23 } // how far from the middle it can be put
+const TABLE = { from: 14, to: 18 } // how far from the middle it can be put
 const LIFT = 3 // centimetres
 const NEAR_HOME = 0.045 // heights of the screen, where it goes in place by itself
 const PULL = 0.5 // same, where it starts to turn towards its place

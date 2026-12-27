@@ -174,7 +174,8 @@ struct TableVaryings {
 @vertex
 fn table_vertex(@builtin(vertex_index) index: u32) -> TableVaryings {
   let corner = vec2f(f32(index % 2u), f32(index / 2u)) * 2.0 - 1.0;
-  let place = vec3f(corner.x * 260.0, 0.0, corner.y * 260.0);
+  // A bit lower than it is, so that it does not show through the foot of the bowl
+  let place = vec3f(corner.x * 260.0, -0.02, corner.y * 260.0);
   return TableVaryings(scene.camera * vec4f(place, 1.0), place);
 }
 
