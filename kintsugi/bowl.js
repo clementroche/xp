@@ -92,6 +92,7 @@ function createProfile() {
     const wall = [x - ((by - ay) / length) * half, y + ((bx - ax) / length) * half]
     if (side > 0 || r > 0.4) return wall
     const under = foot(Math.min(r, 0.335))
+    under[1] = Math.max(under[1], 0.015) // the curve would go through the table
     const t = Math.min(Math.max((r - 0.3) / 0.1, 0), 1)
     const amount = t * t * (3 - 2 * t)
     return r < 0.3 ? under : [0, 1].map((k) => mix(under[k] + (r - 0.335) * (k ? 6 : 13) * Number(r > 0.335), wall[k], amount))
