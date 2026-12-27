@@ -6,13 +6,16 @@ import { Tween } from './tween.js'
 import { add, blend, cross, mix, multiply, normalize, rotate, subtract, turn } from './vector.js'
 
 const HOME = { position: [0, 0, 0], rotation: [0, 0, 0, 1] }
-const REST = { x: -14.6, z: 4.2, turn: 0.42 } // where the shard waits on the table
+// Where the shard waits on the table: next to the bowl, or in front of it on a tall screen
+const REST = { wide: [-14.6, 4.2], tall: [-5.5, 15] }
+const REST_TURN = 0.42 // radians
 const TABLE = { from: 14, to: 18 } // how far from the middle it can be put
 const LIFT = 3 // centimetres
 const NEAR_HOME = 0.045 // heights of the screen, where it goes in place by itself
 const PULL = 0.5 // same, where it starts to turn towards its place
 const VIEWS = {
   broken: { target: [-4.4, 2.2, 0.6], distance: 58 },
+  tall: { target: [-0.6, 0.6, 5.5], distance: 58 }, // broken, on a tall screen
   joined: { target: [0, 3.4, 0], distance: 42 },
   golden: { target: [0, 3.2, 0], distance: 46 },
 }
@@ -35,6 +38,7 @@ const smoothstep = (from, to, value) => {
 }
 const clamp = (value, { from, to }) => Math.min(Math.max(value, from), to)
 const ease = (speed, delta) => 1 - Math.exp(-speed * delta)
+const getShape = () => (canvas.clientWidth < canvas.clientHeight ? 'tall' : 'wide')
 const inOut = (t) => t * t * (3 - 2 * t)
 const fall = (t) => t * t
 
@@ -57,7 +61,7 @@ async function init() {
   }
   const average = (from) => [0, 1, 2].map((k) => shell.reduce((sum, v) => sum + v[from + k], 0) / shell.length)
   const middle = average(0)
-  const rest = multiply(turn([0, 1, 0], REST.turn), fromTo(normalize(average(4)), [0, -1, 0]))
+  const rest = multiply(turn([0, 1, 0], REST_TURN), fromTo(normalize(average(4)), [0, -1, 0]))
   const getBottom = (rotation) => shell.reduce((low, v, i) => (i % 5 ? low : Math.min(low, rotate(rotation, v.slice(0, 3))[1])), Infinity)
   // The shard on the table, with its middle at this place
   function lay(x, z) {
@@ -65,7 +69,7 @@ async function init() {
     return { position: [x - mx, 0.01 - getBottom(rest), z - mz], rotation: rest }
   }
 
-  let pose = lay(REST.x, REST.z)
+  let pose = lay(...REST[getShape()])
   let from = pose
   let to = pose
   const move = new Tween(1) // from one pose to the other
@@ -74,7 +78,7 @@ async function init() {
 
   const pointer = { x: 0, y: 0, isDown: false, isTouch: false }
   const orbit = { turn: 0, tilt: 0.62, turnTo: 0, tiltTo: 0.62, zoom: 1, zoomTo: 1, speed: 9, spin: 0 }
-  const view = { ...VIEWS.broken }
+  const view = { ...VIEWS[getShape() === 'tall' ? 'tall' : 'broken'] }
   const amounts = new Float32Array(GOLD)
   const wanted = new Float32Array(GOLD)
   let painting = false
@@ -137,7 +141,7 @@ async function init() {
     sound.crack()
     wanted.fill(0)
     note = -1
-    go(lay(REST.x, REST.z), 0.9, inOut, () => sound.clink(0.35, 2000))
+    go(lay(...REST[getShape()]), 0.9, inOut, () => sound.clink(0.35, 2000))
   }
 
   // The shard follows the pointer, and turns towards its place as it gets closer
@@ -221,10 +225,11 @@ async function init() {
 
   function updateCamera(delta) {
     const wide = canvas.clientWidth / canvas.clientHeight
-    const next = VIEWS[state] ?? VIEWS.joined
+    const isTall = state === 'broken' && getShape() === 'tall'
+    const next = isTall ? VIEWS.tall : (VIEWS[state] ?? VIEWS.joined)
     const amount = ease(2.2, delta)
     view.target = mix(view.target, next.target, amount)
-    view.distance += (next.distance * Math.max(1, (state === 'broken' ? 1.35 : 0.95) / wide) - view.distance) * amount
+    view.distance += (next.distance * Math.max(1, (state === 'broken' && !isTall ? 1.35 : 0.95) / wide) - view.distance) * amount
     // Once repaired, it turns to show the gold on both sides
     orbit.spin += ((state === 'golden' && !pointer.isDown ? SPIN : 0) - orbit.spin) * ease(1.2, delta)
     orbit.turnTo += orbit.spin * delta
