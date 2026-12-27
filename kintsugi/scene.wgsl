@@ -70,10 +70,10 @@ fn get_height(layer: u32, uv: vec2f) -> f32 {
   var height = 0.0035 * noise(p * 0.8) + 0.0009 * noise(p * 2.7 + 4.0) + 0.00006 * noise(p * 17.0);
   if (layer == OUTSIDE) {
     let dents = smoothstep(0.34, 0.4, r) * smoothstep(0.95, 0.9, r);
-    height += 0.011 * dents * get_dents(vec2f(atan2(p.y, p.x) * (3.0 + 5.0 * r) , r * ARC * 1.35));
-    height += 0.0028 * dents * textureSampleLevel(outside_ink, smooth_sampler, uv, 0.0).r;
+    height += 0.02 * dents * get_dents(vec2f(atan2(p.y, p.x) * (3.0 + 5.0 * r) , r * ARC * 1.35));
+    height += 0.0028 * dents * textureSampleLevel(outside_ink, smooth_sampler, uv, detail).r;
   } else {
-    height += 0.0006 * textureSampleLevel(inside_ink, smooth_sampler, uv, 0.0).r;
+    height += 0.0006 * textureSampleLevel(inside_ink, smooth_sampler, uv, detail).r;
   }
   return height;
 }
@@ -99,6 +99,8 @@ fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
   let crack = textureSampleLevel(crack_map, smooth_sampler, in.uv, 0.0).rg;
   let uv_width = length(fwidth(in.uv));
   let crack_width = fwidth(crack.r);
+  let steps = vec2f(length(dpdx(in.uv)), length(dpdy(in.uv))) * f32(textureDimensions(inside_ink).x);
+  detail = max(log2(sqrt(steps.x * steps.y)) - 0.2, 0.0);
 
   if (in.layer == EDGE) {
     // Raw porcelain is as fine as sugar. The glaze shows as a thin line on both sides.
@@ -128,6 +130,7 @@ fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
 
   // Under the glaze
   let color = get_color(in.layer, in.uv);
+  detail = 2.5;
   let brown = smoothstep(-0.004, 0.004, r - RIM);
   let facing = max(dot(smooth_normal, view), 0.0);
   let f0 = mix(vec3f(0.045), vec3f(0.16, 0.115, 0.075), brown);

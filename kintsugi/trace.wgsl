@@ -214,6 +214,9 @@ fn fractal(p: vec2f) -> f32 {
 const BLUE = vec3f(2.35, 1.42, 0.66); // what cobalt takes from the light
 const RIM = 0.957; // where the brown edge starts, on the disk
 
+// How blurred the drawings are read: 0 is every detail. The picture sets it, other rays need no detail.
+var<private> detail: f32 = 2.5;
+
 // The colour of the porcelain, without its shine, at a place of the disk
 fn get_color(layer: u32, uv: vec2f) -> vec3f {
   if (layer == EDGE) { return vec3f(0.80, 0.785, 0.765); }
@@ -221,10 +224,10 @@ fn get_color(layer: u32, uv: vec2f) -> vec3f {
   let r = length(disk);
   var color: vec3f;
   if (layer == INSIDE) {
-    let ink = textureSampleLevel(inside_ink, smooth_sampler, uv, 0.0).r * 1.2;
+    let ink = textureSampleLevel(inside_ink, smooth_sampler, uv, detail).r * 1.2;
     color = vec3f(0.835, 0.825, 0.785) * exp(-BLUE * ink * 2.1);
   } else {
-    let ink = textureSampleLevel(outside_ink, smooth_sampler, uv, 0.0).r * 1.2;
+    let ink = textureSampleLevel(outside_ink, smooth_sampler, uv, detail).r * 1.2;
     color = vec3f(0.80, 0.785, 0.76) * exp(-BLUE * ink * 2.0);
   }
   let brown = smoothstep(-0.004, 0.004, r - RIM - 0.003 * noise(disk * 40.0));

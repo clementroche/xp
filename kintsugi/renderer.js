@@ -27,10 +27,21 @@ async function loadTexture(device, path) {
   const texture = device.createTexture({
     label: path,
     size,
+    mipLevelCount: Math.log2(size[0]) + 1,
     format: 'rgba8unorm',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
   })
-  device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, size)
+  // Smaller and smaller copies, so the drawings stay clean from far
+  let source = bitmap
+  for (let level = 0; level < texture.mipLevelCount; level++) {
+    device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel: level }, [source.width, source.height])
+    if (source.width === 1) break
+    const half = new OffscreenCanvas(source.width / 2, source.height / 2)
+    const context = half.getContext('2d')
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(source, 0, 0, half.width, half.height)
+    source = half
+  }
   return texture
 }
 
@@ -246,7 +257,7 @@ export async function createRenderer(canvas, bowl, arc) {
   const sceneBuffer = device.createBuffer({ size: sceneData.byteLength, usage: UNIFORM | COPY_DST })
   const lensData = new Float32Array(8)
   const lensBuffer = device.createBuffer({ size: lensData.byteLength, usage: UNIFORM | COPY_DST })
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' })
   const bind = (layout, resources) =>
     device.createBindGroup({ layout, entries: resources.map((resource, binding) => ({ binding, resource })) })
   const getArray = (texture) => texture.createView({ dimension: '2d-array' })
