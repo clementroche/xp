@@ -43,10 +43,9 @@ fn blur_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   // Each point gives its light to all the disk it is blurred on
   let area = reach * reach / 40.0;
   var sum = vec4f(middle.rgb, 1.0) * max(area, 0.05) / max(own * own, 0.5);
-  let turn = fract(52.9829189 * fract(dot(pixel.xy, vec2f(0.06711056, 0.00583715)))) * 6.283;
   for (var i = 0; i < 40; i++) {
     let radius = sqrt((f32(i) + 0.5) / 40.0) * reach;
-    let angle = f32(i) * 2.399963 + turn;
+    let angle = f32(i) * 2.399963;
     let near = read(uv + vec2f(cos(angle), sin(angle)) * radius / lens.resolution);
     // What is behind does not spill over what is in front
     let size = select(get_blur(near.a), min(get_blur(near.a), own), near.a > middle.a);
