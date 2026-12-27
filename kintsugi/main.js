@@ -97,6 +97,7 @@ async function init() {
   const wanted = new Float32Array(GOLD)
   let painting = false
   let last // the previous place of the brush
+  let isTurning = false // the view, and only when the press began on nothing else
   let isAuto = false // with the keyboard
   let note = -1
   let focus
@@ -371,7 +372,7 @@ async function init() {
     } else if (state === 'joined' && isNearSeam(hit)) {
       painting = true
       last = undefined
-    }
+    } else isTurning = true
     setCursor(hit)
   })
 
@@ -379,7 +380,7 @@ async function init() {
     if (!event.isPrimary) return
     const { x, y } = pointer
     follow(event)
-    if (pointer.isDown && !held && !painting) {
+    if (isTurning) {
       orbit.speed = 9
       orbit.turnTo -= ((pointer.x - x) / canvas.clientHeight) * 3.4
       orbit.tiltTo = clamp(orbit.tiltTo + ((pointer.y - y) / canvas.clientHeight) * 2.6, TILT)
@@ -389,6 +390,7 @@ async function init() {
   function release(event) {
     if (!event.isPrimary) return
     pointer.isDown = false
+    isTurning = false
     painting = false
     if (held) drop()
     setCursor(pick(pointer.x, pointer.y))
