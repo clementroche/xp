@@ -62,6 +62,7 @@ const EDGE = 2u;
 const TABLE = 3u;
 const TABLE_SIZE = 96.0;
 const ARC = 10.2;
+const FOOT = 0.277; // where the foot of the bowl starts to go up, on the disk
 
 // Rays
 
@@ -259,6 +260,12 @@ fn table_uv(place: vec2f) -> vec2f {
 // Light on a surface, over pi
 fn get_irradiance(layer: u32, uv: vec2f, part: u32) -> vec3f {
   var place = uv;
+  if (layer == OUTSIDE) {
+    // It is dark right under the foot: stay on the lit side of its corner, that is thinner than a point of the map
+    let disk = uv * 2.0 - 1.0;
+    let r = length(disk);
+    if (r > 0.258 && r < FOOT) { place = disk * (FOOT / r) * 0.5 + 0.5; }
+  }
   // The two sides of the break are strips, one above the other
   if (layer == EDGE) { place = vec2f(uv.x, (4.0 + uv.y * 8.0 + f32(part) * 16.0) / f32(textureDimensions(light_map).y)); }
   return textureSampleLevel(light_map, smooth_sampler, place, layer, 0.0).rgb;
