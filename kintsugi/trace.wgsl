@@ -241,9 +241,9 @@ fn get_gold(uv: vec2f) -> vec2f {
   let amount = textureSampleLevel(gold_map, smooth_sampler, vec2f(crack.g, 0.5), 0.0).r;
   if (amount < 0.01) { return vec2f(0.0); }
   let along = crack.g * 60.0;
-  let width = (0.092 + 0.022 * noise(vec2f(along, 1.0)) + 0.012 * noise(vec2f(along * 3.1, 5.0))) * smoothstep(0.0, 0.8, amount);
+  let width = (0.125 + 0.028 * noise(vec2f(along, 1.0)) + 0.01 * noise(vec2f(along * 3.1, 5.0))) * smoothstep(0.0, 0.8, amount);
   let x = crack.r / max(width, 1e-4);
-  return vec2f(smoothstep(1.06, 0.94, x), 0.035 * sqrt(max(1.0 - x * x, 0.0)) * amount);
+  return vec2f(smoothstep(1.06, 0.94, x), 0.045 * sqrt(max(1.0 - x * x, 0.0)) * amount);
 }
 
 fn get_table_color(place: vec2f) -> vec3f {

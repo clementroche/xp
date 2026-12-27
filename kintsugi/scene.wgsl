@@ -82,13 +82,13 @@ fn get_height(layer: u32, uv: vec2f) -> f32 {
 fn shade_gold(place: vec3f, normal: vec3f, view: vec3f, uv: vec2f, light: vec3f) -> vec3f {
   let p = uv * 2.0 * ARC;
   // Powder pressed on lacquer: small dents over a soft shine
-  let grain = vec3f(noise(p * 38.0), noise(p * 38.0 + 11.0), noise(p * 38.0 + 23.0)) * 0.05
-    + vec3f(noise(p * 9.0), noise(p * 9.0 + 5.0), noise(p * 9.0 + 17.0)) * 0.07;
+  let grain = vec3f(noise(p * 38.0), noise(p * 38.0 + 11.0), noise(p * 38.0 + 23.0)) * 0.016
+    + vec3f(noise(p * 9.0), noise(p * 9.0 + 5.0), noise(p * 9.0 + 17.0)) * 0.05;
   let n = normalize(normal + grain);
   let bounce = reflect(-view, n);
   let color = mix(vec3f(1.0, 0.71, 0.29), vec3f(1.0, 0.95, 0.85), pow(1.0 - max(dot(n, view), 0.0), 5.0));
   let shine = look(place + normal * 0.03, normalize(bounce + normal * 0.02), 0.16, true);
-  return color * (shine * 0.8 + light * 0.42);
+  return color * (shine * 0.9 + light * 0.5);
 }
 
 @fragment
@@ -159,7 +159,7 @@ fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
   } else {
     // The gold hides a bit of light next to it
     let amount = textureSampleLevel(gold_map, smooth_sampler, vec2f(crack.g, 0.5), 0.0).r;
-    result *= 1.0 - 0.35 * amount * smoothstep(0.17, 0.09, crack.r);
+    result *= 1.0 - 0.35 * amount * smoothstep(0.22, 0.12, crack.r);
   }
   return finish(result, in.place);
 }
@@ -191,7 +191,7 @@ fn table_fragment(in: TableVaryings) -> @location(0) vec4f {
   let normal = normalize(vec3f(noise(place * 0.35) * 0.004, 1.0, -grain * 0.9 + noise(place * 0.35 + 9.0) * 0.004));
   let facing = max(dot(normal, view), 0.0);
   let fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
-  let polish = 0.62 + 0.25 * fractal(place * 0.22) - 6.0 * color.g;
+  let polish = 0.6 + 0.1 * fractal(place * 0.22) - 6.0 * color.g;
   // Rough: some rays around the mirror, the same for each pixel
   var shine = vec3f(0.0);
   let turn = hash(floor(in.position.xy)) * 6.283;

@@ -88,7 +88,7 @@ fn develop_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   light += textureSampleLevel(glow, smooth_sampler, uv, 0.0).rgb * 0.16;
   let corner = uv - 0.5;
   light *= 1.0 - 0.75 * dot(corner, corner);
-  var color = develop(light * 1.4);
+  var color = develop(light * 1.55);
   let grain = fract(sin(dot(pixel.xy + fract(lens.time) * 61.7, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
   color += grain * 0.022 * (1.0 - 0.6 * color);
   return vec4f(color * lens.fade, 1.0);
