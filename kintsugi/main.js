@@ -9,7 +9,7 @@ const HOME = { position: [0, 0, 0], rotation: [0, 0, 0, 1] }
 // Where the shards wait on the table: around the bowl, or in front of it and behind it on a tall screen
 const RESTS = {
   wide: [[-14.8, 1.2], [-9.2, 12.6], [4, 14.2], [12.8, -9.4], [15.8, 4], [-11.6, -10.4]],
-  tall: [[-5.8, 14.5], [6, 14.8], [-5.6, 26], [6.4, -13.5], [5.6, 25], [-5.6, -14]],
+  tall: [[-5.8, 14.5], [6, 14.8], [-5.6, 26], [6.2, -22.5], [5.6, 25], [-5.8, -23]],
 }
 const REST_TURNS = [0.42, -0.5, 0.35, -0.7, 0.6, 1.1] // radians
 const TABLE = { from: 13, to: 28 } // how far from the middle they can be put
