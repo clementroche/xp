@@ -16,6 +16,8 @@ const VIEWS = {
   joined: { target: [0, 3.4, 0], distance: 42 },
   golden: { target: [0, 3.2, 0], distance: 46 },
 }
+const TURNS = { broken: [0, 0.62], joined: [0.95, 0.86] } // where the camera goes by itself, to show the break
+const SPIN = 0.13 // radians per second, once repaired
 const TILT = { from: 0.12, to: 1.45 } // radians
 const ZOOM = { from: 0.55, to: 1.5 }
 const GOLD = 256 // steps along the break
@@ -71,7 +73,7 @@ async function init() {
   let held // the shard in the hand: { point, height }
 
   const pointer = { x: 0, y: 0, isDown: false, isTouch: false }
-  const orbit = { turn: 0, tilt: 0.62, turnTo: 0, tiltTo: 0.62, zoom: 1, zoomTo: 1 }
+  const orbit = { turn: 0, tilt: 0.62, turnTo: 0, tiltTo: 0.62, zoom: 1, zoomTo: 1, speed: 9, spin: 0 }
   const view = { ...VIEWS.broken }
   const amounts = new Float32Array(GOLD)
   const wanted = new Float32Array(GOLD)
@@ -89,6 +91,12 @@ async function init() {
     onMoved = done
     move.value = 0
     move.to(1, duration, easing)
+  }
+
+  function show([turnTo, tiltTo]) {
+    // By the short way
+    orbit.turn -= Math.round((orbit.turn - turnTo) / (2 * Math.PI)) * 2 * Math.PI
+    Object.assign(orbit, { turnTo, tiltTo, speed: 1.8 })
   }
 
   // What is under the pointer
@@ -110,6 +118,7 @@ async function init() {
     go(HOME, 0.28, inOut, () => {
       sound.join()
       setState('joined')
+      show(TURNS.joined)
     })
   }
 
@@ -124,6 +133,7 @@ async function init() {
   function breakAgain() {
     if (state !== 'golden') return
     setState('broken')
+    show(TURNS.broken)
     sound.crack()
     wanted.fill(0)
     note = -1
@@ -215,8 +225,11 @@ async function init() {
     const amount = ease(2.2, delta)
     view.target = mix(view.target, next.target, amount)
     view.distance += (next.distance * Math.max(1, (state === 'broken' ? 1.35 : 0.95) / wide) - view.distance) * amount
-    orbit.turn += (orbit.turnTo - orbit.turn) * ease(9, delta)
-    orbit.tilt += (orbit.tiltTo - orbit.tilt) * ease(9, delta)
+    // Once repaired, it turns to show the gold on both sides
+    orbit.spin += ((state === 'golden' && !pointer.isDown ? SPIN : 0) - orbit.spin) * ease(1.2, delta)
+    orbit.turnTo += orbit.spin * delta
+    orbit.turn += (orbit.turnTo - orbit.turn) * ease(orbit.speed, delta)
+    orbit.tilt += (orbit.tiltTo - orbit.tilt) * ease(orbit.speed, delta)
     orbit.zoom += (orbit.zoomTo - orbit.zoom) * ease(9, delta)
     const distance = view.distance * orbit.zoom
     const flat = Math.cos(orbit.tilt) * distance
@@ -292,6 +305,7 @@ async function init() {
     const { x, y } = pointer
     follow(event)
     if (pointer.isDown && !held && !painting) {
+      orbit.speed = 9
       orbit.turnTo -= ((pointer.x - x) / canvas.clientHeight) * 3.4
       orbit.tiltTo = clamp(orbit.tiltTo + ((pointer.y - y) / canvas.clientHeight) * 2.6, TILT)
     } else if (!pointer.isDown) setCursor(pick(pointer.x, pointer.y))

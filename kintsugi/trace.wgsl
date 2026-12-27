@@ -249,7 +249,7 @@ fn get_gold(uv: vec2f) -> vec2f {
 fn get_table_color(place: vec2f) -> vec3f {
   let grain = fractal(vec2f(place.x * 0.12 + 2.0, place.y * 1.6) + fractal(place * vec2f(0.03, 0.12)) * 2.2);
   let fine = noise(vec2f(place.x * 0.9, place.y * 22.0));
-  return vec3f(0.052, 0.036, 0.026) * (1.0 + 0.55 * grain + 0.16 * fine);
+  return vec3f(0.105, 0.066, 0.042) * (1.0 + 0.55 * grain + 0.16 * fine);
 }
 
 fn table_uv(place: vec2f) -> vec2f {

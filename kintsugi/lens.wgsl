@@ -21,10 +21,15 @@ fn get_blur(focus: f32) -> f32 {
   return min(abs(focus) * lens.aperture, lens.aperture * 0.5);
 }
 
+fn read(uv: vec2f) -> vec4f {
+  let light = textureSampleLevel(picture, smooth_sampler, uv, 0.0);
+  return vec4f(light.rgb / max(1.0 - max(light.r, max(light.g, light.b)), 0.005), light.a);
+}
+
 @fragment
 fn blur_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   let uv = pixel.xy / lens.resolution;
-  let middle = textureSampleLevel(picture, smooth_sampler, uv, 0.0);
+  let middle = read(uv);
   let own = get_blur(middle.a);
   // The biggest blur around, so the points are not spread further than they have to
   var reach = own;
@@ -42,7 +47,7 @@ fn blur_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   for (var i = 0; i < 40; i++) {
     let radius = sqrt((f32(i) + 0.5) / 40.0) * reach;
     let angle = f32(i) * 2.399963 + turn;
-    let near = textureSampleLevel(picture, smooth_sampler, uv + vec2f(cos(angle), sin(angle)) * radius / lens.resolution, 0.0);
+    let near = read(uv + vec2f(cos(angle), sin(angle)) * radius / lens.resolution);
     // What is behind does not spill over what is in front
     let size = select(get_blur(near.a), min(get_blur(near.a), own), near.a > middle.a);
     let weight = smoothstep(-0.7, 0.7, size - radius) * area / max(size * size, 0.5);

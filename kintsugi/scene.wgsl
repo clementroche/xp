@@ -29,10 +29,11 @@ fn bowl_vertex(
   );
 }
 
-// The distance goes with the colour, for the blur of the lens
+// The distance goes with the colour, for the blur of the lens.
+// Bright colours are squeezed so that the edges are averaged well, the lens undoes it.
 fn finish(color: vec3f, place: vec3f) -> vec4f {
   let distance = length(place - scene.eye);
-  return vec4f(color, 1.0 - scene.focus / distance);
+  return vec4f(color / (1.0 + max(color.r, max(color.g, color.b))), 1.0 - scene.focus / distance);
 }
 
 // Turns a slope on the disk into a normal. The disk is bent into the bowl, so its axes are only close to right.
@@ -135,7 +136,9 @@ fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
   let facing = max(dot(smooth_normal, view), 0.0);
   let f0 = mix(vec3f(0.045), vec3f(0.16, 0.115, 0.075), brown);
   let fresnel = f0 + (1.0 - f0) * pow(1.0 - facing, 5.0) * 0.9;
-  var result = color * light * (1.0 - fresnel);
+  // The light maps do not know the relief
+  let relief = clamp(1.0 + 1.3 * dot(smooth_normal - normal, normalize(vec3f(-58.0, 47.0, 20.0))), 0.5, 1.6);
+  var result = color * light * relief * (1.0 - fresnel);
 
   // The glaze is a mirror
   let bounce = reflect(-view, smooth_normal);
