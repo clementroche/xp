@@ -427,6 +427,16 @@ async function init() {
   })
   window.addEventListener('blur', () => (isAuto = false))
 
+  // Turning a phone lays the shards out again, so that none is out of sight
+  let shape = getShape()
+  window.addEventListener('resize', () => {
+    if (getShape() === shape) return
+    shape = getShape()
+    shards.forEach((shard, i) => {
+      if (shard !== held?.shard && shard.to !== HOME) go(shard, lay(shard, getHome(i)), 0.6, inOut, () => {})
+    })
+  })
+
   again.addEventListener('click', () => {
     breakAgain()
     canvas.focus({ preventScroll: true })
