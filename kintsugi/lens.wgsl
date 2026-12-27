@@ -26,10 +26,18 @@ fn blur_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   let uv = pixel.xy / lens.resolution;
   let middle = textureSampleLevel(picture, smooth_sampler, uv, 0.0);
   let own = get_blur(middle.a);
-  let reach = lens.aperture * 0.5;
+  // The biggest blur around, so the points are not spread further than they have to
+  var reach = own;
+  for (var i = 0; i < 12; i++) {
+    let radius = f32(1 + i % 3) / 3.0 * lens.aperture * 0.5;
+    let angle = f32(i) * 2.399963;
+    let near = get_blur(textureSampleLevel(picture, smooth_sampler, uv + vec2f(cos(angle), sin(angle)) * radius / lens.resolution, 0.0).a);
+    if (near > radius - 1.0) { reach = max(reach, near); }
+  }
+  if (reach < 0.6) { return middle; }
   // Each point gives its light to all the disk it is blurred on
   let area = reach * reach / 40.0;
-  var sum = vec4f(middle.rgb, 1.0) / max(own * own, 1.0);
+  var sum = vec4f(middle.rgb, 1.0) * max(area, 0.05) / max(own * own, 0.5);
   let turn = fract(52.9829189 * fract(dot(pixel.xy, vec2f(0.06711056, 0.00583715)))) * 6.283;
   for (var i = 0; i < 40; i++) {
     let radius = sqrt((f32(i) + 0.5) / 40.0) * reach;
@@ -37,7 +45,7 @@ fn blur_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let near = textureSampleLevel(picture, smooth_sampler, uv + vec2f(cos(angle), sin(angle)) * radius / lens.resolution, 0.0);
     // What is behind does not spill over what is in front
     let size = select(get_blur(near.a), min(get_blur(near.a), own), near.a > middle.a);
-    let weight = smoothstep(-0.5, 0.5, size - radius) * area / max(size * size, 1.0);
+    let weight = smoothstep(-0.7, 0.7, size - radius) * area / max(size * size, 0.5);
     sum += vec4f(near.rgb, 1.0) * weight;
   }
   return vec4f(sum.rgb / sum.a, 1.0);

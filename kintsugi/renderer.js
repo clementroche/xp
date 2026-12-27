@@ -14,7 +14,7 @@ const GOLD = 256 // points along the break
 const FOV = (24 * Math.PI) / 180
 const NEAR = 5
 const FAR = 600
-const APERTURE = 0.05 // of the height of the picture
+const APERTURE = 0.026 // of the height of the picture
 const BUDGET = 9 // milliseconds of graphics card for each frame
 
 const loadText = async (path) => (await fetch(new URL(path, import.meta.url))).text()
