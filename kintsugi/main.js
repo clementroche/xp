@@ -12,6 +12,7 @@ const REST_TURN = 0.42 // radians
 const TABLE = { from: 14, to: 18 } // how far from the middle it can be put
 const LIFT = 3 // centimetres
 const NEAR_HOME = 0.045 // heights of the screen, where it goes in place by itself
+const NEAR_ENOUGH = 0.14 // same, when it is let go
 const PULL = 0.5 // same, where it starts to turn towards its place
 const VIEWS = {
   broken: { target: [-4.4, 2.2, 0.6], distance: 58 },
@@ -126,12 +127,22 @@ async function init() {
     })
   }
 
+  // How far the hand is from where the piece goes, in heights of the screen
+  function getMiss() {
+    const [x, y] = renderer.getPoint(held.point)
+    return Math.hypot(pointer.x - x, pointer.y - y) / canvas.clientHeight
+  }
+
   function drop() {
+    if (getMiss() < NEAR_ENOUGH) return join()
     const [mx, , mz] = add(rotate(pose.rotation, middle), pose.position)
     const away = Math.hypot(mx, mz) || 1
     const scale = clamp(away, TABLE) / away
     held = undefined
-    go(lay(mx * scale, mz * scale), 0.35, fall, () => sound.clink(0.3, 2100))
+    // Never out of sight
+    const [x, y] = renderer.getPoint([mx * scale, 0, mz * scale])
+    const isSeen = x > 40 && y > 40 && x < canvas.clientWidth - 40 && y < canvas.clientHeight - 40
+    go(isSeen ? lay(mx * scale, mz * scale) : lay(...REST[getShape()]), isSeen ? 0.35 : 0.7, isSeen ? fall : inOut, () => sound.clink(0.3, 2100))
   }
 
   function breakAgain() {
@@ -147,8 +158,7 @@ async function init() {
   // The shard follows the pointer, and turns towards its place as it gets closer
   function updateHeld(delta) {
     const [origin, direction] = renderer.getRay(pointer.x, pointer.y)
-    const [hx, hy] = renderer.getPoint(held.point)
-    const distance = Math.hypot(pointer.x - hx, pointer.y - hy) / canvas.clientHeight
+    const distance = getMiss()
     if (distance < NEAR_HOME && held.time > 0.15) return join()
     const closeness = 1 - smoothstep(NEAR_HOME, PULL, distance)
     const depth = Math.hypot(...subtract(held.point, origin))
