@@ -211,7 +211,7 @@ fn fractal(p: vec2f) -> f32 {
 
 // Materials
 
-const BLUE = vec3f(2.35, 1.42, 0.66); // what cobalt takes from the light
+const BLUE = vec3f(2.2, 1.5, 0.88); // what cobalt takes from the light
 const RIM = 0.957; // where the brown edge starts, on the disk
 
 // How blurred the drawings are read: 0 is every detail. The picture sets it, other rays need no detail.
