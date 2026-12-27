@@ -76,10 +76,10 @@ export function createSound() {
       return isOn
     },
 
-    // The piece meets the bowl, that rings
-    join() {
-      clink(0.5, 1750, 0.5)
-      clink(0.25, 2600, 0.2, 0.07)
+    // A piece meets the bowl, that rings. The small ones are higher
+    join(pitch) {
+      clink(0.5, 1750 * pitch ** 0.4, 0.5)
+      clink(0.25, 2600 * pitch, 0.2, 0.07)
     },
 
     crack() {

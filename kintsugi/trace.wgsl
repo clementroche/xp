@@ -4,18 +4,18 @@
 struct Part {
   to_world: mat4x4f,
   to_local: mat4x4f,
+  ball: vec4f, // around the part, in the scene, with its radius
+  root: vec4u, // where its tree starts
 }
 
 struct Scene {
   camera: mat4x4f,
   eye: vec3f,
   time: f32,
-  parts: array<Part, 2>, // the bowl and its shard
-  roots: vec2u,
+  parts: array<Part, PARTS>, // the body of the bowl, then its shards
   frame: u32,
   stride: u32, // one row of the light maps out of this many is lit in a frame
   history: f32, // how many frames the light is averaged on
-  joined: f32, // 1 when the shard is in place
   focus: f32, // distance from the eye
 }
 
@@ -49,10 +49,11 @@ struct Vertex {
 @group(0) @binding(4) var smooth_sampler: sampler;
 @group(0) @binding(5) var inside_ink: texture_2d<f32>;
 @group(0) @binding(6) var outside_ink: texture_2d<f32>;
-@group(0) @binding(7) var crack_map: texture_2d<f32>; // distance to the break, in centimetres, and place along it
-@group(0) @binding(8) var gold_map: texture_2d<f32>; // how much gold there is along the break
+@group(0) @binding(7) var crack_map: texture_2d<f32>; // distance to the closest seam, in centimetres, and place in the gold map
+@group(0) @binding(8) var gold_map: texture_2d<f32>; // along all the seams: how much gold there is, and if the pieces are together
 @group(0) @binding(9) var light_map: texture_2d_array<f32>; // inside, outside, edges, and the table
 
+const PARTS = 7;
 const PI = 3.14159265;
 const NOTHING = 0xffffffffu;
 const FAR = 1e6;
@@ -73,6 +74,10 @@ struct Hit {
   bary: vec2f,
 }
 
+fn distance_squared(a: vec3f, b: vec3f) -> f32 {
+  return dot(a - b, a - b);
+}
+
 fn box_distance(node: Node, origin: vec3f, inverse: vec3f, far: f32) -> f32 {
   let a = (node.low - origin) * inverse;
   let b = (node.high - origin) * inverse;
@@ -86,12 +91,17 @@ fn box_distance(node: Node, origin: vec3f, inverse: vec3f, far: f32) -> f32 {
 fn trace(origin: vec3f, direction: vec3f, far: f32, is_shadow: bool) -> Hit {
   var hit = Hit(far, NOTHING, 0u, vec2f(0.0));
   var stack: array<u32, 32>;
-  for (var part = 0u; part < 2u; part++) {
+  for (var part = 0u; part < u32(PARTS); part++) {
+    // Far from most of the parts
+    let ball = scene.parts[part].ball;
+    let to = ball.xyz - origin;
+    let along = max(dot(to, direction), 0.0);
+    if (distance_squared(to, direction * along) > ball.w * ball.w) { continue; }
     let o = (scene.parts[part].to_local * vec4f(origin, 1.0)).xyz;
     var d = (scene.parts[part].to_local * vec4f(direction, 0.0)).xyz;
     d = select(d, vec3f(1e-7), abs(d) < vec3f(1e-7));
     let inverse = 1.0 / d;
-    var index = scene.roots[part];
+    var index = scene.parts[part].root.x;
     if (box_distance(nodes[index], o, inverse, hit.t) == FAR) { continue; }
     var size = 0;
     loop {
@@ -236,14 +246,23 @@ fn get_color(layer: u32, uv: vec2f) -> vec3f {
   return mix(color, vec3f(0.105, 0.058, 0.03) * streak, brown);
 }
 
-// Gold is laid along the break: how much there is, and how high, in centimetres
+// The closest seam: how far it is, how much gold is on it, and if its pieces are together
+fn get_seam(uv: vec2f) -> vec3f {
+  let distance = textureSampleLevel(crack_map, smooth_sampler, uv, 0.0).r;
+  // Not mixed: next to each other, two points can be on two seams
+  let size = vec2f(textureDimensions(crack_map));
+  let along = textureLoad(crack_map, vec2u(clamp(uv * size, vec2f(0.0), size - 1.0)), 0).g;
+  return vec3f(distance, textureSampleLevel(gold_map, smooth_sampler, vec2f(along, 0.5), 0.0).rg);
+}
+
+// Gold is laid along the seams: how much there is, and how high, in centimetres
 fn get_gold(uv: vec2f) -> vec2f {
-  let crack = textureSampleLevel(crack_map, smooth_sampler, uv, 0.0).rg;
-  let amount = textureSampleLevel(gold_map, smooth_sampler, vec2f(crack.g, 0.5), 0.0).r;
+  let seam = get_seam(uv);
+  let amount = seam.y;
   if (amount < 0.01) { return vec2f(0.0); }
-  let along = crack.g * 60.0;
-  let width = (0.125 + 0.028 * noise(vec2f(along, 1.0)) + 0.01 * noise(vec2f(along * 3.1, 5.0))) * smoothstep(0.0, 0.8, amount);
-  let x = crack.r / max(width, 1e-4);
+  let place = uv * 2.0 * ARC;
+  let width = (0.125 + 0.028 * noise(place * 3.4) + 0.01 * noise(place * 10.0 + 5.0)) * smoothstep(0.0, 0.8, amount);
+  let x = seam.x / max(width, 1e-4);
   return vec2f(smoothstep(1.06, 0.94, x), 0.045 * sqrt(max(1.0 - x * x, 0.0)) * amount);
 }
 
@@ -258,7 +277,7 @@ fn table_uv(place: vec2f) -> vec2f {
 }
 
 // Light on a surface, over pi
-fn get_irradiance(layer: u32, uv: vec2f, part: u32) -> vec3f {
+fn get_irradiance(layer: u32, uv: vec2f) -> vec3f {
   var place = uv;
   if (layer == OUTSIDE) {
     // It is dark right under the foot: stay on the lit side of its corner, that is thinner than a point of the map
@@ -266,16 +285,19 @@ fn get_irradiance(layer: u32, uv: vec2f, part: u32) -> vec3f {
     let r = length(disk);
     if (r > 0.258 && r < FOOT) { place = disk * (FOOT / r) * 0.5 + 0.5; }
   }
-  // The two sides of the break are strips, one above the other
-  if (layer == EDGE) { place = vec2f(uv.x, (4.0 + uv.y * 8.0 + f32(part) * 16.0) / f32(textureDimensions(light_map).y)); }
+  // Each side of a seam is a strip, one above the other
+  if (layer == EDGE) {
+    let strip = floor(uv.y * 0.5);
+    place = vec2f(uv.x, (4.0 + (uv.y - strip * 2.0) * 8.0 + strip * 16.0) / f32(textureDimensions(light_map).y));
+  }
   return textureSampleLevel(light_map, smooth_sampler, place, layer, 0.0).rgb;
 }
 
 // Thin porcelain lets some light through, a bit redder
-fn get_porcelain_light(layer: u32, uv: vec2f, part: u32) -> vec3f {
-  let light = get_irradiance(layer, uv, part);
+fn get_porcelain_light(layer: u32, uv: vec2f) -> vec3f {
+  let light = get_irradiance(layer, uv);
   if (layer == EDGE) { return light; }
-  return light + get_irradiance(1u - layer, uv, part) * vec3f(0.085, 0.06, 0.042);
+  return light + get_irradiance(1u - layer, uv) * vec3f(0.085, 0.06, 0.042);
 }
 
 struct Surface {
@@ -309,7 +331,7 @@ fn look(origin: vec3f, direction: vec3f, rough: f32, with_panels: bool) -> vec3f
     let surface = get_surface(hit);
     var color = get_color(surface.layer, surface.uv);
     if (surface.layer != EDGE) { color = mix(color, vec3f(0.75, 0.48, 0.16), get_gold(surface.uv).x); }
-    var light = color * get_porcelain_light(surface.layer, surface.uv, hit.part);
+    var light = color * get_porcelain_light(surface.layer, surface.uv);
     // Its own shine, without a third ray
     if (with_panels && surface.layer != EDGE) {
       let bounce = reflect(direction, surface.normal);
@@ -321,7 +343,7 @@ fn look(origin: vec3f, direction: vec3f, rough: f32, with_panels: bool) -> vec3f
   if (table < FAR) {
     let place = origin.xz + direction.xz * table;
     let far = smoothstep(TABLE_SIZE * 0.5, TABLE_SIZE * 0.3, length(place));
-    return get_table_color(place) * get_irradiance(TABLE, table_uv(place), 0u) * mix(0.3, 1.0, far);
+    return get_table_color(place) * get_irradiance(TABLE, table_uv(place)) * mix(0.3, 1.0, far);
   }
   if (with_panels) { return get_light(origin, direction, rough); }
   return get_room(direction);

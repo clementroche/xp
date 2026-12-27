@@ -95,23 +95,24 @@ fn shade_gold(place: vec3f, normal: vec3f, view: vec3f, uv: vec2f, light: vec3f)
 fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
   let view = normalize(scene.eye - in.place);
   var normal = normalize(in.normal);
-  let light = get_porcelain_light(in.layer, in.uv, in.part);
+  let light = get_porcelain_light(in.layer, in.uv);
   let p = (in.uv * 2.0 - 1.0) * ARC;
-  let crack = textureSampleLevel(crack_map, smooth_sampler, in.uv, 0.0).rg;
+  let seam = get_seam(in.uv);
   let uv_width = length(fwidth(in.uv));
-  let crack_width = fwidth(crack.r);
+  let crack_width = fwidth(seam.x);
   let steps = vec2f(length(dpdx(in.uv)), length(dpdy(in.uv))) * f32(textureDimensions(inside_ink).x);
   detail = max(log2(sqrt(steps.x * steps.y)) - 0.2, 0.0);
 
   if (in.layer == EDGE) {
     // Raw porcelain is as fine as sugar. The glaze shows as a thin line on both sides.
-    let q = vec2f(in.uv.x * 15.5, in.uv.y * 0.36);
+    let across = in.uv.y - floor(in.uv.y * 0.5) * 2.0;
+    let q = vec2f(in.uv.x * 16.0, across * 0.36);
     let grain = noise(q * 60.0) * 0.5 + noise(q * 130.0) * 0.5;
     let wide = fractal(q * vec2f(3.0, 9.0));
-    let side = min(in.uv.y, 1.0 - in.uv.y) * 0.36;
+    let side = min(across, 1.0 - across) * 0.36;
     let glaze = smoothstep(0.022, 0.012, side);
     var color = vec3f(0.80, 0.785, 0.765) * (1.0 + 0.045 * grain + 0.05 * wide);
-    let edge = select(vec3f(0.62, 0.66, 0.68), vec3f(0.25, 0.32, 0.45), in.uv.y > 0.5);
+    let edge = select(vec3f(0.62, 0.66, 0.68), vec3f(0.25, 0.32, 0.45), across > 0.5);
     color = mix(color, edge, glaze * 0.65);
     let bounce = reflect(-view, normalize(normal + 0.12 * vec3f(grain, wide, -grain)));
     let fresnel = 0.03 + 0.4 * pow(1.0 - max(dot(normal, view), 0.0), 5.0);
@@ -147,10 +148,10 @@ fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
   result += fresnel * look(in.place + normal * 0.02, lifted, mix(0.004, 0.07 + 0.03 * streak, brown), true);
 
   // Where the pieces meet: a dark hairline, and small chips in the glaze
-  let chip = smoothstep(0.004, 0.0, crack.r - 0.03 * smoothstep(0.35, 0.8, fractal(vec2f(crack.g * 95.0, f32(in.layer) * 9.0))));
+  let chip = smoothstep(0.004, 0.0, seam.x - 0.03 * smoothstep(0.35, 0.8, fractal(p * 6.0 + f32(in.layer) * 9.0)));
   result = mix(result, vec3f(0.80, 0.785, 0.765) * light, chip * (1.0 - brown * 0.6));
   let width = max(0.005, crack_width * 0.6);
-  let line = scene.joined * smoothstep(width * 2.0, width * 0.4, crack.r) * min(1.0, 0.01 / width);
+  let line = seam.z * smoothstep(width * 2.0, width * 0.4, seam.x) * min(1.0, 0.01 / width);
   result *= 1.0 - 0.8 * line;
 
   if (gold.x > 0.001) {
@@ -158,8 +159,7 @@ fn bowl_fragment(in: Varyings) -> @location(0) vec4f {
     result = mix(result, shade_gold(in.place, bent, view, in.uv, light), gold.x);
   } else {
     // The gold hides a bit of light next to it
-    let amount = textureSampleLevel(gold_map, smooth_sampler, vec2f(crack.g, 0.5), 0.0).r;
-    result *= 1.0 - 0.35 * amount * smoothstep(0.22, 0.12, crack.r);
+    result *= 1.0 - 0.35 * seam.y * smoothstep(0.22, 0.12, seam.x);
   }
   return finish(result, in.place);
 }
@@ -183,7 +183,7 @@ fn table_vertex(@builtin(vertex_index) index: u32) -> TableVaryings {
 fn table_fragment(in: TableVaryings) -> @location(0) vec4f {
   let place = in.place.xz;
   let view = normalize(scene.eye - in.place);
-  let light = get_irradiance(TABLE, table_uv(clamp(place, vec2f(-47.0), vec2f(47.0))), 0u);
+  let light = get_irradiance(TABLE, table_uv(clamp(place, vec2f(-47.0), vec2f(47.0))));
   let away = length(place);
   let falloff = 1.0 / (1.0 + pow(max(away - 40.0, 0.0) / 26.0, 2.0));
   let color = get_table_color(place);

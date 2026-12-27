@@ -1,33 +1,36 @@
-import { ARC, EDGE, loadBowl, OUTSIDE, SHARD } from './bowl.js'
-import { createRenderer } from './renderer.js'
+import { ARC, BODY, EDGE, loadBowl, OUTSIDE } from './bowl.js'
+import { createRenderer, GOLD } from './renderer.js'
 import { createSound } from './sound.js'
 import { castRay } from './tree.js'
 import { Tween } from './tween.js'
-import { add, blend, cross, mix, multiply, normalize, rotate, subtract, turn } from './vector.js'
+import { add, blend, cross, invert, mix, multiply, normalize, rotate, subtract, turn } from './vector.js'
 
 const HOME = { position: [0, 0, 0], rotation: [0, 0, 0, 1] }
-// Where the shard waits on the table: next to the bowl, or in front of it on a tall screen
-const REST = { wide: [-14.6, 4.2], tall: [-5.5, 15] }
-const REST_TURN = 0.42 // radians
-const TABLE = { from: 14, to: 18 } // how far from the middle it can be put
+// Where the shards wait on the table: around the bowl, or in front of it and behind it on a tall screen
+const RESTS = {
+  wide: [[-14.8, 1.2], [-9.2, 12.6], [4, 14.2], [12.8, -9.4], [15.8, 4], [-11.6, -10.4]],
+  tall: [[-5.8, 14.5], [6, 14.8], [-5.6, 26], [6.4, -13.5], [5.6, 25], [-5.6, -14]],
+}
+const REST_TURNS = [0.42, -0.5, 0.35, -0.7, 0.6, 1.1] // radians
+const TABLE = { from: 13, to: 28 } // how far from the middle they can be put
 const LIFT = 3 // centimetres
 const NEAR_HOME = 0.045 // heights of the screen, where it goes in place by itself
 const NEAR_ENOUGH = 0.14 // same, when it is let go
 const PULL = 0.5 // same, where it starts to turn towards its place
 const VIEWS = {
-  broken: { target: [-4.4, 2.2, 0.6], distance: 58 },
-  tall: { target: [-0.6, 0.6, 5.5], distance: 58 }, // broken, on a tall screen
+  broken: { target: [0.4, 1.4, 1.4], distance: 65 },
+  tall: { target: [0, 0.6, 6], distance: 62 }, // broken, on a tall screen
   joined: { target: [0, 3.4, 0], distance: 42 },
   golden: { target: [0, 3.2, 0], distance: 46 },
 }
-const TURNS = { broken: [0, 0.62], joined: [0.95, 0.86] } // where the camera goes by itself, to show the break
+const TURNS = { broken: [0, 0.68], joined: [0.5, 1.12] } // where the camera goes by itself, to show the seams
 const SPIN = 0.13 // radians per second, once repaired
 const TILT = { from: 0.12, to: 1.45 } // radians
 const ZOOM = { from: 0.55, to: 1.5 }
-const GOLD = 256 // steps along the break
 const BRUSH = { mouse: 0.5, touch: 0.85 } // centimetres
-const NOTES = 22 // along the break
-const ENOUGH = 0.965 // of the gold, then the rest comes by itself
+const NOTES = 42 // along all the seams
+const ENOUGH = 0.92 // of the gold of a seam, then the rest comes by itself
+const AUTO = 170 // steps of gold per second, with the keyboard
 
 const canvas = document.querySelector('canvas')
 const again = document.querySelector('.golden')
@@ -54,31 +57,41 @@ async function init() {
   renderer.lost.then(fail)
   const sound = createSound()
 
-  // The outside of the shard, to lay it on the table
-  const shell = []
-  {
-    const { indices } = bowl.groups.find(({ part, layer }) => part === SHARD && layer === OUTSIDE)
-    for (const index of new Set(indices)) shell.push([...bowl.vertices.subarray(index * 8, index * 8 + 8)])
-  }
-  const average = (from) => [0, 1, 2].map((k) => shell.reduce((sum, v) => sum + v[from + k], 0) / shell.length)
-  const middle = average(0)
-  const rest = multiply(turn([0, 1, 0], REST_TURN), fromTo(normalize(average(4)), [0, -1, 0]))
-  const getBottom = (rotation) => shell.reduce((low, v, i) => (i % 5 ? low : Math.min(low, rotate(rotation, v.slice(0, 3))[1])), Infinity)
-  // The shard on the table, with its middle at this place
-  function lay(x, z) {
+  // The shards. Their outside is used to lay them on the table
+  const shards = RESTS.wide.map((_, i) => {
+    const part = i + 1
+    const { indices } = bowl.groups.find((group) => group.part === part && group.layer === OUTSIDE)
+    const shell = [...new Set(indices)].map((index) => [...bowl.vertices.subarray(index * 8, index * 8 + 8)])
+    const average = (from) => [0, 1, 2].map((k) => shell.reduce((sum, v) => sum + v[from + k], 0) / shell.length)
+    const middle = average(0)
+    const rest = multiply(turn([0, 1, 0], REST_TURNS[i]), fromTo(normalize(average(4)), [0, -1, 0]))
+    const points = shell.filter((_, j) => j % 5 === 0).map((v) => v.slice(0, 3))
+    const getBottom = (rotation) => points.reduce((low, point) => Math.min(low, rotate(rotation, point)[1]), Infinity)
+    const size = Math.max(...points.map((point) => Math.hypot(...subtract(point, middle))))
+    return { part, middle, rest, getBottom, bottom: getBottom(rest), size, move: new Tween(1), isHome: false }
+  })
+  const getHome = (i) => RESTS[getShape()][i]
+  // A shard on the table, with its middle at this place
+  function lay({ middle, rest, bottom }, [x, z]) {
     const [mx, , mz] = rotate(rest, middle)
-    return { position: [x - mx, 0.01 - getBottom(rest), z - mz], rotation: rest }
+    return { position: [x - mx, 0.01 - bottom, z - mz], rotation: rest }
   }
+  shards.forEach((shard, i) => (shard.pose = lay(shard, getHome(i))))
+  const isStill = ({ move }) => move.elapsed >= move.duration
 
-  let pose = lay(...REST[getShape()])
-  let from = pose
-  let to = pose
-  const move = new Tween(1) // from one pose to the other
-  let onMoved
-  let held // the shard in the hand: { point, height }
+  // Where the gold of each seam is, in steps
+  for (const seam of bowl.seams) {
+    seam.from = Math.floor(seam.gold[0])
+    seam.to = Math.ceil(seam.gold.at(-1))
+  }
+  const total = bowl.seams.reduce((sum, { from, to }) => sum + to - from + 1, 0)
+  const joined = new Uint8Array(GOLD)
+
+  let held // the shard in the hand: { shard, point, height, time }
 
   const pointer = { x: 0, y: 0, isDown: false, isTouch: false }
-  const orbit = { turn: 0, tilt: 0.62, turnTo: 0, tiltTo: 0.62, zoom: 1, zoomTo: 1, speed: 9, spin: 0 }
+  const [startTurn, startTilt] = TURNS.broken
+  const orbit = { turn: startTurn, tilt: startTilt, turnTo: startTurn, tiltTo: startTilt, zoom: 1, zoomTo: 1, speed: 9, spin: 0 }
   const view = { ...VIEWS[getShape() === 'tall' ? 'tall' : 'broken'] }
   const amounts = new Float32Array(GOLD)
   const wanted = new Float32Array(GOLD)
@@ -90,12 +103,10 @@ async function init() {
   let interest = [-1, 4.5, 2]
   const fade = new Tween(0)
 
-  function go(next, duration, easing, done) {
-    from = pose
-    to = next
-    onMoved = done
-    move.value = 0
-    move.to(1, duration, easing)
+  function go(shard, next, duration, easing, done) {
+    Object.assign(shard, { from: shard.pose, to: next, onMoved: done })
+    shard.move.value = 0
+    shard.move.to(1, duration, easing)
   }
 
   function show([turnTo, tiltTo]) {
@@ -108,20 +119,28 @@ async function init() {
   function pick(x, y) {
     const [origin, direction] = renderer.getRay(x, y)
     let best
-    ;[HOME, pose].forEach((own, part) => {
-      const { position, rotation } = own
-      const back = [-rotation[0], -rotation[1], -rotation[2], rotation[3]]
+    ;[HOME, ...shards.map(({ pose }) => pose)].forEach(({ position, rotation }, part) => {
+      const back = invert(rotation)
       const hit = castRay(renderer.tree, renderer.roots[part], rotate(back, subtract(origin, position)), rotate(back, direction))
       if (hit && (!best || hit.t < best.t)) best = { ...hit, part, world: add(origin, direction, hit.t) }
     })
     return best
   }
 
-  function join() {
+  // Which seams have both of their pieces
+  function updateSeams() {
+    const isHome = (part) => part === BODY || shards[part - 1].isHome
+    for (const { from, to, left, right } of bowl.seams) joined.fill(isHome(left) && isHome(right) ? 1 : 0, Math.max(from - 1, 0), to + 2)
+    renderer.setGold(amounts, joined)
+  }
+
+  function join(shard) {
     held = undefined
-    setState('moving')
-    go(HOME, 0.28, inOut, () => {
-      sound.join()
+    go(shard, HOME, 0.28, inOut, () => {
+      shard.isHome = true
+      sound.join(5 / shard.size)
+      updateSeams()
+      if (!shards.every(({ isHome }) => isHome)) return
       setState('joined')
       show(TURNS.joined)
     })
@@ -134,15 +153,34 @@ async function init() {
   }
 
   function drop() {
-    if (getMiss() < NEAR_ENOUGH) return join()
-    const [mx, , mz] = add(rotate(pose.rotation, middle), pose.position)
-    const away = Math.hypot(mx, mz) || 1
-    const scale = clamp(away, TABLE) / away
+    const { shard, time } = held
+    if (time > 0.15 && getMiss() < NEAR_ENOUGH) return join(shard)
     held = undefined
+    let [x, , z] = add(rotate(shard.pose.rotation, shard.middle), shard.pose.position)
+    const others = shards.filter((other) => other !== shard && !other.isHome)
+    let isFree = false
+    // Next to the bowl and to the other shards, not on them
+    for (let i = 0; i < 12 && !isFree; i++) {
+      isFree = true
+      const away = Math.hypot(x, z) || 1
+      const scale = clamp(away, TABLE) / away
+      x *= scale
+      z *= scale
+      for (const other of others) {
+        const [ox, , oz] = add(rotate(other.pose.rotation, other.middle), other.pose.position)
+        const distance = Math.hypot(x - ox, z - oz) || 1
+        const least = (shard.size + other.size) * 0.85
+        if (distance > least - 0.01) continue
+        x = ox + ((x - ox) / distance) * least
+        z = oz + ((z - oz) / distance) * least
+        isFree = false
+      }
+    }
     // Never out of sight
-    const [x, y] = renderer.getPoint([mx * scale, 0, mz * scale])
-    const isSeen = x > 40 && y > 40 && x < canvas.clientWidth - 40 && y < canvas.clientHeight - 40
-    go(isSeen ? lay(mx * scale, mz * scale) : lay(...REST[getShape()]), isSeen ? 0.35 : 0.7, isSeen ? fall : inOut, () => sound.clink(0.3, 2100))
+    const [sx, sy] = renderer.getPoint([x, 0, z])
+    const isSeen = isFree && sx > 40 && sy > 40 && sx < canvas.clientWidth - 40 && sy < canvas.clientHeight - 40
+    const next = lay(shard, isSeen ? [x, z] : getHome(shards.indexOf(shard)))
+    go(shard, next, isSeen ? 0.35 : 0.7, isSeen ? fall : inOut, () => sound.clink(0.3, 10500 / shard.size))
   }
 
   function breakAgain() {
@@ -152,50 +190,60 @@ async function init() {
     sound.crack()
     wanted.fill(0)
     note = -1
-    go(lay(...REST[getShape()]), 0.9, inOut, () => sound.clink(0.35, 2000))
+    shards.forEach((shard, i) => {
+      shard.isHome = false
+      go(shard, lay(shard, getHome(i)), 0.8 + i * 0.07, inOut, () => sound.clink(0.3, 10000 / shard.size))
+    })
+    updateSeams()
   }
 
-  // The shard follows the pointer, and turns towards its place as it gets closer
+  // The shard in the hand follows the pointer, and turns towards its place as it gets closer
   function updateHeld(delta) {
+    const { shard } = held
     const [origin, direction] = renderer.getRay(pointer.x, pointer.y)
     const distance = getMiss()
-    if (distance < NEAR_HOME && held.time > 0.15) return join()
+    if (distance < NEAR_HOME && held.time > 0.15) return join(shard)
     const closeness = 1 - smoothstep(NEAR_HOME, PULL, distance)
     const depth = Math.hypot(...subtract(held.point, origin))
     const t = direction[1] < -0.02 ? Math.min((held.height - origin[1]) / direction[1], 90) : 90
     const place = mix(add(origin, direction, t), add(origin, direction, depth), closeness)
-    const rotation = blend(rest, HOME.rotation, closeness)
+    const rotation = blend(shard.rest, HOME.rotation, closeness)
     const position = subtract(place, rotate(rotation, held.point))
     // Outside of the bowl until it is in front of its place
-    const out = normalize([middle[0], 0, middle[2]])
+    const out = normalize([shard.middle[0], 0, shard.middle[2]])
     const next = add(position, out, 2.6 * smoothstep(0, 0.35, closeness) * smoothstep(NEAR_HOME, 0.2, distance))
-    next[1] = Math.max(next[1], 0.4 - getBottom(rotation))
+    next[1] = Math.max(next[1], 0.4 - shard.getBottom(rotation))
     held.time += delta
     const amount = ease(14, delta)
-    pose = { position: mix(pose.position, next, amount), rotation: blend(pose.rotation, rotation, amount) }
+    const { pose } = shard
+    shard.pose = { position: mix(pose.position, next, amount), rotation: blend(pose.rotation, rotation, amount) }
   }
 
-  // Gold everywhere the brush passes near the break
+  // Gold everywhere the brush passes near a seam
   function paint(x, y) {
     const hit = pick(x, y)
     if (!hit || hit.layer === EDGE) return
     interest = hit.world
-    const place = [hit.u * 2 - 1, hit.v * 2 - 1]
-    const reach = (pointer.isTouch ? BRUSH.touch : BRUSH.mouse) / ARC
-    bowl.crack.forEach(([cx, cy], i) => {
-      if (Math.hypot(cx - place[0], cy - place[1]) < reach) fill(i / (bowl.crack.length - 1))
-    })
+    const reach = pointer.isTouch ? BRUSH.touch : BRUSH.mouse
+    for (const { points, gold } of bowl.seams) {
+      points.forEach((point, i) => {
+        if (getDistance(point, hit) < reach) fill(gold[i])
+      })
+    }
   }
 
-  function fill(along) {
-    const step = Math.round(along * (GOLD - 1))
-    for (let i = Math.max(step - 1, 0); i <= Math.min(step + 1, GOLD - 1); i++) wanted[i] = 1
+  function fill(step) {
+    const middle = Math.round(step)
+    wanted.fill(1, Math.max(middle - 1, 0), middle + 2)
   }
 
-  const isNearBreak = (hit) =>
+  // Along the wall, in centimetres
+  const getDistance = ([x, y], hit) => Math.hypot(x - hit.u * 2 + 1, y - hit.v * 2 + 1) * ARC
+
+  const isNearSeam = (hit) =>
     hit &&
     hit.layer !== EDGE &&
-    bowl.crack.some(([x, y]) => Math.hypot(x - hit.u * 2 + 1, y - hit.v * 2 + 1) < (pointer.isTouch ? 1.4 : 1) / ARC)
+    bowl.seams.some(({ points }) => points.some((point) => getDistance(point, hit) < (pointer.isTouch ? 1.4 : 1)))
 
   function updateGold(delta) {
     if (painting) {
@@ -206,28 +254,40 @@ async function init() {
       }
       last = { x: pointer.x, y: pointer.y }
     }
-    if (isAuto && state === 'joined') {
-      const next = wanted.indexOf(0)
-      if (next >= 0) for (let i = 0; i < Math.ceil(delta * 70); i++) fill((next + i) / (GOLD - 1))
+    let done = 0
+    let missing = isAuto && state === 'joined' ? Math.ceil(delta * AUTO) : 0
+    for (const { from, to } of bowl.seams) {
+      const count = to - from + 1
+      let own = 0
+      for (let i = from; i <= to; i++) {
+        if (!wanted[i] && missing > 0) {
+          wanted[i] = 1
+          missing--
+        }
+        own += wanted[i]
+      }
+      if (own / count > ENOUGH) {
+        // Its ends too
+        wanted.fill(1, Math.max(from - 1, 0), to + 2)
+        own = count
+      }
+      done += own
     }
     let hasChanged = false
-    let done = 0
     for (let i = 0; i < GOLD; i++) {
-      done += wanted[i]
       const step = wanted[i] - amounts[i]
       if (!step) continue
       amounts[i] = Math.abs(step) < 0.004 ? wanted[i] : amounts[i] + step * ease(step > 0 ? 7 : 12, delta)
       hasChanged = true
     }
-    if (hasChanged) renderer.setGold(amounts)
+    if (hasChanged) renderer.setGold(amounts, joined)
     if (state !== 'joined') return
-    const step = Math.floor((done / GOLD) * NOTES)
+    const step = Math.floor((done / total) * NOTES)
     if (step > note && done) {
       note = step
       sound.pluck(step)
     }
-    if (done / GOLD < ENOUGH) return
-    wanted.fill(1)
+    if (done < total) return
     painting = false
     setState('golden')
     sound.finish()
@@ -239,7 +299,7 @@ async function init() {
     const next = isTall ? VIEWS.tall : (VIEWS[state] ?? VIEWS.joined)
     const amount = ease(2.2, delta)
     view.target = mix(view.target, next.target, amount)
-    view.distance += (next.distance * Math.max(1, (state === 'broken' && !isTall ? 1.35 : 0.95) / wide) - view.distance) * amount
+    view.distance += (next.distance * Math.max(1, (state === 'broken' && !isTall ? 1.5 : 1.02) / wide) - view.distance) * amount
     // Once repaired, it turns to show the gold on both sides
     orbit.spin += ((state === 'golden' && !pointer.isDown ? SPIN : 0) - orbit.spin) * ease(1.2, delta)
     orbit.turnTo += orbit.spin * delta
@@ -260,19 +320,20 @@ async function init() {
     const delta = Math.min((now - (before ?? now)) / 1000, 0.05)
     before = now
     updateCamera(delta)
-    const previous = pose
+    const previous = shards.map(({ pose }) => pose)
     if (held) updateHeld(delta)
-    else if (move.elapsed < move.duration) {
+    for (const shard of shards) {
+      if (isStill(shard)) continue
+      const { move, from, to } = shard
       move.update(delta)
       const arc = Math.sin(Math.PI * move.value) * (to === HOME || from.position[1] > to.position[1] + 1 ? 0 : 3)
-      pose = {
+      shard.pose = {
         position: add(mix(from.position, to.position, move.value), [0, arc, 0]),
         rotation: blend(from.rotation, to.rotation, move.value),
       }
-      if (move.elapsed >= move.duration) {
-        pose = to
-        onMoved?.()
-      }
+      if (!isStill(shard)) continue
+      shard.pose = to
+      shard.onMoved()
     }
     updateGold(delta)
     if (!painting) interest = mix(interest, state === 'broken' ? [-1, 4.5, 2] : [0, 4, 2.5], ease(2, delta))
@@ -280,11 +341,10 @@ async function init() {
     if (++frames === 12) fade.to(1, 1.6, inOut)
     fade.update(delta)
     renderer.draw({
-      poses: [HOME, pose],
-      joined: pose === HOME ? 1 : 0,
+      poses: [HOME, ...shards.map(({ pose }) => pose)],
       focus,
       time: now / 1000,
-      isMoving: pose !== previous || frames < 3,
+      isMoving: frames < 3 || shards.some(({ pose }, i) => pose !== previous[i]),
       fade: fade.value,
     })
     requestAnimationFrame(frame)
@@ -303,12 +363,12 @@ async function init() {
     pointer.isDown = true
     canvas.setPointerCapture(event.pointerId)
     const hit = pick(pointer.x, pointer.y)
-    if (state === 'broken' && hit?.part === SHARD && move.elapsed >= move.duration) {
-      const { position, rotation } = pose
-      const back = [-rotation[0], -rotation[1], -rotation[2], rotation[3]]
-      held = { point: rotate(back, subtract(hit.world, position)), height: hit.world[1] + LIFT, time: 0 }
-      sound.clink(0.16, 2700, 0.15)
-    } else if (state === 'joined' && isNearBreak(hit)) {
+    const shard = shards[hit?.part - 1]
+    if (state === 'broken' && shard && !shard.isHome && isStill(shard)) {
+      const point = rotate(invert(shard.pose.rotation), subtract(hit.world, shard.pose.position))
+      held = { shard, point, height: hit.world[1] + LIFT, time: 0 }
+      sound.clink(0.16, 13500 / shard.size, 0.15)
+    } else if (state === 'joined' && isNearSeam(hit)) {
       painting = true
       last = undefined
     }
@@ -338,7 +398,7 @@ async function init() {
 
   function setCursor(hit) {
     let cursor = pointer.isDown ? 'grabbing' : 'grab'
-    if (painting || (state === 'joined' && !pointer.isDown && isNearBreak(hit))) cursor = 'crosshair'
+    if (painting || (state === 'joined' && !pointer.isDown && isNearSeam(hit))) cursor = 'crosshair'
     canvas.style.cursor = cursor
   }
 
@@ -356,8 +416,9 @@ async function init() {
     event.preventDefault()
     sound.start()
     if (event.repeat) return
-    if (state === 'broken' && !held) join()
-    isAuto = true
+    const next = shards.find((shard) => !shard.isHome && isStill(shard))
+    if (state === 'broken' && !held && next) join(next)
+    isAuto = state === 'joined'
   })
   window.addEventListener('keyup', (event) => {
     if (event.key === ' ') isAuto = false
@@ -374,7 +435,7 @@ async function init() {
     soundButton.setAttribute('aria-pressed', isOn)
   })
 
-  renderer.setGold(amounts)
+  updateSeams()
   setState('broken')
   requestAnimationFrame(frame)
 }

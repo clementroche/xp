@@ -20,7 +20,10 @@ fn unfold_vertex(
   let layer = instance % 4u;
   let part = f32(instance / 4u);
   var uv = vec2f(u, v);
-  if (layer == 2u) { uv.y = (3.0 + v * 10.0 + part * 16.0) / SIZE; }
+  if (layer == 2u) {
+    let strip = floor(v * 0.5);
+    uv.y = (3.0 + (v - strip * 2.0) * 10.0 + strip * 16.0) / SIZE;
+  }
   return Varyings(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), position, normal, part);
 }
 

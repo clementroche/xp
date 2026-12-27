@@ -1,6 +1,6 @@
-import { BODY, EDGE, INSIDE, OUTSIDE, SHARD } from './bowl.js'
+import { EDGE, INSIDE, OUTSIDE } from './bowl.js'
 import { growTree } from './tree.js'
-import { cross, dot, getInverse, getMatrix, normalize, subtract } from './vector.js'
+import { add, cross, dot, getInverse, getMatrix, normalize, rotate, subtract } from './vector.js'
 
 const SAMPLES = 4
 const LIGHT = 512 // points on a side of the light maps
@@ -8,9 +8,10 @@ const LAYERS = 4 // inside, outside, edges, table
 const MAX_HISTORY = 900 // frames that the light is averaged on when nothing moves
 const MOVING_HISTORY = 14
 const PICTURE = 'rgba16float'
-const CRACK = 1024 // points on a side of the map around the break
+const CRACK = 1024 // points on a side of the map around the seams
 const CRACK_REACH = 0.45 // centimetres
-const GOLD = 256 // points along the break
+export const GOLD = 1024 // points along all the seams
+const PART = 40 // numbers for each part, in the uniforms
 const FOV = (24 * Math.PI) / 180
 const NEAR = 5
 const FAR = 600
@@ -52,24 +53,26 @@ function toHalf(value) {
   return ((exponent + 15) << 10) + Math.min(Math.round((value / 2 ** exponent - 1) * 1024), 1023)
 }
 
-// For each place near the break, the distance to it in centimetres, and how far along it is
-function drawCrack(crack, arc) {
+// For each place near a seam, the distance to it in centimetres, and where its gold is
+function drawSeams(seams, arc) {
   const map = new Float32Array(CRACK * CRACK * 2)
   for (let i = 0; i < map.length; i += 2) map[i] = CRACK_REACH
   const reach = Math.ceil(((CRACK_REACH / arc) * CRACK) / 2)
-  for (let i = 0; i < crack.length - 1; i++) {
-    const [a, b] = [crack[i], crack[i + 1]].map((p) => p.map((v) => (v * 0.5 + 0.5) * CRACK - 0.5))
-    const [ex, ey] = subtract(b, a)
-    const length = ex * ex + ey * ey
-    for (let y = Math.floor(Math.min(a[1], b[1])) - reach; y <= Math.max(a[1], b[1]) + reach; y++) {
-      for (let x = Math.floor(Math.min(a[0], b[0])) - reach; x <= Math.max(a[0], b[0]) + reach; x++) {
-        if (x < 0 || y < 0 || x >= CRACK || y >= CRACK) continue
-        const t = Math.min(Math.max(((x - a[0]) * ex + (y - a[1]) * ey) / length, 0), 1)
-        const distance = (Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t) * 2 * arc) / CRACK
-        const index = (y * CRACK + x) * 2
-        if (distance >= map[index]) continue
-        map[index] = distance
-        map[index + 1] = (i + t) / (crack.length - 1)
+  for (const { points, gold } of seams) {
+    for (let i = 0; i < points.length - 1; i++) {
+      const [a, b] = [points[i], points[i + 1]].map((p) => p.map((v) => (v * 0.5 + 0.5) * CRACK - 0.5))
+      const [ex, ey] = subtract(b, a)
+      const length = ex * ex + ey * ey
+      for (let y = Math.floor(Math.min(a[1], b[1])) - reach; y <= Math.max(a[1], b[1]) + reach; y++) {
+        for (let x = Math.floor(Math.min(a[0], b[0])) - reach; x <= Math.max(a[0], b[0]) + reach; x++) {
+          if (x < 0 || y < 0 || x >= CRACK || y >= CRACK) continue
+          const t = Math.min(Math.max(((x - a[0]) * ex + (y - a[1]) * ey) / length, 0), 1)
+          const distance = (Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t) * 2 * arc) / CRACK
+          const index = (y * CRACK + x) * 2
+          if (distance >= map[index]) continue
+          map[index] = distance
+          map[index + 1] = (gold[i] + (gold[i + 1] - gold[i]) * t + 0.5) / GOLD
+        }
       }
     }
   }
@@ -103,9 +106,24 @@ export async function createRenderer(canvas, bowl, arc) {
   const nodes = []
   const triangles = []
   const tree = { vertices: bowl.vertices, nodes, triangles }
-  const roots = [BODY, SHARD].map((part) =>
-    growTree(bowl.vertices, bowl.groups.filter((group) => group.part === part), nodes, triangles),
-  )
+  const parts = Array.from({ length: bowl.count }, (_, part) => bowl.groups.filter((group) => group.part === part))
+  const roots = parts.map((groups) => growTree(bowl.vertices, groups, nodes, triangles))
+  // A ball around each part
+  const balls = roots.map((root) => {
+    const [low, high] = [nodes[root].slice(0, 3), nodes[root].slice(4, 7)]
+    return { middle: low.map((v, k) => (v + high[k]) / 2), radius: Math.hypot(...subtract(high, low)) / 2 + 0.01 }
+  })
+
+  // The seams share one line of gold, with a gap between them
+  {
+    const total = bowl.seams.reduce((sum, { length }) => sum + length, 0)
+    const scale = (GOLD - bowl.seams.length * 4) / total
+    let start = 0
+    for (const seam of bowl.seams) {
+      seam.gold = seam.lengths.map((length) => start + length * scale)
+      start += seam.length * scale + 4
+    }
+  }
   const nodeData = new Float32Array(nodes.flat())
   const nodeIntegers = new Uint32Array(nodeData.buffer)
   nodes.forEach((node, i) => {
@@ -138,14 +156,14 @@ export async function createRenderer(canvas, bowl, arc) {
   const createTexture = (label, size, textureFormat, usage, more) =>
     device.createTexture({ label, size, format: textureFormat, usage: TEXTURE_BINDING | usage, ...more })
 
-  const crackMap = createTexture('break', [CRACK, CRACK], 'rg16float', GPUTextureUsage.COPY_DST)
+  const crackMap = createTexture('seams', [CRACK, CRACK], 'rg16float', GPUTextureUsage.COPY_DST)
   device.queue.writeTexture(
     { texture: crackMap },
-    Uint16Array.from(drawCrack(bowl.crack, arc), toHalf),
+    Uint16Array.from(drawSeams(bowl.seams, arc), toHalf),
     { bytesPerRow: CRACK * 4 },
     [CRACK, CRACK],
   )
-  const goldMap = createTexture('gold', [GOLD, 1], 'r8unorm', GPUTextureUsage.COPY_DST)
+  const goldMap = createTexture('gold', [GOLD, 1], 'rg8unorm', GPUTextureUsage.COPY_DST)
   const places = createTexture('places', [LIGHT, LIGHT, LAYERS - 1], 'rgba32float', RENDER_ATTACHMENT)
   const normals = createTexture('normals', [LIGHT, LIGHT, LAYERS - 1], 'rgba16float', RENDER_ATTACHMENT)
   const lightMaps = [0, 1].map((i) => createTexture(`light ${i}`, [LIGHT, LIGHT, LAYERS], 'rgba16float', STORAGE_BINDING))
@@ -251,7 +269,7 @@ export async function createRenderer(canvas, bowl, arc) {
     ])
 
   // Bindings
-  const sceneData = new ArrayBuffer(384)
+  const sceneData = new ArrayBuffer((20 + bowl.count * PART + 8) * 4)
   const floats = new Float32Array(sceneData)
   const integers = new Uint32Array(sceneData)
   const sceneBuffer = device.createBuffer({ size: sceneData.byteLength, usage: UNIFORM | COPY_DST })
@@ -399,10 +417,11 @@ export async function createRenderer(canvas, bowl, arc) {
       ]
     },
 
-    // `amounts` go from 0 to 1 along the break
-    setGold(amounts) {
-      const data = Uint8Array.from(amounts, (v) => Math.round(v * 255))
-      device.queue.writeTexture({ texture: goldMap }, data, { bytesPerRow: GOLD }, [GOLD, 1])
+    // Along all the seams, `amounts` of gold go from 0 to 1, and `joined` is 1 where the pieces are together
+    setGold(amounts, joined) {
+      const data = new Uint8Array(GOLD * 2)
+      for (let i = 0; i < GOLD; i++) data.set([Math.round(amounts[i] * 255), joined[i] * 255], i * 2)
+      device.queue.writeTexture({ texture: goldMap }, data, { bytesPerRow: GOLD * 2 }, [GOLD, 1])
     },
 
     setCamera({ eye, target, zoom = 1 }) {
@@ -411,8 +430,8 @@ export async function createRenderer(canvas, bowl, arc) {
       camera = { eye, right, forward, up: cross(right, forward), tangent: Math.tan(FOV / 2) * zoom }
     },
 
-    // `poses` are where the bowl and its shard are
-    draw({ poses, joined, focus, time, isMoving, fade }) {
+    // `poses` are where the parts are
+    draw({ poses, focus, time, isMoving, fade }) {
       resize()
       const { eye, right, up, forward, tangent } = camera
       const [width, height] = targets.inner
@@ -427,11 +446,17 @@ export async function createRenderer(canvas, bowl, arc) {
       ]
       for (let i = 0; i < 16; i++) floats[i] = rows[i % 4][i >> 2]
       floats.set([...eye, time], 16)
-      poses.forEach((pose, i) => floats.set([...getMatrix(pose), ...getInverse(pose)], 20 + i * 32))
+      poses.forEach((pose, i) => {
+        const start = 20 + i * PART
+        const ball = add(pose.position, rotate(pose.rotation, balls[i].middle))
+        floats.set([...getMatrix(pose), ...getInverse(pose), ...ball, balls[i].radius], start)
+        integers[start + 36] = roots[i]
+      })
       // The light forgets faster when something moves
       history = isMoving ? MOVING_HISTORY / Math.min(quality.stride, 3) : Math.min(history + 1 / quality.stride, MAX_HISTORY)
-      integers.set([...roots, frame, quality.stride], 84)
-      floats.set([Math.max(history, 1), joined, focus], 88)
+      const end = 20 + poses.length * PART
+      integers.set([frame, quality.stride], end)
+      floats.set([Math.max(history, 1), focus], end + 2)
       device.queue.writeBuffer(sceneBuffer, 0, sceneData)
       lensData.set([width, height, time, height * APERTURE, fade])
       device.queue.writeBuffer(lensBuffer, 0, lensData)
