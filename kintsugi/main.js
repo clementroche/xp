@@ -8,7 +8,7 @@ import { add, blend, cross, invert, mix, multiply, normalize, rotate, subtract, 
 const HOME = { position: [0, 0, 0], rotation: [0, 0, 0, 1] }
 // Where the shards wait on the table: around the bowl, or in front of it and behind it on a tall screen
 const RESTS = {
-  wide: [[-15.2, 0.6], [-10.6, 12.4], [1.6, 14.2], [12.6, 11.2], [13, -9.6], [16.4, 0.6]],
+  wide: [[-15.2, 0.6], [-10.6, 12.4], [5.8, 13], [15.8, 9.4], [13, -9.6], [17.2, -1.4]],
   tall: [[-5.8, 14.5], [-5.6, 26], [6, 14.8], [5.6, 25], [6.2, -22.5], [-5.8, -23]],
 }
 const REST_TURNS = [0.42, -0.5, 0.35, -0.7, 0.6, 1.1] // radians
@@ -23,7 +23,7 @@ const VIEWS = {
   joined: { target: [0, 3.4, 0], distance: 42 },
   golden: { target: [0, 3.2, 0], distance: 46 },
 }
-const TURNS = { broken: [0, 0.68], joined: [0.5, 1.12] } // where the camera goes by itself, to show the seams
+const TURNS = { broken: [0, 0.68], joined: [0.3, 1.34] } // where the camera goes by itself, to show the seams
 const SPIN = 0.13 // radians per second, once repaired
 const TILT = { from: 0.12, to: 1.45 } // radians
 const ZOOM = { from: 0.55, to: 1.5 }
