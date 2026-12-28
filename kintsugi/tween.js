@@ -1,0 +1,23 @@
+// A number that eases towards its latest target, restarting from wherever it is.
+export class Tween {
+  constructor(value) {
+    this.value = this.from = this.target = value
+    this.elapsed = this.duration = 0
+  }
+
+  to(target, duration, ease) {
+    this.from = this.value
+    this.target = target
+    this.duration = duration
+    this.ease = ease
+    this.elapsed = 0
+    if (!duration) this.value = target
+  }
+
+  update(delta) {
+    if (this.elapsed >= this.duration) return
+    this.elapsed = Math.min(this.elapsed + delta, this.duration)
+    const t = this.ease(this.elapsed / this.duration)
+    this.value = this.from + (this.target - this.from) * t
+  }
+}

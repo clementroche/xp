@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>momo-romo</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body data-state="loading">
+    <canvas></canvas>
+
+    <main class="home">
+      <h1>
+        <img src="./images/logo-momo.svg" width="620" height="170" alt="Momo" />
+        <img src="./images/logo-romo.svg" width="570" height="170" alt="Romo" />
+      </h1>
+      <button class="round start" type="button" aria-label="Start">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <path id="circle" d="M35,100a65,65 0 1,1 130,0a65,65 0 1,1 -130,0" fill="none" />
+          <text textLength="396"><textPath href="#circle">• Start <tspan>• スタート</tspan> • Start <tspan>• スタート</tspan></textPath></text>
+        </svg>
+        <span>↵</span>
+      </button>
+    </main>
+
+    <div class="bubble">
+      <p class="with-keys"><kbd>←</kbd><kbd>→</kbd> walk<br /><kbd class="space">space</kbd> jump</p>
+      <p class="with-touch">Hold to walk<br />Tap to jump</p>
+    </div>
+    <img class="crash" width="640" height="380" alt="Crash!" hidden />
+
+    <button class="round open-repair" type="button" aria-label="Repair the bowl" disabled>
+      <svg viewBox="0 0 200 200" aria-hidden="true">
+        <text textLength="396"><textPath href="#circle">• Repair bowl <tspan>• リペアボウル</tspan></textPath></text>
+      </svg>
+      <span>E</span>
+    </button>
+
+    <section class="repair" aria-label="Repair the bowl">
+      <canvas></canvas>
+      <div class="rules">
+        <h2>Hit the keys in time</h2>
+        <p>Get the pieces back together</p>
+        <p>Then paint the seams with Romo</p>
+        <button class="round go" type="button" aria-label="Launch game">
+          <svg viewBox="0 0 200 200" aria-hidden="true">
+            <text textLength="396"><textPath href="#circle">• Launch game <tspan>• スタート</tspan></textPath></text>
+          </svg>
+          <span>E</span>
+        </button>
+      </div>
+      <div class="countdown">
+        <img src="./images/count-3.svg" alt="" />
+        <img src="./images/count-2.svg" alt="" />
+        <img src="./images/count-1.svg" alt="" />
+        <img src="./images/count-0.svg" alt="" />
+      </div>
+      <div class="keys">
+        <div>
+          <button class="key" type="button"><i class="ring"></i><i class="splash"></i><span></span></button>
+          <b class="next"></b>
+        </div>
+        <ol class="steps">
+          <li></li>
+          <li></li>
+          <li></li>
+          <li></li>
+          <li></li>
+          <li></li>
+        </ol>
+      </div>
+      <div class="message romo">
+        <h2>Romo is painting</h2>
+        <p>Follow the red seam from its dot</p>
+      </div>
+      <div class="message again"><h2>Try again!</h2></div>
+      <div class="message great"><img src="./images/great.svg" width="660" height="170" alt="Great!" /></div>
+    </section>
+
+    <button class="sound" type="button" aria-pressed="true">Sound on</button>
+    <p class="unsupported">This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
