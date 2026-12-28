@@ -22,6 +22,8 @@ const settings = {
   amount: 1,
   threshold: 0.05,
   coverage: 0.15,
+  smoothing: 0.15, // seconds
+  hold: 0.4,
   view: 'camera',
   opacity: 0,
 }
@@ -52,6 +54,19 @@ function getTargetCrop(aspect) {
   }
 }
 
+// The face that MediaPipe finds shakes, and the characters with it: it has to move by more than this part
+// of its height
+const SLACK = 0.03
+
+function followFace(found) {
+  if (!face) return (face = { ...found })
+  const slack = SLACK * face.height
+  for (const key in face) {
+    const move = found[key] - face[key]
+    face[key] += Math.sign(move) * Math.max(Math.abs(move) - slack, 0)
+  }
+}
+
 function moveCrop(aspect, easing) {
   const target = getTargetCrop(aspect)
   for (const key in crop) crop[key] += (target[key] - crop[key]) * easing
@@ -79,19 +94,19 @@ async function createRenderer() {
   const response = await fetch(new URL('./portrait.wgsl', import.meta.url))
   if (!response.ok) throw new Error('Could not load portrait.wgsl')
   const module = device.createShaderModule({ code: await response.text() })
-  const createPipeline = (entryPoint, target) =>
+  const createPipeline = (entryPoint, ...formats) =>
     device.createRenderPipelineAsync({
       label: entryPoint,
       layout: 'auto',
       vertex: { module },
-      fragment: { module, entryPoint, targets: [{ format: target }] },
+      fragment: { module, entryPoint, targets: formats.map((format) => ({ format })) },
     })
-  const [lightPipeline, detailPipeline, edgesPipeline, votesPipeline, drawPipeline] =
+  const [lightPipeline, detailPipeline, edgesPipeline, choosePipeline, drawPipeline] =
     await Promise.all([
       createPipeline('find_light', 'r16float'),
       createPipeline('find_detail', 'r16float'),
       createPipeline('find_edges', 'rg16float'),
-      createPipeline('count_votes', 'rg16float'),
+      createPipeline('choose', 'rgba16float', 'rgba16float'),
       createPipeline('draw', format),
     ])
 
@@ -102,7 +117,10 @@ async function createRenderer() {
   const light = createTarget(CELLS * SAMPLES, 'r16float')
   const detail = createTarget(CELLS * SAMPLES, 'r16float')
   const edges = createTarget(CELLS * SAMPLES, 'rg16float')
-  const votes = createTarget(CELLS, 'rg16float')
+  // Two of each: one keeps the frame before
+  const createPair = () => [0, 1].map(() => createTarget(CELLS, 'rgba16float'))
+  const votes = createPair()
+  const characters = createPair()
   let camera
   let glyphs
   // Everything is a person until the model says otherwise
@@ -115,25 +133,29 @@ async function createRenderer() {
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
 
-  let passes
-  function createPasses() {
+  let passes // for each of the two
+  let turn = 0
+  let isFirst = true
+  function createPasses(turn) {
     // Under their numbers in portrait.wgsl
     const resources = [{ buffer: uniforms }, linear]
-    resources.push(...[camera, mask, light, detail, edges, votes, glyphs].map((t) => t.createView()))
-    const createPass = (pipeline, texture, bindings) => ({
+    const textures = [camera, mask, light, detail, edges, characters[turn], glyphs]
+    textures.push(votes[1 - turn], characters[1 - turn])
+    resources.push(...textures.map((texture) => texture.createView()))
+    const createPass = (pipeline, targets, bindings) => ({
       pipeline,
-      view: texture?.createView(),
+      views: targets.map((texture) => texture.createView()), // or the canvas
       group: device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: bindings.map((binding) => ({ binding, resource: resources[binding] })),
       }),
     })
-    passes = [
-      createPass(lightPipeline, light, [0, 1, 2]),
-      createPass(detailPipeline, detail, [0, 4]),
-      createPass(edgesPipeline, edges, [5]),
-      createPass(votesPipeline, votes, [0, 6]),
-      createPass(drawPipeline, null, [0, 1, 2, 3, 4, 5, 6, 7, 8]),
+    return [
+      createPass(lightPipeline, [light], [0, 1, 2]),
+      createPass(detailPipeline, [detail], [0, 4]),
+      createPass(edgesPipeline, [edges], [5]),
+      createPass(choosePipeline, [votes[turn], characters[turn]], [0, 1, 3, 4, 6, 9, 10]),
+      createPass(drawPipeline, [], [0, 1, 2, 5, 6, 7, 8]),
     ]
   }
 
@@ -186,29 +208,27 @@ async function createRenderer() {
     passes = null
   }
 
-  function draw() {
+  function draw(delta) {
     updateGlyphs()
-    if (!passes) createPasses()
+    passes ??= [createPasses(0), createPasses(1)]
+    turn = 1 - turn
     const { brightness, contrast, saturation, gamma, view, opacity } = settings
-    const { sigma, spread, amount, threshold, coverage } = settings
+    const { sigma, spread, amount, threshold, coverage, smoothing, hold } = settings
+    const blend = isFirst || !smoothing ? 1 : 1 - Math.exp(-delta / smoothing)
+    isFirst = false
     // prettier-ignore
     device.queue.writeBuffer(uniforms, 0, new Float32Array([
       crop.x, crop.y, (crop.height * camera.height) / camera.width, crop.height,
       brightness, contrast, saturation, gamma,
       sigma, spread, amount, threshold,
       coverage, CHARSETS[charset].length, cell, VIEWS.indexOf(view),
-      opacity,
+      opacity, blend, hold,
     ]))
     const encoder = device.createCommandEncoder()
-    for (const { pipeline, view, group } of passes) {
+    for (const { pipeline, views, group } of passes[turn]) {
+      const targets = views.length ? views : [context.getCurrentTexture().createView()]
       const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: view ?? context.getCurrentTexture().createView(),
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
+        colorAttachments: targets.map((view) => ({ view, loadOp: 'clear', storeOp: 'store' })),
       })
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
@@ -259,7 +279,7 @@ async function init() {
   import('./person.js')
     .then(({ createPersonFinder }) =>
       createPersonFinder(video, {
-        onFace: (found) => (face = found),
+        onFace: followFace,
         onMask: renderer.setMask,
       }),
     )
@@ -292,7 +312,7 @@ async function init() {
     if (isNew) renderer.setCamera(video)
     isNew = false
     moveCrop(video.videoWidth / video.videoHeight, 1 - Math.exp(-delta * EASING))
-    renderer.draw()
+    renderer.draw(delta)
     // Last, so that the portrait goes on if it fails
     finder?.update(now)
   }
