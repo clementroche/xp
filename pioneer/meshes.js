@@ -140,11 +140,11 @@ function blur(values, width) {
   })
 }
 
-// without lists the strokes to leave out, by their order in the drawing. isFace tells where the
-// lines are only drawn, and don't dig the relief.
-export function createFigure(segments, { feet, hand, without, isFace }) {
-  const kept = splitStrokes(segments)
-    .filter((_, i) => !without.includes(i))
+// All the lines of the drawing are on the surface, and most of them also dig the relief. flat lists
+// the strokes that don't, by their order in the drawing, and isFace tells where none does.
+export function createFigure(segments, { feet, hand, flat, isFace }) {
+  const digging = splitStrokes(segments)
+    .filter((_, i) => !flat.includes(i))
     .flat()
   const xs = segments.flatMap(([ax, , , bx]) => [ax, bx])
   const ys = segments.flatMap(([, ay, , , by]) => [ay, by])
@@ -171,7 +171,7 @@ export function createFigure(segments, { feet, hand, without, isFace }) {
   }
   const ink = draw(segments, GAP)
   const creases = draw(
-    kept.filter(([ax, ay]) => !isFace(ax, ay)),
+    digging.filter(([ax, ay]) => !isFace(ax, ay)),
     CREASE,
   )
 
@@ -262,7 +262,7 @@ export function createFigure(segments, { feet, hand, without, isFace }) {
       (at(heights, i, j + 1) * (1 - u) + at(heights, i + 1, j + 1) * u) * v
     )
   }
-  const lines = kept.map(([ax, ay, , bx, by]) =>
+  const lines = segments.map(([ax, ay, , bx, by]) =>
     [
       [ax, ay],
       [bx, by],

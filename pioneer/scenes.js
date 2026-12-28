@@ -384,15 +384,15 @@ const spacecraft = {
 }
 
 // Man and woman, standing up from their drawing: a low relief in the same gold as the plaque, with
-// the lines of the faces, the arms, the hands and the legs
+// all the lines of the engraving
 
 const FEET = { man: [2130, 1822], woman: [2630, 1822] }
 const HAND = { x: 1905, y: 850, right: 2010, length: 130 }
-const MAN_WITHOUT = [5, 32, 33, 34, 35, 36, 46, 47, 48, 49, 50, 59, 61, 62, 63, 64, 65, 66]
-const WOMAN_WITHOUT = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 55, 56]
+const MAN_FLAT = [5, 32, 33, 34, 35, 36, 46, 47, 48, 49, 50, 59, 61, 62, 63, 64, 65, 66]
+const WOMAN_FLAT = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 55, 56]
 export const FIGURES = {
-  man: { feet: FEET.man, hand: HAND, without: MAN_WITHOUT, isFace: (x, y) => x > 2030 && y < 745 },
-  woman: { feet: FEET.woman, without: WOMAN_WITHOUT, isFace: (x, y) => y < 850 },
+  man: { feet: FEET.man, hand: HAND, flat: MAN_FLAT, isFace: (x, y) => x > 2030 && y < 745 },
+  woman: { feet: FEET.woman, flat: WOMAN_FLAT, isFace: (x, y) => y < 850 },
 }
 
 function drawFigure(s, name, feet, size, stand, bend = 0) {
