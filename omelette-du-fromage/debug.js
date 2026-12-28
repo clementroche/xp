@@ -1,89 +1,70 @@
-// A panel that changes the characters, the grade and the edges, and shows each step of the shader under
-// the portrait. Its button shows the frame rate. #debug in the address opens it. Only on a local address.
+// A DialKit panel that changes the characters, the grade and the edges, and shows each step of the shader
+// under the portrait. #debug in the address opens it. Only on a local address.
 
-const RANGES = [
-  ['opacity', 'Show the step', 0, 1],
-  ['brightness', 'Brightness', 0, 3],
-  ['contrast', 'Contrast', 0, 3],
-  ['saturation', 'Saturation', 0, 2],
-  ['gamma', 'Gamma', 0.25, 3],
-  ['sigma', 'Edge blur', 0.3, 3],
-  ['spread', 'Second blur', 1, 3],
-  ['amount', 'Blur difference', 0, 2],
-  ['threshold', 'Edge threshold', 0, 0.5],
-  ['coverage', 'Edge coverage', 0, 1],
-]
+const getUrl = (name) => new URL(`./vendor/dialkit/${name}`, import.meta.url).href
 
-const STYLE = `
-  * { box-sizing: border-box; }
-  :focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
-  .toggle, .panel { position: fixed; right: 12px; background: rgb(12 12 12 / 0.85); color: #fff; font-family: system-ui, sans-serif; }
-  .toggle { bottom: 12px; height: 40px; padding: 0 12px; border: 0; font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer; }
-  .panel {
-    bottom: 64px; width: 300px; max-width: calc(100% - 24px); max-height: calc(100% - 76px);
-    overflow: auto; overscroll-behavior: contain; padding: 12px 16px; font-size: 13px;
-  }
-  .panel[hidden] { display: none; }
-  label { display: grid; grid-template-columns: 104px 1fr 40px; align-items: center; gap: 8px; min-height: 28px; }
-  select { grid-column: 2 / -1; background: #222; color: inherit; border: 0; padding: 4px; font: inherit; }
-  input { width: 100%; margin: 0; accent-color: #fff; }
-  output { text-align: right; font-variant-numeric: tabular-nums; }
-`
+// A plain script and its styles, as DialKit has no module that runs without a bundler
+function load(tag, attributes) {
+  return new Promise((resolve, reject) => {
+    const element = Object.assign(document.createElement(tag), attributes)
+    element.onload = resolve
+    element.onerror = () => reject(new Error('Could not load DialKit'))
+    document.head.append(element)
+  })
+}
 
-// `lists` has the choices of `charset` and `view`
-export function createDebugger(settings, lists) {
-  const host = document.createElement('div')
-  const root = host.attachShadow({ mode: 'open' })
-  const createSelect = (key, name) => `
-    <label>${name}<select name="${key}">
-      ${lists[key].map((value) => `<option>${value}</option>`).join('')}
-    </select></label>`
-  root.innerHTML = `
-    <style>${STYLE}</style>
-    <button type="button" class="toggle">Debug</button>
-    <div class="panel">
-      ${createSelect('charset', 'Characters')}
-      ${createSelect('view', 'Step')}
-      ${RANGES.map(
-        ([key, name, min, max]) => `
-        <label>${name}<input type="range" name="${key}" min="${min}" max="${max}" step="0.01" /><output></output></label>`,
-      ).join('')}
-    </div>`
-  document.body.append(host)
-
-  for (const field of root.querySelectorAll('select, input')) {
-    const output = field.parentElement.querySelector('output')
-    const show = () => output && (output.textContent = settings[field.name].toFixed(2))
-    field.value = settings[field.name]
-    show()
-    field.addEventListener('input', () => {
-      settings[field.name] = field.type === 'range' ? field.valueAsNumber : field.value
-      show()
-      // Choosing a step shows it
-      if (field.name !== 'view' || settings.opacity) return
-      const opacity = root.querySelector('[name=opacity]')
-      opacity.value = 1
-      opacity.dispatchEvent(new Event('input'))
-    })
-  }
-
-  const panel = root.querySelector('.panel')
-  const toggle = root.querySelector('.toggle')
-  function open(isOpen) {
-    panel.hidden = !isOpen
-    toggle.setAttribute('aria-expanded', isOpen)
-  }
-  toggle.addEventListener('click', () => open(panel.hidden))
-  open(location.hash === '#debug')
-
+function createCounter() {
   let frames = 0
   let counted = performance.now()
+  let rate = 0
   requestAnimationFrame(function frame(now) {
     requestAnimationFrame(frame)
     frames++
     if (now - counted < 500) return
-    toggle.textContent = `${Math.round((frames * 1000) / (now - counted))} fps`
+    rate = (frames * 1000) / (now - counted)
     frames = 0
     counted = now
+  })
+  return () => rate
+}
+
+// `lists` has the choices of `charset` and `view`
+export async function createDebugger(settings, lists) {
+  await Promise.all([
+    load('link', { rel: 'stylesheet', href: getUrl('styles.css') }),
+    load('script', { src: getUrl('browser.global.js') }),
+  ])
+  const { createDialKit, createDialRoot } = window.DialKit
+
+  const select = (key) => ({ type: 'select', options: lists[key], default: settings[key] })
+  const range = (key, min, max) => [settings[key], min, max, 0.01]
+  createDialRoot({ defaultOpen: location.hash === '#debug' })
+  const dial = createDialKit('omelette-du-fromage', {
+    fps: { type: 'monitor', read: createCounter(), min: 0, decimals: 0, interval: 500 },
+    charset: select('charset'),
+    grade: {
+      brightness: range('brightness', 0, 3),
+      contrast: range('contrast', 0, 3),
+      saturation: range('saturation', 0, 2),
+      gamma: range('gamma', 0.25, 3),
+    },
+    edges: {
+      sigma: range('sigma', 0.3, 3),
+      spread: range('spread', 1, 3),
+      amount: range('amount', 0, 2),
+      threshold: range('threshold', 0, 0.5),
+      coverage: range('coverage', 0, 1),
+    },
+    step: {
+      view: select('view'),
+      opacity: range('opacity', 0, 1),
+    },
+  })
+
+  dial.subscribe(({ charset, grade, edges, step }) => {
+    const isNewView = step.view !== settings.view
+    Object.assign(settings, { charset }, grade, edges, step)
+    // Choosing a step shows it
+    if (isNewView && !step.opacity) dial.setValue('step.opacity', 1)
   })
 }

@@ -40,9 +40,24 @@ export async function createPersonFinder(video, { onFace, onMask }) {
   const context = input.getContext('2d')
   let last = -INTERVAL
   let blanks = 0
+  let isProcessor = false
+  let face
+
+  // With several people, the largest face, unless another is closer to the last one: two people of the
+  // same size would make the framing jump from one to the other
+  function findFace() {
+    const faces = detector.detectForVideo(input, last).detections.map(({ boundingBox: box }) => ({
+      x: (box.originX + box.width / 2) / input.width,
+      y: (box.originY + box.height / 2) / input.height,
+      height: box.height / input.height,
+    }))
+    const score = ({ x, y, height }) => height - (face ? Math.hypot(x - face.x, y - face.y) : 0)
+    return faces.sort((a, b) => score(b) - score(a))[0]
+  }
 
   // On some graphics cards the mask comes back empty. The processor is slower, but always right.
   async function useProcessor() {
+    isProcessor = true
     segmenter.close()
     segmenter = null
     segmenter = await createSegmenter(isWide, 'CPU')
@@ -57,20 +72,14 @@ export async function createPersonFinder(video, { onFace, onMask }) {
       input.width = Math.round((video.videoWidth * INPUT_HEIGHT) / video.videoHeight)
       context.drawImage(video, 0, 0, input.width, input.height)
 
-      const box = detector.detectForVideo(input, now).detections[0]?.boundingBox
-      if (box) {
-        onFace({
-          x: (box.originX + box.width / 2) / input.width,
-          y: (box.originY + box.height / 2) / input.height,
-          height: box.height / input.height,
-        })
-      }
+      const found = findFace()
+      if (found) onFace((face = found))
 
       if (!segmenter) return
       const result = segmenter.segmentForVideo(input, now)
       const mask = result.confidenceMasks.at(-1) // the person comes after the background, if it is there
       const data = mask.getAsUint8Array()
-      const isBlank = Boolean(box) && blanks < MAX_BLANKS && data.every((value) => value === 0)
+      const isBlank = !isProcessor && Boolean(found) && data.every((value) => value === 0)
       blanks = isBlank ? blanks + 1 : 0
       if (!isBlank) onMask({ data, width: mask.width, height: mask.height })
       result.close()

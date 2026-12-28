@@ -12,7 +12,13 @@ export async function openCamera() {
   video.playsInline = true
   video.muted = true
   video.srcObject = stream
-  await video.play()
+  try {
+    await video.play()
+  } catch (error) {
+    // Or the camera stays on, and busy for the next try
+    for (const track of stream.getTracks()) track.stop()
+    throw error
+  }
   return video
 }
 

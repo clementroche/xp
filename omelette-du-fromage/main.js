@@ -27,13 +27,15 @@ const settings = {
 }
 const VIEWS = ['camera', 'cells', 'detail', 'edges', 'angles', 'votes']
 
+const NO_WEBGPU = 'WebGPU is not available'
+
 const canvas = document.querySelector('canvas')
 const button = document.querySelector('button')
 const message = document.querySelector('.message')
 const isLocal = /(^|\.)local(host)?$|^127\.0\.0\.1$/.test(location.hostname)
 
 // The part of the camera that shows, from 0 to 1
-const crop = { x: 0.5, y: 0.5, width: 1, height: 1 }
+const crop = { x: 0.5, y: 0.5, height: 1 }
 let face // the last one seen, as the model misses some frames
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max)
@@ -46,7 +48,6 @@ function getTargetCrop(aspect) {
   return {
     x: clamp(face?.x ?? 0.5, width / 2, 1 - width / 2),
     y: clamp((face?.y ?? 0.5) - (face ? DROP * height : 0), height / 2, 1 - height / 2),
-    width,
     height,
   }
 }
@@ -56,13 +57,24 @@ function moveCrop(aspect, easing) {
   for (const key in crop) crop[key] += (target[key] - crop[key]) * easing
 }
 
+let isStopped = false
+function stop(reason) {
+  if (isStopped) return
+  isStopped = true
+  message.textContent = reason
+  canvas.hidden = true
+  document.body.classList.remove('waiting')
+}
+
 async function createRenderer() {
   const adapter = await navigator.gpu?.requestAdapter()
-  if (!adapter) throw new Error('WebGPU is not available')
+  if (!adapter) throw new Error(NO_WEBGPU)
   const device = await adapter.requestDevice()
   const format = navigator.gpu.getPreferredCanvasFormat()
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
+
+  device.lost.then(() => stop('The graphics card stopped. Reload the page to start again.'))
 
   const response = await fetch(new URL('./portrait.wgsl', import.meta.url))
   if (!response.ok) throw new Error('Could not load portrait.wgsl')
@@ -158,6 +170,10 @@ async function createRenderer() {
     const limit = Math.floor(device.limits.maxTextureDimension2D / CELLS)
     const size = clamp(Math.floor(side / CELLS), 1, limit)
     canvas.style.width = canvas.style.height = `${(size * CELLS) / ratio}px`
+    // On whole pixels too, or the browser blurs the characters
+    const center = (length) => `${Math.floor((length * ratio - size * CELLS) / 2) / ratio}px`
+    canvas.style.left = center(window.innerWidth)
+    canvas.style.top = center(window.innerHeight)
     if (size === cell && settings.charset === charset) return
     cell = size
     charset = settings.charset
@@ -177,7 +193,7 @@ async function createRenderer() {
     const { sigma, spread, amount, threshold, coverage } = settings
     // prettier-ignore
     device.queue.writeBuffer(uniforms, 0, new Float32Array([
-      crop.x, crop.y, crop.width, crop.height,
+      crop.x, crop.y, (crop.height * camera.height) / camera.width, crop.height,
       brightness, contrast, saturation, gamma,
       sigma, spread, amount, threshold,
       coverage, CHARSETS[charset].length, cell, VIEWS.indexOf(view),
@@ -235,11 +251,9 @@ async function getVideo() {
 async function init() {
   const renderer = await createRenderer()
   const video = await getVideo()
-  const onEnd = () => {
-    message.textContent = 'The camera stopped. Reload the page to start again.'
-    canvas.hidden = true
-  }
-  video.srcObject.getVideoTracks()[0].addEventListener('ended', onEnd)
+  video.srcObject
+    .getVideoTracks()[0]
+    .addEventListener('ended', () => stop('The camera stopped. Reload the page to start again.'))
 
   let finder
   import('./person.js')
@@ -255,7 +269,9 @@ async function init() {
 
   if (isLocal) {
     const lists = { charset: Object.keys(CHARSETS), view: VIEWS }
-    import('./debug.js').then(({ createDebugger }) => createDebugger(settings, lists))
+    import('./debug.js')
+      .then(({ createDebugger }) => createDebugger(settings, lists))
+      .catch(console.error)
   }
 
   let isNew = true
@@ -268,19 +284,26 @@ async function init() {
   Object.assign(crop, getTargetCrop(video.videoWidth / video.videoHeight))
   let last = performance.now()
   function frame(now) {
+    if (isStopped) return
     requestAnimationFrame(frame)
+    if (!video.videoWidth) return
     const delta = Math.min(Math.max(now - last, 0) / 1000, 0.1)
     last = now
     if (isNew) renderer.setCamera(video)
     isNew = false
-    finder?.update(now)
     moveCrop(video.videoWidth / video.videoHeight, 1 - Math.exp(-delta * EASING))
     renderer.draw()
+    // Last, so that the portrait goes on if it fails
+    finder?.update(now)
   }
   requestAnimationFrame(frame)
 }
 
 init().catch((error) => {
   console.error(error)
-  message.textContent = 'This experiment needs a browser with WebGPU.'
+  stop(
+    error.message === NO_WEBGPU
+      ? 'This experiment needs a browser with WebGPU.'
+      : 'Something went wrong. Reload the page to try again.',
+  )
 })

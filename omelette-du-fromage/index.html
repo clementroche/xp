@@ -17,7 +17,11 @@
           monospace;
       }
 
-      canvas,
+      /* These leave the debug panel alone: it has canvases and buttons too */
+      body > canvas {
+        position: absolute; /* main.js centers it */
+      }
+
       .start,
       .message {
         position: absolute;
@@ -40,7 +44,7 @@
         display: block;
       }
 
-      button {
+      .start button {
         padding: 12px 24px;
         border: 1px solid;
         background: none;
@@ -49,12 +53,12 @@
         cursor: pointer;
       }
 
-      button:hover {
+      .start button:hover {
         background: #fff;
         color: #000;
       }
 
-      :focus-visible {
+      .start :focus-visible {
         outline: 1px solid #fff;
         outline-offset: 4px;
       }
@@ -69,7 +73,7 @@
     <canvas role="img" aria-label="Your portrait, drawn with characters"></canvas>
     <div class="start">
       <button type="button">Turn on the camera</button>
-      <p>The picture stays in your browser.</p>
+      <p role="status">The picture stays in your browser.</p>
     </div>
     <p class="message" role="status"></p>
     <script type="module" src="./main.js"></script>
