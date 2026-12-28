@@ -18,8 +18,7 @@ const CORNER = 9
 // The top two are round, the bottom two are slots
 const HOLES = { x: 108.9, top: 43.6, radius: 2.6, bottom: -42.9, slotRadius: 2.7, slotHalf: 1.7 }
 const DRAWING = { width: 3063, height: 2427, scale: 0.0632, x: -1.5 } // plaque.svg
-const LIFT = 2.6 // above the cloth
-const SURFACE = LIFT + HALF[2] * 2 // of the plaque
+const SURFACE = HALF[2] * 2 // height of the front of the plaque
 const FLIP_LIFT = 135
 
 const MAP_WIDTH = 4096
@@ -53,6 +52,7 @@ const BAR = 70 // px kept for the buttons under the text of a scene
 const MARGIN = 20 // px above a scene, and under the buttons when they are there
 const MAX_SCENE_PITCH = radians(84)
 const DIM = 0.9 // seconds
+const HOME_SKY = SCENES.length // the one of the plaque, after those of the scenes
 const SKY_SLIDE = 0.7 // heights of the screen, per radian
 
 const LAMP = { height: 520, reach: 70 } // reach is how far the pointer moves it
@@ -200,7 +200,7 @@ function openPart(index) {
   introduced = true
   if (side) turnOver()
   pressed = undefined
-  backdrop.show(index, !dim.value)
+  backdrop.show(index)
   show.open(index)
   dim.to(1, DIM)
   onShow()
@@ -209,7 +209,7 @@ function openPart(index) {
 
 // Brings the camera around what a scene shows, above the text
 function frameScene(duration) {
-  const { x, y, z, width, height, pitch, yaw } = SCENES[show.index].view
+  const { x, y, z, width, height } = SCENES[show.index].view
   const tan = Math.tan(FOV / 2)
   const aspect = canvas.clientWidth / canvas.clientHeight
   const fit = (halfWidth, halfHeight) => Math.max(halfWidth / (tan * aspect), halfHeight / tan)
@@ -219,7 +219,7 @@ function frameScene(duration) {
   const free = 1 - (above + below) / canvas.clientHeight
   const distance = fit(width / 2, height / 2 / free)
   const zoom = fit(HALF[0] * 1.14, HALF[1] * 1.22) / distance
-  const goal = { yaw: radians(yaw), pitch: radians(pitch) }
+  const goal = getAngles(SCENES[show.index])
   const down = (distance * tan * (below - above)) / canvas.clientHeight
   const [centerX, centerY] = toMillimeters([x, y])
   moveView(
@@ -239,6 +239,7 @@ function frameScene(duration) {
 function closeScene() {
   if (!show.isOpen) return
   show.close()
+  backdrop.show(HOME_SKY)
   dim.to(0, DIM)
   moveView(WRITE, 1.2, easeInOut)
   onShow()
@@ -731,7 +732,7 @@ function createScene(device, context, code, { grooves, fresh }, stage, backdrop)
       ],
     })
   let bindGroup
-  let [image, sky] = [] // of the bind group
+  let image // of the bind group
   const chipBindGroup = device.createBindGroup({
     layout: chipPipeline.getBindGroupLayout(0),
     entries: [{ binding: 0, resource: { buffer: uniforms } }],
@@ -739,9 +740,8 @@ function createScene(device, context, code, { grooves, fresh }, stage, backdrop)
 
   return (encoder, data) => {
     device.queue.writeBuffer(uniforms, 0, data)
-    if (image !== stage.image || sky !== backdrop.texture) {
+    if (image !== stage.image) {
       image = stage.image
-      sky = backdrop.texture
       bindGroup = createBindGroup()
     }
     const pass = encoder.beginRenderPass({
@@ -773,20 +773,22 @@ const getLight = () => [
   LAMP.height,
 ]
 
+const getAngles = ({ view: { yaw, pitch } }) => ({ yaw: radians(yaw), pitch: radians(pitch) })
+
 // The skies are far: they slide when the camera turns, less than real ones would. Each one is in
 // place for the view of its scene, and both slide together during a fade.
 function getSkyShift(index) {
-  const { yaw, pitch } = SCENES[index].view
+  const { yaw, pitch } = index === HOME_SKY ? WRITE : getAngles(SCENES[index])
   return [
-    (radians(yaw) - view.yaw.value) * SKY_SLIDE,
-    clamp((view.pitch.value - radians(pitch)) * SKY_SLIDE, -0.3, 0.3),
+    (yaw - view.yaw.value) * SKY_SLIDE,
+    clamp((view.pitch.value - pitch) * SKY_SLIDE, -0.3, 0.3),
   ]
 }
 
 function getUniforms() {
   const { eye, right, up, forward, pixel } = getCamera()
   const angle = flip.value % (2 * Math.PI)
-  const height = LIFT + HALF[2] + Math.abs(Math.sin(angle)) * FLIP_LIFT
+  const height = HALF[2] + Math.abs(Math.sin(angle)) * FLIP_LIFT
   return new Float32Array([
     ...[...eye, pixel],
     ...[...right, dim.value],
@@ -843,7 +845,7 @@ async function start() {
   createParts()
   engraver.redraw(0)
   engraver.redraw(1)
-  backdrop = new Backdrop(device, backdropCode)
+  backdrop = new Backdrop(device, backdropCode, HOME_SKY)
   const drawScene = createScene(device, context, sceneCode, engraver, stage, backdrop)
 
   const onResize = () => {

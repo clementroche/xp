@@ -1,4 +1,4 @@
-// The skies behind the scenes, painted once each into a texture. After the airbrushed covers and
+// The skies behind the plaque and its scenes, each painted once into a texture. After the airbrushed covers and
 // studio backdrops of the popular science of the 1980s.
 
 @group(0) @binding(0) var<uniform> index: vec4f;
@@ -237,6 +237,17 @@ fn paint(p: vec2f) -> vec3f {
       sky += nebula(p, TEAL, 0.65, 72) + nebula(p + 7, WINE, 0.4 * low, 79);
       sky += dust(p, 1.1) + sparkles(p, 27);
       sky = saturn(sky, p, vec2f(-0.44, 0.17), 0.2);
+      break;
+    }
+    case 6u: {
+      // The plaque alone, far from a small Sun
+      let sun = vec2f(-0.71, 0.3);
+      let across = ellipse(p, vec2f(0.1, -0.05), vec2f(3, 0.3), 0.6);
+      let band = exp(-pow(across.y + (low - 0.5) * 1.6, 2.0));
+      sky += nebula(p, BLUE * 0.5, band * 0.8 + 0.12, 112) + nebula(p + 8, TEAL * 0.42, band * 0.6, 118);
+      sky += nebula(p + 3, WINE * 0.4, 0.55 * (1 - band), 125);
+      sky += dust(p, 0.8 + band * 1.4) + sparkles(p, 41);
+      sky += sparkle(p, sun, 0.26, CREAM) + GOLD * exp(-length(p - sun) * 9) * 0.22;
       break;
     }
     default: {

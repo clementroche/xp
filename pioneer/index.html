@@ -15,7 +15,7 @@
         height: 100%;
         margin: 0;
         overflow: hidden;
-        background: #4a0002;
+        background: #020308;
         color: #fff;
         font:
           16px/1.4 system-ui,
@@ -26,11 +26,11 @@
       nav,
       #caption h2,
       #labels {
-        font-family: Cinzel, 'Palatino Linotype', Palatino, serif;
+        font-family: Cinzel, "Palatino Linotype", Palatino, serif;
         font-weight: 500;
       }
 
-      .showing nav button,
+      nav button,
       #caption h2,
       #labels span {
         background: linear-gradient(#ffeec2 20%, #e9b65c 60%, #b8752c);
@@ -39,7 +39,7 @@
         color: transparent;
       }
 
-      .showing nav {
+      nav {
         filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 5px #000);
       }
 
@@ -84,7 +84,7 @@
       }
 
       #parts button {
-        opacity: 0.6;
+        opacity: 0.8;
         transition: opacity 0.2s;
       }
 
@@ -120,38 +120,34 @@
       /* For the text to be readable on the metal and on the stars */
       body::before,
       body::after {
-        content: '';
+        content: "";
         position: absolute;
         inset: auto 0 0;
-        height: 260px;
-        background: linear-gradient(transparent, #0009);
-        opacity: 0;
+        height: 90px;
+        background: linear-gradient(transparent, #000b);
         pointer-events: none;
-        transition: opacity 0.6s;
+        transition: height 0.6s;
       }
 
       body::before {
         inset: 0 0 auto;
-        height: 180px;
+        display: none;
         background: linear-gradient(#000c, transparent);
       }
 
       .showing::after {
-        opacity: 1;
-      }
-
-      .showing #parts button {
-        opacity: 0.75;
-      }
-
-      .showing #parts button:hover,
-      .showing #parts .shown {
-        opacity: 1;
+        height: 260px;
       }
 
       @media (max-width: 1240px) {
-        .showing::before {
-          opacity: 1;
+        body::before {
+          display: block;
+        }
+      }
+
+      @media (max-width: 420px) {
+        body::before {
+          height: 180px;
         }
       }
 
@@ -168,9 +164,9 @@
         margin: 0;
         pointer-events: none;
         font:
-          500 19px/1.35 'EB Garamond',
+          500 19px/1.35 "EB Garamond",
           Garamond,
-          'Palatino Linotype',
+          "Palatino Linotype",
           serif;
         text-wrap: pretty;
       }
@@ -209,7 +205,7 @@
       #labels small {
         display: block;
         font:
-          500 16px/1.2 'EB Garamond',
+          500 16px/1.2 "EB Garamond",
           Garamond,
           serif;
         letter-spacing: 0;

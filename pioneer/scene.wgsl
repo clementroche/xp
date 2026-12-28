@@ -1,4 +1,4 @@
-// The plaque on a red cloth, in millimeters. The cloth is z = 0.
+// The plaque in front of a painted sky, in millimeters. Its middle is above z = 0.
 
 struct Scene {
   eye: vec3f,
@@ -36,7 +36,6 @@ const ALUMINIUM = vec3f(0.95, 0.94, 0.92);
 const INK = vec3f(0.012, 0.009, 0.007);
 const NIGHT = vec3f(0.075, 0.055, 0.045); // what the metal sees of the painted sky
 const SKY = vec2f(2.8, 1.6); // size of the paintings, in heights of the screen
-const CLOTH = vec3f(0.46, 0.0, 0.004);
 const BEVEL = 0.32; // mm
 const LAMP = vec2f(120, 60); // half of its size
 const NONE = 1e9;
@@ -95,10 +94,8 @@ fn toPlaque(p: vec3f) -> vec3f {
 // slide along the metal.
 fn studio(p: vec3f, r: vec3f, blur: f32) -> vec3f {
   let horizon = smoothstep(-0.12, 0.12, r.z);
-  let red = CLOTH * (0.1 + 0.2 * saturate(-r.z)) + 0.035 + 0.05 * saturate(1 + r.z);
-  let cloth = mix(red, NIGHT, scene.dim);
   if (r.z < 0.02) {
-    return mix(cloth, vec3f(0.13), horizon);
+    return mix(NIGHT, vec3f(0.13), horizon);
   }
   let at = p.xy + r.xy * (scene.light.z - p.z) / r.z;
   let toLamp = max(abs(at - scene.light.xy) - LAMP, vec2f(0));
@@ -108,7 +105,7 @@ fn studio(p: vec3f, r: vec3f, blur: f32) -> vec3f {
   let room = 0.13 + 0.12 * r.y * r.y + 0.12 * scene.dim;
   let light = room * mix(vec3f(1), vec3f(1.12, 1.0, 0.92), scene.dim)
     + lamp * vec3f(1.12, 1.04, 0.92) + fill * vec3f(0.12, 0.11, 0.12);
-  return mix(cloth, light, horizon);
+  return mix(NIGHT, light, horizon);
 }
 
 struct Hit {
@@ -249,34 +246,7 @@ fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32, position: v
   return color * (1 - 0.35 * scene.dim);
 }
 
-fn shadow(p: vec3f) -> f32 {
-  let start = toPlaque(p);
-  let ray = toPlaque(scene.light) - start;
-  // Where the middle of the lamp is seen through the plane of the plaque
-  let t = -start.z / select(ray.z, 1e-4, abs(ray.z) < 1e-4);
-  if (t < 0 || t > 1) {
-    return 1;
-  }
-  let gap = outline(start.xy + ray.xy * t);
-  let blur = 0.5 + length(ray) * t * 0.32;
-  return smoothstep(-blur, blur, gap);
-}
-
-fn shadeCloth(p: vec3f, footprint: f32) -> vec3f {
-  let toLamp = scene.light - p;
-  let away = length(toLamp);
-  let lamp = pow(toLamp.z / away, 2.0) * pow(scene.light.z / away, 2.0);
-  let weave = noise(p.xy * vec2f(2.4, 3.1)) * detail(0.4, footprint)
-    + noise(p.xy * 7.3 + 5) * detail(0.14, footprint)
-    + noise(p.xy * 0.7 + 40) * 0.4;
-  let folds = noise(p.xy * 0.012 + 3);
-  let local = toPlaque(p);
-  let near = exp(-max(outline(local.xy), 0.0) / 5) * exp(-max(abs(local.z) - 4, 0.0) / 12);
-  let light = lamp * shadow(p) * (1 - 0.35 * near) * 1.15 + 0.05 * (1 - 0.8 * near);
-  return CLOTH * light * (1 + weave * 0.38 + folds * 0.16);
-}
-
-// A painted canvas behind the scenes
+// A painted canvas behind everything
 fn sky(position: vec2f) -> vec3f {
   let p = (position - scene.size / 2) / scene.size.y;
   return 2 * mix(
@@ -295,8 +265,7 @@ fn trace(position: vec2f) -> Sample {
   let screen = (position / scene.size * 2 - 1) * vec2f(1, -1);
   let ray = normalize(scene.forward + scene.right * screen.x + scene.up * screen.y);
   let hit = hitPlaque(scene.eye, ray);
-  let ground = -scene.eye.z / ray.z;
-  if (hit.distance < ground) {
+  if (hit.distance < NONE) {
     let world = scene.eye + ray * hit.distance;
     let local = turn(ray, -scene.angle);
     let footprint = hit.distance * scene.pixel / max(sqrt(abs(local.z)), 0.2);
@@ -305,17 +274,12 @@ fn trace(position: vec2f) -> Sample {
     }
     return Sample(shadeFace(world, ray, hit.local, footprint, position), -outline(hit.local.xy) / footprint);
   }
-  let world = scene.eye + ray * ground;
-  let footprint = ground * scene.pixel;
-  // The plaque may be far above this point: look at where the ray crosses it
+  // Where the ray crosses the plane of the plaque
   let o = toPlaque(scene.eye);
   let d = turn(ray, -scene.angle);
   let across = o - d * o.z / select(d.z, 1e-4, abs(d.z) < 1e-4);
-  let gap = outline(across.xy) / footprint;
-  if (scene.dim == 1) {
-    return Sample(sky(position), gap);
-  }
-  return Sample(mix(shadeCloth(world, footprint), sky(position), scene.dim), gap);
+  let footprint = length(across - o) * scene.pixel;
+  return Sample(sky(position), outline(across.xy) / footprint);
 }
 
 @vertex
@@ -343,7 +307,7 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     color = color * (1 - above.a) + above.rgb * 2;
   }
   color = color * (1 + color * 0.08) / (1 + color * 0.42);
-  let grain = (hash(position.xy) - 0.5) * mix(0.006, 0.035, scene.dim); // like film above the plaque
+  let grain = (hash(position.xy) - 0.5) * 0.035; // like film
   return vec4f(pow(max(color, vec3f(0)), vec3f(1 / 2.2)) + grain, 1);
 }
 
