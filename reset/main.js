@@ -26,6 +26,7 @@ const MOVE_DURATION = 0.15
 const FALL_DURATION = 0.7
 const TRAIL_DURATION = 0.35
 const AGENT_SIZE = 0.2 // from its middle
+const GONE = 9 // from the middle, where nothing is left of an agent that has fallen
 const LIKE_SIZE = 0.5
 const AD_EVERY = 3 // falls
 const AD_PENALTY = 30 // minutes
@@ -267,11 +268,10 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
 
       if (state !== 'ad') lanes.update(delta, row)
       const { velocity } = lanes.get(row)
-      if (velocity && untilStop <= 0 && (state === 'playing' || state === 'fallen')) {
-        // The machines at both ends stop an agent that has fallen
-        const limit = state === 'fallen' ? HALF_WIDTH : Infinity
-        const x = agent.x.value + velocity * delta - CENTER
-        agent.x.to(CENTER + Math.min(Math.max(x, -limit), limit), 0)
+      // An agent that has fallen goes into the machine with the posts
+      const isGone = Math.abs(agent.x.value - CENTER) > GONE
+      if (velocity && untilStop <= 0 && state !== 'ready' && state !== 'ad' && !isGone) {
+        agent.x.to(agent.x.value + velocity * delta, 0)
       }
 
       if (state === 'playing' || state === 'fallen') {
@@ -297,7 +297,8 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
       if (isDrawing) wall.follow(getPlace())
 
       const follow = 1 - Math.exp(-FOLLOW * delta)
-      camera[0] += (agent.x.value - camera[0]) * follow
+      const x = Math.min(Math.max(agent.x.value, CENTER - HALF_WIDTH), CENTER + HALF_WIDTH)
+      camera[0] += (x - camera[0]) * follow
       camera[1] += (agent.z.value - camera[1]) * follow
       const distance = VIEW.distance * Math.max(LEAST_ASPECT / (canvas.clientWidth / canvas.clientHeight), 1)
       const target = [camera[0] + LOOK_AT[0], GROUND + LOOK_AT[1], camera[1] + LOOK_AT[2]]

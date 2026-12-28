@@ -72,7 +72,7 @@ export async function createScene(canvas, level, character) {
     characterVertices[i * FLOATS_PER_VERTEX + 8] = i < bodyCount ? MATERIAL.body : MATERIAL.white
   }
   const agent = addMesh({ vertices: characterVertices, indices: character.indices })
-  const edges = new Float32Array(character.edges.length * 8).fill(LINE.white)
+  const edges = new Float32Array(character.edges.length * 8).fill(LINE.agent)
   const agentLines = addLines(edges)
   const trail = new Float32Array(character.edges.length * 8)
   const trails = Array.from({ length: TRAILS }, () => addLines(trail))

@@ -1,6 +1,6 @@
 // The world: endless rows of platforms and feeds, made while the agent goes forward.
 
-import { NETWORKS } from './level.js'
+import { NETWORKS, SLAT } from './level.js'
 
 export const CENTER = -0.5
 export const HALF_WIDTH = 6.5 // of a row, between the machines
@@ -9,8 +9,7 @@ const BEHIND = 11
 const SAFE_ROWS = 3 // at the start
 const HARDEST = 120 // the row from which it doesn't get harder
 
-const SLAT = 0.5 // between two slats of a belt
-const POST_LIMIT = 7.3 // from the middle, inside the machines
+const POST_LIMIT = 7.7 // from the middle, where all of a post is hidden in a machine
 const REELS = { chance: 0.06, moreChance: 0.14, speed: 5.5, gap: 6, moreGap: 5 } // a few feeds are much faster
 const POPUP_CHANCE = 0.13
 const LIKE_CHANCE = 0.28

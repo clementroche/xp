@@ -7,11 +7,13 @@ export const NETWORKS = ['Instagram', 'YouTube', 'Twitter', 'WhatsApp', 'Faceboo
 
 // Keep in sync with scene.wgsl
 export const MATERIAL = { metal: 0, green: 1, post: 2, body: 3, white: 4, like: 5 }
-export const LINE = { grid: 0, edge: 1, white: 2, like: 3 }
+export const LINE = { grid: 0, edge: 1, white: 2, like: 3, agent: 4 }
+
+export const SLAT = 0.5 // between two slats of a belt
 
 export const FLOATS_PER_VERTEX = 9 // position, normal, uv, material
 
-const MATERIALS = { tapis: 'metal', bordure_black: 'metal', soustapis_green: 'green', machine_green: 'green' }
+const MATERIALS = { bordure_black: 'metal', soustapis_green: 'green', machine_green: 'green' }
 
 function createMesh(nodes) {
   const vertices = []
@@ -103,6 +105,25 @@ const getRectangle = (left, bottom, right, top) => [
   [right, top],
   [left, top],
 ]
+
+// Its slats are evenly spaced, so that nobody sees where the movement starts again.
+// It is longer than what is seen: the shader cuts it inside the machines.
+function createBelt() {
+  const [left, right] = [-8, 8]
+  const [front, back] = [0.37, -0.37]
+  const slats = Array.from({ length: (right - left) / SLAT + 1 }, (_, i) => [
+    [left + i * SLAT, 1, front],
+    [left + i * SLAT, 1, back],
+  ])
+  const sides = [front, back].map((z) => [
+    [left, 1, z],
+    [right, 1, z],
+  ])
+  return {
+    mesh: createPrism(getRectangle(left, 0.95, right, 1), [front, back], MATERIAL.metal),
+    lines: toLines([...slats, ...sides], LINE.grid),
+  }
+}
 
 function createPlatform() {
   const outline = getRectangle(-6.5, -0.55, 6.5, 0)
@@ -205,18 +226,19 @@ export async function loadLevel() {
     loadGlb('models/character.glb'),
     ...NETWORKS.map((name) => loadPost(name.toLowerCase())),
   ])
-  const isBelt = ({ name }) => name.startsWith('tapis')
-  const isStill = (object) => !isBelt(object)
   const getColor = (name) => (name.includes('green') ? LINE.grid : LINE.edge)
   const drawn = treadmill.nodes.filter(({ name, geometry }) => geometry && MATERIALS[name])
   return {
     character,
     posts,
     treadmill: {
-      mesh: createMesh(drawn.filter(isStill)),
-      lines: createLines(treadmillLines.filter(isStill), getColor),
+      mesh: createMesh(drawn),
+      lines: createLines(
+        treadmillLines.filter(({ name }) => !name.startsWith('tapis')),
+        getColor,
+      ),
     },
-    belt: { mesh: createMesh(drawn.filter(isBelt)), lines: createLines(treadmillLines.filter(isBelt), getColor) },
+    belt: createBelt(),
     platform: createPlatform(),
     popup: createPopup(),
     like: createLike(),

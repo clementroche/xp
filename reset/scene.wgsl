@@ -54,6 +54,13 @@ fn isErased(z: f32) -> bool {
   return z > uniforms.algorithm;
 }
 
+// Feeds come out of a machine and go into another one: what they carry is cut in the middle of both.
+// Keep in sync with CENTER in lanes.js
+// The agent is larger than a machine, so it is cut where it goes in.
+fn isInMachine(x: f32, isAgent: bool) -> bool {
+  return abs(x + 0.5) > select(7.0, 6.5, isAgent);
+}
+
 // Likes turn around themselves
 fn getTurned(position: vec3f) -> vec3f {
   let angle = uniforms.time * 2.0;
@@ -111,7 +118,7 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
   let post = textureSample(post_textures, smooth_sampler, in.uv, in.layer).rgb;
   let toEye = normalize(uniforms.eye - in.world);
 
-  if (isErased(in.world.z)) {
+  if (isErased(in.world.z) || (in.material != IS_GREEN && isInMachine(in.world.x, in.material == BODY))) {
     discard;
   }
   switch in.material {
@@ -153,11 +160,13 @@ struct Line {
   @location(0) threshold: f32,
   @location(1) @interpolate(flat) color: u32,
   @location(2) @interpolate(flat) alpha: f32,
-  @location(3) z: f32,
+  @location(3) place: vec2f, // x and z
 }
 
 const NEAR = 0.1;
+const EDGE_LINE = 1u;
 const LIKE_LINE = 3u;
+const AGENT_LINE = 4u;
 const FORWARD = 0.9995; // drawn a bit closer than the surface that they are on
 
 @vertex
@@ -198,26 +207,26 @@ fn lineVertex(
   out.threshold = getThreshold(select(first.xyz, second.xyz, corner.x > 0.5));
   out.color = u32(first.w);
   out.alpha = instance.w;
-  out.z = select(first.z, second.z, corner.x > 0.5) + instance.z;
+  out.place = select(first.xz, second.xz, corner.x > 0.5) + instance.xz;
   return out;
 }
 
 @fragment
 fn lineFragment(in: Line) -> @location(0) vec4f {
-  if (isErased(in.z)) {
+  if (isErased(in.place.y) || (in.color != EDGE_LINE && isInMachine(in.place.x, in.color == AGENT_LINE))) {
     discard;
   }
   // Grids, edges, then what is white and the likes, which are always there
   if ((in.color == 0u && in.threshold > uniforms.green) || (in.color == 1u && in.threshold > uniforms.black)) {
     discard;
   }
-  return vec4f(array(GREEN * 1.1, NEON * 2.6, vec3f(1.4), PINK * 3.0)[in.color], 1.0);
+  return vec4f(array(GREEN * 1.1, NEON * 2.6, vec3f(1.4), PINK * 3.0, vec3f(1.4))[in.color], 1.0);
 }
 
 @fragment
 fn trailFragment(in: Line) -> @location(0) vec4f {
   // It breaks apart, edge by edge, before it is gone
-  if (isErased(in.z) || in.threshold > in.alpha * 1.6) {
+  if (isErased(in.place.y) || in.threshold > in.alpha * 1.6) {
     discard;
   }
   let alpha = 0.2 + 0.6 * in.alpha;

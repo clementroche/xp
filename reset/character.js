@@ -80,13 +80,14 @@ export function createCharacter({ nodes, skin, clips }) {
       delete times[name]
     },
 
-    // Clips that play together are averaged
+    // Clips that play together are averaged. A fall stays on the ground.
     update(delta) {
       const playing = Object.keys(times)
       for (const pose of local) for (const path in pose) pose[path] = undefined
       for (const name of playing) {
         const { tracks, duration } = clips[name]
-        times[name] = (times[name] + delta) % duration
+        const time = times[name] + delta
+        times[name] = name === 'fall' ? Math.min(time, duration) : time % duration
         for (const { node, path, times: keys, values } of tracks) {
           const size = path === 'rotation' ? 4 : 3
           let to = keys.findIndex((key) => key > times[name])
