@@ -1,7 +1,5 @@
 export const easeOut = (t) => 1 - (1 - t) ** 2
 
-// Overshoots, then settles. Same curve as GSAP's Elastic.easeOut.config(1, 0.3).
-
 // A number that eases towards its latest target, restarting from wherever it is.
 export class Tween {
   constructor(value) {
