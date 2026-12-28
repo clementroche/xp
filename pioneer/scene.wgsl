@@ -92,7 +92,11 @@ fn toPlaque(p: vec3f) -> vec3f {
 
 // A large soft lamp above the table, and a weak one opposite. Close enough for its reflection to
 // slide along the metal.
-fn studio(p: vec3f, r: vec3f, blur: f32) -> vec3f {
+fn studio(point: vec3f, ray: vec3f, blur: f32) -> vec3f {
+  // From under the plaque, it is lit the same way
+  let side = vec3f(1, 1, select(1.0, -1.0, scene.eye.z < 0));
+  let p = point * side;
+  let r = ray * side;
   let horizon = smoothstep(-0.12, 0.12, r.z);
   if (r.z < 0.02) {
     return mix(NIGHT, vec3f(0.13), horizon);
@@ -259,6 +263,7 @@ fn sky(position: vec2f) -> vec3f {
 struct Sample {
   color: vec3f,
   gap: f32, // to the closest edge, in pixels
+  isPlaque: bool,
 }
 
 fn trace(position: vec2f) -> Sample {
@@ -270,16 +275,16 @@ fn trace(position: vec2f) -> Sample {
     let local = turn(ray, -scene.angle);
     let footprint = hit.distance * scene.pixel / max(sqrt(abs(local.z)), 0.2);
     if (hit.side) {
-      return Sample(shadeSide(world, ray, hit.local) * (1 - 0.55 * scene.dim), 0);
+      return Sample(shadeSide(world, ray, hit.local) * (1 - 0.55 * scene.dim), 0, true);
     }
-    return Sample(shadeFace(world, ray, hit.local, footprint, position), -outline(hit.local.xy) / footprint);
+    return Sample(shadeFace(world, ray, hit.local, footprint, position), -outline(hit.local.xy) / footprint, true);
   }
   // Where the ray crosses the plane of the plaque
   let o = toPlaque(scene.eye);
   let d = turn(ray, -scene.angle);
   let across = o - d * o.z / select(d.z, 1e-4, abs(d.z) < 1e-4);
   let footprint = length(across - o) * scene.pixel;
-  return Sample(sky(position), outline(across.xy) / footprint);
+  return Sample(sky(position), outline(across.xy) / footprint, false);
 }
 
 @vertex
@@ -302,7 +307,8 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
   }
   let screen = position.xy / scene.size * 2 - 1;
   color *= 1 - 0.22 * dot(screen, screen);
-  if (scene.dim > 0) {
+  // From under it, the plaque hides what is above
+  if (scene.dim > 0 && !(scene.eye.z < 0 && center.isPlaque)) {
     let above = textureLoad(stage, vec2i(position.xy), 0);
     color = color * (1 - above.a) + above.rgb * 2;
   }

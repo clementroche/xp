@@ -7,6 +7,7 @@ import { FIGURES, findScene, SCENES } from './scenes.js'
 import { Show } from './show.js'
 import { Scratch } from './sound.js'
 import { Stage } from './stage.js'
+import { OrbitControls, PerspectiveCamera } from './three/orbit-controls.js'
 import { Tween } from './tween.js'
 import { add, clamp, dot, normalize, scale, subtract } from './vector.js'
 
@@ -29,7 +30,9 @@ const COOLING = 1.1 // per second, how fast a new cut gets as dark as the others
 
 const CHIPS = 1.6 // per mm
 
-const FOV = radians(26)
+const FOV = 26 // degrees
+const TAN = Math.tan(radians(FOV) / 2)
+const HORIZON = 1e4 // mm, for what the pointer aims at above the horizon
 const SHOW = {
   yaw: radians(-37),
   pitch: radians(38),
@@ -42,18 +45,14 @@ const SHOW = {
 }
 const WRITE = { yaw: 0, pitch: radians(13), zoom: 1, x: 0, y: 0, z: 0, lampX: -190, lampY: 150 }
 const SHOW_TIME = 1.3 // seconds on the first view
-const MAX_ZOOM = 8
-const MAX_YAW = radians(70)
-const MAX_PITCH = radians(62)
 
 const CLICK = 4 // px that a pointer can move and still click
 const SCENE_LAMP = { lampX: -170, lampY: -190 }
 const BAR = 70 // px kept for the buttons under the text of a scene
 const MARGIN = 20 // px above a scene, and under the buttons when they are there
-const MAX_SCENE_PITCH = radians(84)
 const DIM = 0.9 // seconds
 const HOME_SKY = SCENES.length // the one of the plaque, after those of the scenes
-const SKY_SLIDE = 0.7 // heights of the screen, per radian
+const SKY_SLIDE = 5.6 / (2 * Math.PI) // heights of the screen per radian, twice a sky in a full turn
 
 const LAMP = { height: 520, reach: 70 } // reach is how far the pointer moves it
 const STORAGE = 'pioneer'
@@ -72,22 +71,25 @@ const [flipButton, undoButton, clearButton, closeButton] = ['flip', 'undo', 'cle
 const strokes = loadStrokes()
 
 const view = Object.fromEntries(Object.entries(SHOW).map(([key, v]) => [key, new Tween(v)]))
+const VIEW_KEYS = ['yaw', 'pitch', 'zoom', 'x', 'y', 'z'] // the lamp apart
 const flip = new Tween(0)
 const pointers = new Map()
+const camera = new PerspectiveCamera(FOV)
+camera.up.set(0, 0, 1)
 const lamp = { x: 0, y: 0, goalX: 0, goalY: 0 }
 const chips = new Chips()
 
 let introduced = false // whether the camera has left the first view
-let side = 0
+let side = 0 // that faces up
+let seen = 0 // the side that the camera sees, the other one from under the plaque
 let stroke // being drawn
 let brush
-let pinch
-let tilting = false
 let travelled = 0 // by the tool, since the last frame
 let chipsDue = 0
 let scratch
 let engraver
 let show
+let controls
 let backdrop
 const dim = new Tween(0)
 let pressed // where a click on a part may be starting
@@ -109,7 +111,7 @@ function saveStrokes() {
 }
 
 function updateButtons() {
-  undoButton.disabled = clearButton.disabled = !strokes[side].length
+  undoButton.disabled = clearButton.disabled = !strokes[seen].length
 }
 
 // Camera
@@ -119,19 +121,62 @@ function getCamera() {
   const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)]
   const back = [sy * sp, -cy * sp, cp]
   const aspect = canvas.width / canvas.height
-  const tan = Math.tan(FOV / 2)
-  // The whole plaque fits in the screen when the zoom is 1
-  const distance = Math.max((HALF[0] * 1.14) / (tan * aspect), (HALF[1] * 1.22) / tan)
   return {
-    eye: add(
-      [view.x.value, view.y.value, SURFACE + view.z.value],
-      scale(back, distance / view.zoom.value),
-    ),
-    right: scale([cy, sy, 0], tan * aspect),
-    up: scale([-sy * cp, cy * cp, sp], tan),
+    eye: add(getTarget(), scale(back, getFullDistance() / view.zoom.value)),
+    right: scale([cy, sy, 0], TAN * aspect),
+    up: scale([-sy * cp, cy * cp, sp], TAN),
     forward: scale(back, -1),
-    pixel: (2 * tan) / canvas.height,
+    pixel: (2 * TAN) / canvas.height,
   }
+}
+
+const getTarget = () => [view.x.value, view.y.value, SURFACE + view.z.value]
+
+// From where the whole plaque fits in the screen, when the zoom is 1
+const getFullDistance = () =>
+  Math.max((HALF[0] * 1.14 * canvas.height) / (TAN * canvas.width), (HALF[1] * 1.22) / TAN)
+
+// OrbitControls moves the camera of three.js. The view follows it, and moves it for the transitions.
+function createControls() {
+  camera.position.set(...getCamera().eye)
+  controls = new OrbitControls(camera, canvas)
+  controls.addEventListener('start', () => {
+    introduced = true
+    for (const key of VIEW_KEYS) view[key].to(view[key].value, 0)
+  })
+  controls.addEventListener('change', readCamera)
+}
+
+function readCamera() {
+  const [x, y, z] = camera.position.clone().sub(controls.target)
+  const distance = Math.hypot(x, y, z)
+  const { target } = controls
+  const values = {
+    yaw: Math.atan2(x, -y),
+    pitch: Math.acos(z / distance),
+    zoom: getFullDistance() / distance,
+    x: target.x,
+    y: target.y,
+    z: target.z - SURFACE,
+  }
+  for (const key of VIEW_KEYS) view[key].to(values[key], 0)
+}
+
+function placeCamera() {
+  camera.position.set(...getCamera().eye)
+  controls.target.set(...getTarget())
+  camera.lookAt(controls.target)
+  camera.updateMatrix()
+  controls.enabled = show.isOpen || !(isMoving() || isFlipping())
+}
+
+const isUnder = () => getCamera().eye[2] < HALF[2]
+
+function updateSeen() {
+  const next = isUnder() ? 1 - side : side
+  if (next === seen) return
+  seen = next
+  updateButtons()
 }
 
 // Where a point is on the screen, in px
@@ -144,13 +189,16 @@ function toScreen(point) {
   return [((x + 1) / 2) * canvas.clientWidth, ((1 - y) / 2) * canvas.clientHeight]
 }
 
-// Where a point of the screen falls on the plane of the plaque
+// Where a point of the screen falls on the plane of the plaque, as read from the side it shows
 function project(x, y) {
   const camera = getCamera()
   const screen = [(x / canvas.clientWidth) * 2 - 1, 1 - (y / canvas.clientHeight) * 2]
   const ray = add(camera.forward, scale(camera.right, screen[0]), scale(camera.up, screen[1]))
-  const t = (SURFACE - camera.eye[2]) / ray[2]
-  return [camera.eye[0] + ray[0] * t, camera.eye[1] + ray[1] * t]
+  const under = isUnder()
+  const t = ((under ? 0 : SURFACE) - camera.eye[2]) / ray[2]
+  const reach = t > 0 ? Math.min(t, HORIZON) : HORIZON
+  const point = add(camera.eye, scale(ray, reach))
+  return [under ? -point[0] : point[0], point[1]]
 }
 
 // Between plaque.svg and the plaque
@@ -185,6 +233,11 @@ const isFlipping = () => flip.elapsed < flip.duration
 const isMoving = () => !introduced || view.yaw.elapsed < view.yaw.duration
 
 function moveView(goal, duration, ease) {
+  // By the shortest way around
+  if ('yaw' in goal) {
+    const turns = Math.round((view.yaw.value - goal.yaw) / (2 * Math.PI))
+    view.yaw.to(view.yaw.value - turns * 2 * Math.PI, 0)
+  }
   for (const key in goal) view[key].to(goal[key], duration, ease)
 }
 
@@ -210,17 +263,15 @@ function openPart(index) {
 // Brings the camera around what a scene shows, above the text
 function frameScene(duration) {
   const { x, y, z, width, height } = SCENES[show.index].view
-  const tan = Math.tan(FOV / 2)
   const aspect = canvas.clientWidth / canvas.clientHeight
-  const fit = (halfWidth, halfHeight) => Math.max(halfWidth / (tan * aspect), halfHeight / tan)
   const list = partsList.getBoundingClientRect()
   const above = MARGIN + (list.top < canvas.clientHeight / 2 ? list.bottom : 0)
   const below = BAR + caption.offsetHeight
   const free = 1 - (above + below) / canvas.clientHeight
-  const distance = fit(width / 2, height / 2 / free)
-  const zoom = fit(HALF[0] * 1.14, HALF[1] * 1.22) / distance
+  const distance = Math.max(width / 2 / (TAN * aspect), height / 2 / free / TAN)
+  const zoom = getFullDistance() / distance
   const goal = getAngles(SCENES[show.index])
-  const down = (distance * tan * (below - above)) / canvas.clientHeight
+  const down = (distance * TAN * (below - above)) / canvas.clientHeight
   const [centerX, centerY] = toMillimeters([x, y])
   moveView(
     {
@@ -286,17 +337,6 @@ function wakeSound() {
   scratch.context.resume()
 }
 
-// Zooms, and keeps the same point of the plaque under the pointer
-function zoomAt(x, y, zoom, point = project(x, y)) {
-  view.zoom.to(clamp(zoom, 1, MAX_ZOOM), 0)
-  const moved = project(x, y)
-  const room = 1 - 1 / view.zoom.value
-  const limit = (key, shift, half) =>
-    view[key].to(clamp(view[key].value + shift, -half * room, half * room), 0)
-  limit('x', point[0] - moved[0], HALF[0])
-  limit('y', point[1] - moved[1], HALF[1])
-}
-
 // Pointer
 
 const getPosition = ({ clientX, clientY }) => [clientX, clientY]
@@ -308,8 +348,8 @@ function engrave(point) {
   if (!point) return
   const last = stroke.at(-1)
   stroke.push(point.map((v) => Math.round(v * 1000) / 1000))
-  engraver.engrave(side, strokeSegments(stroke, stroke.length - 1))
-  if (!last || !isOnMetal(point)) return
+  engraver.engrave(seen, strokeSegments(stroke, stroke.length - 1))
+  if (!last || isUnder() || !isOnMetal(point)) return
   const distance = Math.hypot(point[0] - last[0], point[1] - last[1])
   if (!distance) return
   travelled += distance
@@ -321,15 +361,17 @@ function engrave(point) {
 function startStroke(event, point = project(...getPosition(event))) {
   brush = new Brush(point, getPressure(event))
   stroke = []
+  controls.enableZoom = false
   engrave([...point, brush.radius])
 }
 
 function endStroke() {
   if (!stroke) return
   engrave(brush.end())
-  engraver.engrave(side, strokeEnd(stroke))
-  strokes[side].push(stroke)
+  engraver.engrave(seen, strokeEnd(stroke))
+  strokes[seen].push(stroke)
   stroke = undefined
+  controls.enableZoom = true
   saveStrokes()
   updateButtons()
 }
@@ -338,47 +380,32 @@ function endStroke() {
 function cancelStroke() {
   if (!stroke) return
   stroke = undefined
-  engraver.redraw(side)
+  controls.enableZoom = true
+  engraver.redraw(seen)
 }
 
-function startPinch() {
-  const [a, b] = [...pointers.values()]
-  const center = scale(add(a, b), 0.5)
-  pinch = {
-    distance: Math.hypot(...subtract(a, b)),
-    zoom: view.zoom.value,
-    point: project(...center),
-  }
-}
-
+// OrbitControls listens to the same events, after these. It gets what doesn't draw.
 function onPointerDown(event) {
-  if (event.button !== 0 || !engraver) return
+  if (event.button !== 0) return
   canvas.setPointerCapture(event.pointerId)
   pointers.set(event.pointerId, getPosition(event))
   if (show.isOpen) {
-    tilting = false
-    if (pointers.size === 1) pressed = { position: getPosition(event) }
-    else pressed = undefined
-    if (pointers.size === 2) startPinch()
+    pressed = pointers.size === 1 ? { position: getPosition(event) } : undefined
     return
   }
   if (isMoving()) {
     introduce(0.6) // a line drawn while the camera moves would be crooked
     return
   }
-  if (pointers.size === 2) {
+  if (pointers.size > 1) {
     cancelStroke()
     pressed = undefined
-    tilting = false
-    startPinch()
     return
   }
-  if (pointers.size > 2 || isFlipping()) return
   const point = project(...getPosition(event))
-  if (!isOnPlaque(point)) {
-    tilting = true
-    return
-  }
+  const isPanning = event.ctrlKey || event.metaKey || event.shiftKey
+  if (isFlipping() || isPanning || !isOnPlaque(point)) return
+  controls.enableRotate = false
   wakeSound()
   // On a part of the drawing, a click explains it, and a line only starts when the pointer moves
   const part = getPart(point)
@@ -386,70 +413,39 @@ function onPointerDown(event) {
   else startStroke(event)
 }
 
-const getPart = (point) => (side || show.isVisible ? -1 : findScene(toDrawing(point)))
+const getPart = (point) => (seen || show.isVisible ? -1 : findScene(toDrawing(point)))
 
 const hasMoved = (event) => Math.hypot(...subtract(getPosition(event), pressed.position)) > CLICK
-
-// In a scene, dragging turns around it
-function moveInScene(event, position) {
-  const last = pointers.get(event.pointerId)
-  if (!last) {
-    show.point(position)
-    return
-  }
-  pointers.set(event.pointerId, position)
-  if (pressed && hasMoved(event)) {
-    pressed = undefined
-    tilting = true
-  }
-  if (pinch && pointers.size === 2) {
-    const distance = Math.hypot(...subtract(...pointers.values()))
-    view.zoom.to(clamp((pinch.zoom * distance) / pinch.distance, 0.7, MAX_ZOOM), 0)
-  } else if (tilting) tilt(subtract(position, last), Infinity, MAX_SCENE_PITCH)
-}
-
-function tilt([dx, dy], maxYaw, maxPitch) {
-  view.yaw.to(clamp(view.yaw.value - dx * 0.004, -maxYaw, maxYaw), 0)
-  view.pitch.to(clamp(view.pitch.value - dy * 0.004, 0, maxPitch), 0)
-}
 
 function onPointerMove(event) {
   const position = getPosition(event)
   lamp.goalX = (position[0] / canvas.clientWidth) * 2 - 1
   lamp.goalY = 1 - (position[1] / canvas.clientHeight) * 2
-  const point = project(...position)
+  const isDown = pointers.has(event.pointerId)
+  if (isDown) pointers.set(event.pointerId, position)
   if (show.isOpen) {
-    moveInScene(event, position)
+    if (!isDown) show.point(position)
+    else if (pressed && hasMoved(event)) pressed = undefined
     return
   }
-  const canExplain = !stroke && !tilting && !pinch && !isMoving() && event.pointerType !== 'touch'
+  const point = project(...position)
+  const canExplain = !isDown && !isMoving() && event.pointerType !== 'touch'
   hover(canExplain ? getPart(point) : -1)
   canvas.style.cursor = hovered >= 0 ? 'pointer' : ''
-  canvas.classList.toggle('engraving', !tilting && isOnPlaque(point))
-  const last = pointers.get(event.pointerId)
-  if (!last) return
-  pointers.set(event.pointerId, position)
+  canvas.classList.toggle('engraving', isOnPlaque(point) && (!isDown || !controls.enableRotate))
   if (isMoving()) return
   if (pressed && hasMoved(event)) {
     startStroke(event, pressed.point)
     pressed = undefined
   }
-  if (pinch && pointers.size === 2) {
-    const [a, b] = [...pointers.values()]
-    const distance = Math.hypot(...subtract(a, b))
-    zoomAt(...scale(add(a, b), 0.5), (pinch.zoom * distance) / pinch.distance, pinch.point)
-  } else if (stroke) {
-    // One point per frame, like tldraw: the time between points sets the smoothing and the thickness
-    engrave(brush.move(point, getPressure(event) ?? brush.pressure))
-  } else if (tilting) {
-    tilt(subtract(position, last), MAX_YAW, MAX_PITCH)
-  }
+  // One point per frame, like tldraw: the time between points sets the smoothing and the thickness
+  if (stroke) engrave(brush.move(point, getPressure(event) ?? brush.pressure))
 }
 
 // Another part opens its scene. The rest goes back to the plaque.
 function clickInScene(position) {
   const point = project(...position)
-  const part = isOnPlaque(point) ? findScene(toDrawing(point)) : -1
+  const part = !seen && isOnPlaque(point) ? findScene(toDrawing(point)) : -1
   if (part < 0) closeScene()
   else openPart(part)
 }
@@ -463,43 +459,33 @@ function onPointerUp(event) {
   pressed = undefined
   if (event.type === 'pointercancel') cancelStroke()
   endStroke()
-  tilting = false
-  pinch = undefined
-}
-
-function onWheel(event) {
-  event.preventDefault()
-  if (show.isOpen) {
-    view.zoom.to(clamp(view.zoom.value * Math.exp(-event.deltaY * 0.0015), 0.7, MAX_ZOOM), 0)
-    return
-  }
-  if (stroke || isMoving() || isFlipping()) return
-  zoomAt(...getPosition(event), view.zoom.value * Math.exp(-event.deltaY * 0.0015))
+  if (!pointers.size) controls.enableRotate = true
 }
 
 function onFlip() {
   if (isFlipping() || isMoving() || stroke || show.isOpen) return
-  turnOver()
+  // From under the plaque, the camera only has to come back for the other side
+  if (isUnder()) moveView(WRITE, 1.3, easeInOut)
+  else turnOver()
 }
 
 function turnOver() {
   side = 1 - side
   flip.to(flip.target + Math.PI, 1.3, easeInOut)
-  moveView({ zoom: 1, x: 0, y: 0 }, 0.6)
-  updateButtons()
+  moveView(WRITE, 1.3, easeInOut)
 }
 
 function undo() {
-  if (stroke || show.isOpen || !strokes[side].pop()) return
-  engraver.redraw(side)
+  if (stroke || show.isOpen || !strokes[seen].pop()) return
+  engraver.redraw(seen)
   saveStrokes()
   updateButtons()
 }
 
 function clear() {
   if (stroke) return
-  strokes[side] = []
-  engraver.redraw(side)
+  strokes[seen] = []
+  engraver.redraw(seen)
   saveStrokes()
   updateButtons()
 }
@@ -779,10 +765,7 @@ const getAngles = ({ view: { yaw, pitch } }) => ({ yaw: radians(yaw), pitch: rad
 // place for the view of its scene, and both slide together during a fade.
 function getSkyShift(index) {
   const { yaw, pitch } = index === HOME_SKY ? WRITE : getAngles(SCENES[index])
-  return [
-    (yaw - view.yaw.value) * SKY_SLIDE,
-    clamp((view.pitch.value - pitch) * SKY_SLIDE, -0.3, 0.3),
-  ]
+  return [(yaw - view.yaw.value) * SKY_SLIDE, (view.pitch.value - pitch) * SKY_SLIDE]
 }
 
 function getUniforms() {
@@ -855,6 +838,8 @@ async function start() {
   onResize()
   new ResizeObserver(onResize).observe(canvas)
   updateButtons()
+  canvas.addEventListener('pointerdown', onPointerDown)
+  createControls()
 
   let last = performance.now()
   let drawn = ''
@@ -878,12 +863,14 @@ async function start() {
     for (const tween of Object.values(view)) tween.update(delta)
     flip.update(delta)
     dim.update(delta)
+    placeCamera()
+    updateSeen()
     backdrop.update(delta)
     const amount = 1 - Math.exp(-delta * 4)
     lamp.x += (lamp.goalX - lamp.x) * amount
     lamp.y += (lamp.goalY - lamp.y) * amount
     // The lines of a part shine under the pointer, and under its scene
-    const glowing = show.isOpen ? show.index : show.isVisible || side || stroke ? -1 : hovered
+    const glowing = show.isOpen ? show.index : show.isVisible || seen || stroke ? -1 : hovered
     if (glowing >= 0 && now - lastGlow > GLOW_EVERY) {
       lastGlow = now
       engraver.heat(0, parts[glowing])
@@ -916,11 +903,9 @@ async function start() {
   await device.queue.onSubmittedWorkDone()
   document.body.classList.add('ready')
 
-  canvas.addEventListener('pointerdown', onPointerDown)
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointerup', onPointerUp)
   canvas.addEventListener('pointercancel', onPointerUp)
-  canvas.addEventListener('wheel', onWheel, { passive: false })
   window.addEventListener('keydown', onKeyDown)
   flipButton.addEventListener('click', onFlip)
   undoButton.addEventListener('click', undo)

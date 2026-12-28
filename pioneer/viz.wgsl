@@ -18,8 +18,8 @@ struct View {
 
 const REFLECTION = 1.0;
 const SHADOW = 2.0;
-const NEAR = 8.0;
-const FAR = 2500.0;
+const NEAR = 1.0;
+const FAR = 1e5;
 const GOLD = vec3f(1.0, 0.6, 0.19);
 const SUNLIGHT = vec3f(-0.79, -0.44, 0.42); // where the Sun is, seen from its planets
 
