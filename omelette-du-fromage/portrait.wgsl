@@ -158,11 +158,11 @@ fn draw(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let pixel = floor(position.xy) - cell * settings.cell;
   let cell_uv = (cell + 0.5) / CELLS;
 
-  // A character is there or not: nothing is half lit
+  // A character is there or not: nothing is half lit. The light is spread as the eye sees it, or a face in
+  // a dim room would only get the first character.
   let person = step(0.5, textureSampleLevel(mask, linear, crop(cell_uv), 0).r);
-  let brightness = textureLoad(light, vec2i(cell_uv * SIZE), 0).r * person;
-  let last = settings.ramp - 1;
-  let fill = get_glyph(clamp(floor(brightness * last), 0, last), pixel);
+  let brightness = pow(textureLoad(light, vec2i(cell_uv * SIZE), 0).r, 1 / 2.2);
+  let fill = get_glyph(min(floor(brightness * settings.ramp), settings.ramp - 1), pixel) * person;
 
   let vote = textureLoad(votes, vec2i(cell), 0).rg;
   let is_edge = step(settings.coverage, vote.y) * person;

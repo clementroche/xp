@@ -1,10 +1,11 @@
-// From the least ink to the most: the place of a character is the light it stands for
+// From the least ink to the most: the place of a character is the light it stands for. Without a space, as
+// only the background is empty.
 export const CHARSETS = {
-  blocks: ' ░▒▓█',
-  standard: ' .:-=+*#%@',
-  minimal: ' .+#',
-  binary: ' 01',
-  detailed: ' .:;+=xX$&@',
+  blocks: '░▒▓█',
+  standard: '.:-=+*#%@',
+  minimal: '.+#',
+  binary: '01',
+  detailed: '.:;+=xX$&@',
 }
 
 // One for each direction of an edge, in the order of the angles that `votes` finds

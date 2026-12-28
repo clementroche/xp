@@ -10,16 +10,14 @@ const WASM = {
 }
 
 // The models shrink their picture anyway: a small one is faster to hand over
-const INPUT_HEIGHT = 128
+const INPUT_HEIGHT = 256
 const INTERVAL = 100 // milliseconds. The framing is eased, and a silhouette moves little in that time.
 const MAX_BLANKS = 5
 
-const createSegmenter = (isWide, delegate) =>
+// The square model, for wide cameras too: the landscape one can miss a shoulder
+const createSegmenter = (delegate) =>
   ImageSegmenter.createFromOptions(WASM, {
-    baseOptions: {
-      modelAssetPath: getPath(isWide ? 'selfie_segmenter_landscape.tflite' : 'selfie_segmenter.tflite'),
-      delegate,
-    },
+    baseOptions: { modelAssetPath: getPath('selfie_segmenter.tflite'), delegate },
     runningMode: 'VIDEO',
     outputConfidenceMasks: true,
     outputCategoryMask: false,
@@ -28,14 +26,13 @@ const createSegmenter = (isWide, delegate) =>
 // `onFace` gets { x, y, height }, its middle and its height from 0 to 1. `onMask` gets { data, width,
 // height }, how sure it is that each pixel is a person, from 0 to 255.
 export async function createPersonFinder(video, { onFace, onMask }) {
-  const isWide = video.videoWidth > video.videoHeight
   // One after the other: they load through the same global
   const detector = await FaceDetector.createFromOptions(WASM, {
     baseOptions: { modelAssetPath: getPath('blaze_face_short_range.tflite'), delegate: 'GPU' },
     runningMode: 'VIDEO',
     minDetectionConfidence: 0.5,
   })
-  let segmenter = await createSegmenter(isWide, 'GPU')
+  let segmenter = await createSegmenter('GPU')
   const input = document.createElement('canvas')
   const context = input.getContext('2d')
   let last = -INTERVAL
@@ -60,7 +57,7 @@ export async function createPersonFinder(video, { onFace, onMask }) {
     isProcessor = true
     segmenter.close()
     segmenter = null
-    segmenter = await createSegmenter(isWide, 'CPU')
+    segmenter = await createSegmenter('CPU')
   }
 
   return {
