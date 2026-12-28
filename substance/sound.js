@@ -1,7 +1,6 @@
 // What the room sounds like: neon tubes humming, and the broken one that buzzes and ticks.
 // Everything is synthesized, there is nothing to load.
 
-const VOLUME = 0.5
 const MAINS = 100 // Hz, tubes hum at twice the frequency of the grid
 
 // How loud each layer is
@@ -111,8 +110,9 @@ export function createSound(context) {
   const ease = (param, value, seconds) => param.setTargetAtTime(value, context.currentTime, seconds)
 
   return {
-    setVolume(on) {
-      ease(master.gain, on ? VOLUME : 0, on ? 0.8 : 0.08)
+    // From 0 to 1. Ears are more sensitive to quiet changes, hence the square.
+    setVolume(value, seconds = 0.05) {
+      ease(master.gain, value * value, seconds)
     },
 
     // Called on each frame with what is on screen: power of the broken lamp, whether the lights are
