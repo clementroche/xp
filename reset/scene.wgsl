@@ -9,42 +9,34 @@ struct Uniforms {
   green: f32,
   black: f32,
   solid: f32,
-  seaHeight: f32,
-  seaScale: f32,
-  spark: vec3f, // the colour of what runs through the sea
-  dark: f32, // 1 for the factory, 0 for the white introduction
+  algorithm: f32, // where it is, along z: it erases what is behind
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 @group(0) @binding(1) var smooth_sampler: sampler;
 @group(0) @binding(2) var post_textures: texture_2d_array<f32>;
-@group(0) @binding(3) var sign_texture: texture_2d<f32>;
-@group(0) @binding(4) var terminal_texture: texture_2d<f32>;
-@group(0) @binding(5) var<storage, read> points: array<vec4f>; // two per line, w is the colour
-@group(0) @binding(6) var<storage, read> wall: array<WallPlace>;
+@group(0) @binding(3) var<storage, read> points: array<vec4f>; // two per line, w is the colour
+@group(0) @binding(4) var<storage, read> wall: array<WallPlace>;
 
 const PI = 3.14159265;
 const GREEN = vec3f(0.184, 0.941, 0.0);
 const NEON = vec3f(0.24, 1.0, 0.16); // with all colours, for the lens to take apart
 
-// Lights of the factory are stronger than the screen can show
-fn getLight(color: vec3f, strength: f32) -> vec3f {
-  return color * mix(1.0, strength, uniforms.dark);
-}
+const SPARK = vec3f(0.85, 1.0, 0.8);
+const PINK = vec3f(1.0, 0.12, 0.38);
+const RED = vec3f(1.0, 0.05, 0.12);
 
 // Keep in sync with MATERIAL in level.js
 const METAL = 0u;
 const IS_GREEN = 1u;
 const POST = 2u;
-const SIGN = 3u;
-const TERMINAL = 4u;
-const BODY = 5u;
-const PAPER = 7u;
-const PHONE = 8u;
+const BODY = 3u;
+const LIKE = 5u;
 
 // The only light shines straight down
 const LIGHT = vec3f(0.0, 1.0, 0.0);
 const LIGHT_COLOR = GREEN * 0.5;
+const METAL_STRENGTH = 0.35;
 const ROUGHNESS = 0.3;
 
 fn hash3(p: vec3f) -> f32 {
@@ -56,6 +48,16 @@ fn hash3(p: vec3f) -> f32 {
 // When a point appears. Between two points it changes gradually, so shapes grow from their corners.
 fn getThreshold(position: vec3f) -> f32 {
   return 0.1 + 0.8 * hash3(position);
+}
+
+fn isErased(z: f32) -> bool {
+  return z > uniforms.algorithm;
+}
+
+// Likes turn around themselves
+fn getTurned(position: vec3f) -> vec3f {
+  let angle = uniforms.time * 2.0;
+  return vec3f(position.x * cos(angle) + position.z * sin(angle), position.y, position.z * cos(angle) - position.x * sin(angle));
 }
 
 // ---- Solids
@@ -79,7 +81,7 @@ fn solidVertex(
   @location(4) instance: vec4f, // where, and which post
 ) -> Solid {
   var out: Solid;
-  out.world = position + instance.xyz;
+  out.world = select(position, getTurned(position), u32(material) == LIKE) + instance.xyz;
   out.clip = uniforms.projection * uniforms.view * vec4f(out.world, 1.0);
   out.normal = normal;
   out.uv = vec2f(uv.x, 1.0 - uv.y);
@@ -107,68 +109,37 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
   // Each triangle of the agent is flat
   let facet = cross(dpdx(in.world), dpdy(in.world));
   let post = textureSample(post_textures, smooth_sampler, in.uv, in.layer).rgb;
-  let sign = textureSample(sign_texture, smooth_sampler, in.uv).rgb;
-  let terminal = textureSample(terminal_texture, smooth_sampler, in.uv).rgb;
   let toEye = normalize(uniforms.eye - in.world);
 
-  let feed = getFeed(in.world);
-
+  if (isErased(in.world.z)) {
+    discard;
+  }
   switch in.material {
     case METAL: {
-      return vec4f(getMetal(normalize(in.normal), toEye) * uniforms.solid, 1.0);
+      return vec4f(getMetal(normalize(in.normal), toEye) * METAL_STRENGTH * uniforms.solid, 1.0);
     }
     case IS_GREEN: {
       if (in.threshold > uniforms.green) {
         discard;
       }
-      // Black glass in the factory, whose edges shine
-      return vec4f(GREEN * mix(1.0, 0.03 + 0.07 * saturate(in.normal.y), uniforms.dark), 1.0);
+      // Black glass, whose edges shine
+      return vec4f(GREEN * (0.03 + 0.07 * saturate(in.normal.y)), 1.0);
     }
     case POST: {
-      return vec4f(getLight(post, 0.75), 1.0);
-    }
-    case SIGN: {
-      return vec4f(sign * uniforms.solid, 1.0);
-    }
-    case TERMINAL: {
-      return vec4f(terminal * uniforms.solid, 1.0);
+      return vec4f(post * 0.75, 1.0);
     }
     case BODY: {
       var normal = facet / max(length(facet), 1e-9);
       normal *= getSign(dot(normal, toEye));
       return vec4f(LIGHT_COLOR * saturate(dot(normal, LIGHT)), 1.0);
     }
-    case PAPER: {
-      return vec4f(vec3f(mix(0.84, 0.97, in.normal.y * 0.5 + 0.5)), 1.0);
-    }
-    case PHONE: {
-      return vec4f(feed, 1.0);
+    case LIKE: {
+      return vec4f(PINK * 0.35, 1.0);
     }
     default: {
       return vec4f(1.0);
     }
   }
-}
-
-// The screen of the phone: posts that scroll forever, as outlines
-const FEED_SPEED = 0.35;
-const FEED_STEP = 0.62; // between two posts
-
-fn getBox(p: vec2f, size: vec2f) -> f32 {
-  let d = abs(p) - size;
-  return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
-}
-
-fn getFeed(world: vec3f) -> vec3f {
-  let y = (world.y - uniforms.time * FEED_SPEED) / FEED_STEP;
-  let p = vec2f(world.x, (fract(y) - 0.5) * FEED_STEP);
-  let frame = abs(getBox(p, vec2f(0.34, 0.26)));
-  let portrait = abs(length(p - vec2f(-0.25, 0.17)) - 0.045);
-  let name = getBox(p - vec2f(0.0, 0.17), vec2f(0.14, 0.004));
-  let picture = abs(getBox(p - vec2f(0.0, -0.06), vec2f(0.29, 0.14)));
-  let distance = min(min(frame, portrait), min(name, picture));
-  let pixel = length(fwidth(world.xy));
-  return GREEN * (1.0 - smoothstep(0.004, 0.004 + pixel, distance));
 }
 
 fn getSign(x: f32) -> f32 {
@@ -182,9 +153,11 @@ struct Line {
   @location(0) threshold: f32,
   @location(1) @interpolate(flat) color: u32,
   @location(2) @interpolate(flat) alpha: f32,
+  @location(3) z: f32,
 }
 
 const NEAR = 0.1;
+const LIKE_LINE = 3u;
 const FORWARD = 0.9995; // drawn a bit closer than the surface that they are on
 
 @vertex
@@ -194,8 +167,12 @@ fn lineVertex(
 ) -> Line {
   const CORNERS = array(vec2f(0, -1), vec2f(1, -1), vec2f(0, 1), vec2f(0, 1), vec2f(1, -1), vec2f(1, 1));
   let corner = CORNERS[index % 6u];
-  let first = points[index / 6u * 2u];
-  let second = points[index / 6u * 2u + 1u];
+  var first = points[index / 6u * 2u];
+  var second = points[index / 6u * 2u + 1u];
+  if (u32(first.w) == LIKE_LINE) {
+    first = vec4f(getTurned(first.xyz), first.w);
+    second = vec4f(getTurned(second.xyz), second.w);
+  }
   var a = (uniforms.view * vec4f(first.xyz + instance.xyz, 1.0)).xyz * FORWARD;
   var b = (uniforms.view * vec4f(second.xyz + instance.xyz, 1.0)).xyz * FORWARD;
 
@@ -221,28 +198,30 @@ fn lineVertex(
   out.threshold = getThreshold(select(first.xyz, second.xyz, corner.x > 0.5));
   out.color = u32(first.w);
   out.alpha = instance.w;
+  out.z = select(first.z, second.z, corner.x > 0.5) + instance.z;
   return out;
 }
 
 @fragment
 fn lineFragment(in: Line) -> @location(0) vec4f {
-  // Green, black, white
+  if (isErased(in.z)) {
+    discard;
+  }
+  // Grids, edges, then what is white and the likes, which are always there
   if ((in.color == 0u && in.threshold > uniforms.green) || (in.color == 1u && in.threshold > uniforms.black)) {
     discard;
   }
-  // In the factory, black lines are the edges of the machines
-  let edge = NEON * 2.6 * uniforms.dark;
-  return vec4f(array(getLight(GREEN, 1.1), edge, getLight(vec3f(1.0), 1.4))[in.color], 1.0);
+  return vec4f(array(GREEN * 1.1, NEON * 2.6, vec3f(1.4), PINK * 3.0)[in.color], 1.0);
 }
 
 @fragment
 fn trailFragment(in: Line) -> @location(0) vec4f {
   // It breaks apart, edge by edge, before it is gone
-  if (in.threshold > in.alpha * 1.6) {
+  if (isErased(in.z) || in.threshold > in.alpha * 1.6) {
     discard;
   }
   let alpha = 0.2 + 0.6 * in.alpha;
-  return vec4f(getLight(NEON, 1.5), 1.0) * alpha;
+  return vec4f(NEON * 1.5, 1.0) * alpha;
 }
 
 // ---- The wall of light behind the agent
@@ -290,9 +269,9 @@ fn wallFragment(in: Wall) -> @location(0) vec4f {
   // It starts behind the agent, not inside
   let shown = smoothstep(0.05, 0.4, in.uv.x) * smoothstep(0.0, 0.5, in.life);
   if (in.is_top == 1u) {
-    return vec4f(getLight(uniforms.spark, 2.5), 1.0) * shown;
+    return vec4f(SPARK * 2.5, 1.0) * shown;
   }
-  return mix(vec4f(GREEN, 1.0) * glass, vec4f(getLight(GREEN, 2.0), 1.0) * 0.9, edge) * shown;
+  return mix(vec4f(GREEN, 1.0) * glass, vec4f(GREEN * 2.0, 1.0) * 0.9, edge) * shown;
 }
 
 // ---- The sea: a circuit board without end, that waves like a sheet
@@ -371,7 +350,7 @@ fn seaVertex(@builtin(vertex_index) index: u32) -> Sea {
   // Flat where the cells are too large for waves
   let calm = 1.0 - smoothstep(15.0, 25.0, max(abs(offset.x), abs(offset.y)));
   let wave = snoise(vec3f(out.ground * 0.2, uniforms.time * 0.2)) * SEA_HEIGHT * calm;
-  out.clip = uniforms.projection * uniforms.view * vec4f(out.ground.x, uniforms.seaHeight + wave, out.ground.y, 1.0);
+  out.clip = uniforms.projection * uniforms.view * vec4f(out.ground.x, wave, out.ground.y, 1.0);
   return out;
 }
 
@@ -446,7 +425,7 @@ fn getSpark(circuit: Circuit, speed: f32, length: f32) -> f32 {
 
 @fragment
 fn seaFragment(in: Sea) -> @location(0) vec4f {
-  let p = in.ground / uniforms.seaScale;
+  let p = in.ground;
   let pixel = max(length(dpdx(p)), length(dpdy(p)));
 
   // Wide traces with parallel tracks, whose power comes and goes
@@ -476,38 +455,37 @@ fn seaFragment(in: Sea) -> @location(0) vec4f {
 
   let horizon = 1.0 - smoothstep(60.0, 450.0, length(in.ground - uniforms.eye.xz));
   let shown = horizon * uniforms.green;
-  return mix(vec4f(GREEN, 1.0) * saturate(light) * 0.7, vec4f(getLight(uniforms.spark, 4.0), 1.0), saturate(spark)) * shown;
+  return mix(vec4f(GREEN, 1.0) * saturate(light) * 0.7, vec4f(SPARK * 4.0, 1.0), saturate(spark)) * shown;
 }
 
-// ---- Checkpoints, four walls of light
+// ---- The algorithm: a red wall that erases the world behind the agent
 
-struct Checkpoint {
+struct Algorithm {
   @builtin(position) clip: vec4f,
-  @location(0) height: f32,
-  @location(1) color: vec3f,
+  @location(0) place: vec2f,
 }
 
-const CHECKPOINT_SIZE = 0.95;
+const ALGORITHM_HEIGHT = 1.7;
+const ALGORITHM_WIDTH = 40.0;
 
 @vertex
-fn checkpointVertex(
-  @builtin(vertex_index) index: u32,
-  @location(0) instance: vec4f, // where, and how green
-) -> Checkpoint {
-  const CORNERS = array(vec2f(-0.5, -0.5), vec2f(0.5, -0.5), vec2f(-0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(0.5, 0.5));
-  const TURNS = array(vec2f(1, 0), vec2f(0, 1), vec2f(-1, 0), vec2f(0, -1));
-  let corner = CORNERS[index % 6u];
-  let turn = TURNS[index / 6u];
-  let local = vec3f(corner.x * turn.x + 0.5 * turn.y, corner.y, 0.5 * turn.x - corner.x * turn.y);
-  var out: Checkpoint;
-  out.clip = uniforms.projection * uniforms.view * vec4f(instance.xyz + local * CHECKPOINT_SIZE, 1.0);
-  out.height = corner.y;
-  out.color = mix(vec3f(1.0), vec3f(0.0, 1.0, 0.0), instance.w);
-  return out;
+fn algorithmVertex(@builtin(vertex_index) index: u32) -> Algorithm {
+  const CORNERS = array(vec2f(-0.5, 0), vec2f(0.5, 0), vec2f(-0.5, 1), vec2f(-0.5, 1), vec2f(0.5, 0), vec2f(0.5, 1));
+  let place = CORNERS[index] * vec2f(ALGORITHM_WIDTH, ALGORITHM_HEIGHT);
+  let world = vec3f(place, uniforms.algorithm);
+  return Algorithm(uniforms.projection * uniforms.view * vec4f(world, 1.0), place);
 }
 
 @fragment
-fn checkpointFragment(in: Checkpoint) -> @location(0) vec4f {
-  let alpha = saturate(-in.height * sqrt(2.0)) * uniforms.solid;
-  return vec4f(in.color * alpha, alpha);
+fn algorithmFragment(in: Algorithm) -> @location(0) vec4f {
+  let height = in.place.y / ALGORITHM_HEIGHT;
+  // It scans line by line, in columns of bits that come and go
+  let column = floor(in.place.x / 0.12);
+  let bit = floor(in.place.y / 0.12 - uniforms.time * (2.0 + 4.0 * hash2(vec2f(column, 3.0)).x));
+  let isOn = step(0.6, hash2(vec2f(column, bit)).y);
+  let line = 0.5 + 0.5 * sin(in.place.y * 90.0 + uniforms.time * 12.0);
+  let edge = 1.0 - smoothstep(0.0, 0.03, abs(in.place.y - 1.0));
+  let fade = pow(saturate(1.0 - height), 1.5) * smoothstep(0.5 * ALGORITHM_WIDTH, 7.0, abs(in.place.x));
+  let alpha = (0.16 + 0.1 * line + 0.4 * isOn) * fade;
+  return vec4f(RED * 1.6, 1.0) * alpha + vec4f(RED * 5.0, 1.0) * edge * fade * 1.4;
 }

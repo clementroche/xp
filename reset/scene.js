@@ -1,4 +1,5 @@
-import { FLOATS_PER_VERTEX, MATERIAL } from './level.js'
+import { FLOATS_PER_VERTEX, LINE, MATERIAL } from './level.js'
+import { CENTER } from './lanes.js'
 import { lookAt, perspective } from './math.js'
 import { MAX_PLACES } from './wall.js'
 
@@ -9,12 +10,9 @@ const SAMPLES = 4
 const FOV = (40 * Math.PI) / 180
 const NEAR = 0.1
 const FAR = 1000
-const STAGES = {
-  intro: { background: [1, 1, 1, 1], glow: 0, dark: 0, sea: { height: -2, scale: 2, spark: [0.05, 0.6, 0] } },
-  level: { background: [0, 0, 0, 1], glow: 0.85, dark: 1, sea: { height: 0, scale: 1, spark: [0.85, 1, 0.8] } },
-}
 const MAX_PIXEL_RATIO = 2
 const LINE_WIDTH = 1.2 // CSS pixels
+const GLOW = 0.85 // how strong the bloom is
 const GLOWS = 6 // each one half as large as the last
 const GLOW_SPREAD = 0.62 // how much of the larger blurs is in the glow
 const NOISE_EVERY = 5 / 60 // seconds
@@ -27,15 +25,6 @@ export const TRAILS = 8
 const ALPHA = {
   color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
   alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-}
-
-function createVideo(name) {
-  const video = document.createElement('video')
-  Object.assign(video, { muted: true, loop: true, playsInline: true })
-  video.src = new URL(`./assets/screens/${name}.mp4`, import.meta.url)
-  // Its screen stays black if it can't play
-  video.play().catch(() => {})
-  return video
 }
 
 export async function createScene(canvas, level, character) {
@@ -70,11 +59,11 @@ export async function createScene(canvas, level, character) {
   }
   const add = ({ mesh, lines }) => ({ mesh: addMesh(mesh), lines: addLines(lines) })
   const models = {
-    intro: add(level.intro.still),
-    phone: add(level.intro.phone),
-    level: add(level.level),
     treadmill: add(level.treadmill),
     belt: add(level.belt),
+    platform: add(level.platform),
+    popup: add(level.popup),
+    like: add(level.like),
     posts: level.posts.map(add),
   }
   const [bodyCount] = character.counts
@@ -83,7 +72,7 @@ export async function createScene(canvas, level, character) {
     characterVertices[i * FLOATS_PER_VERTEX + 8] = i < bodyCount ? MATERIAL.body : MATERIAL.white
   }
   const agent = addMesh({ vertices: characterVertices, indices: character.indices })
-  const edges = new Float32Array(character.edges.length * 8).fill(2) // white
+  const edges = new Float32Array(character.edges.length * 8).fill(LINE.white)
   const agentLines = addLines(edges)
   const trail = new Float32Array(character.edges.length * 8)
   const trails = Array.from({ length: TRAILS }, () => addLines(trail))
@@ -99,9 +88,9 @@ export async function createScene(canvas, level, character) {
   const wallBuffer = createBuffer(new Float32Array(MAX_PLACES * 8), GPUBufferUsage.STORAGE)
   const instances = new Float32Array(MAX_INSTANCES * 4)
   const instanceBuffer = createBuffer(instances, GPUBufferUsage.VERTEX)
-  const uniforms = new Float32Array(48)
+  const uniforms = new Float32Array(44)
   const uniformBuffer = createBuffer(uniforms, GPUBufferUsage.UNIFORM)
-  const postUniforms = new Float32Array(8)
+  const postUniforms = new Float32Array(4)
   const postUniformBuffer = createBuffer(postUniforms, GPUBufferUsage.UNIFORM)
 
   const createTexture = (size, options) =>
@@ -119,12 +108,6 @@ export async function createScene(canvas, level, character) {
     ])
   })
 
-  const screens = {
-    sign: { video: createVideo('sign'), texture: createTexture([1124, 624]) },
-    terminal: { video: createVideo('terminal'), texture: createTexture([450, 450]) },
-  }
-  const terminalVideos = { green: screens.terminal.video, red: createVideo('terminal-red') }
-
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const sceneLayout = device.createBindGroupLayout({
@@ -132,10 +115,8 @@ export async function createScene(canvas, level, character) {
       { binding: 0, visibility: VERTEX | FRAGMENT, buffer: {} },
       { binding: 1, visibility: FRAGMENT, sampler: {} },
       { binding: 2, visibility: FRAGMENT, texture: { viewDimension: '2d-array' } },
-      { binding: 3, visibility: FRAGMENT, texture: {} },
-      { binding: 4, visibility: FRAGMENT, texture: {} },
-      { binding: 5, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
-      { binding: 6, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 4, visibility: VERTEX, buffer: { type: 'read-only-storage' } },
     ],
   })
   const sceneGroup = device.createBindGroup({
@@ -144,10 +125,8 @@ export async function createScene(canvas, level, character) {
       { binding: 0, resource: { buffer: uniformBuffer } },
       { binding: 1, resource: sampler },
       { binding: 2, resource: postTexture.createView({ dimension: '2d-array' }) },
-      { binding: 3, resource: screens.sign.texture.createView() },
-      { binding: 4, resource: screens.terminal.texture.createView() },
-      { binding: 5, resource: { buffer: pointBuffer } },
-      { binding: 6, resource: { buffer: wallBuffer } },
+      { binding: 3, resource: { buffer: pointBuffer } },
+      { binding: 4, resource: { buffer: wallBuffer } },
     ],
   })
 
@@ -171,7 +150,7 @@ export async function createScene(canvas, level, character) {
       fragment: { module: postModule, entryPoint: fragment, targets: [{ format, blend }] },
     })
 
-  const [solid, line, trailLine, wallFaces, sea, checkpoint, down, up, final] = await Promise.all([
+  const [solid, line, trailLine, wallFaces, algorithmFace, sea, down, up, final] = await Promise.all([
     createPipeline('solidVertex', 'solidFragment', {
       buffers: [
         {
@@ -189,8 +168,8 @@ export async function createScene(canvas, level, character) {
     createPipeline('lineVertex', 'lineFragment'),
     createPipeline('lineVertex', 'trailFragment', { blend: ALPHA }),
     createPipeline('wallVertex', 'wallFragment', { buffers: [], blend: ALPHA }),
+    createPipeline('algorithmVertex', 'algorithmFragment', { buffers: [], blend: ALPHA }),
     createPipeline('seaVertex', 'seaFragment', { buffers: [], blend: ALPHA }),
-    createPipeline('checkpointVertex', 'checkpointFragment', { blend: ALPHA }),
     createPostPipeline('downFragment', LIGHT_FORMAT),
     createPostPipeline('upFragment', LIGHT_FORMAT, {
       color: { srcFactor: 'constant', dstFactor: 'one-minus-constant' },
@@ -256,18 +235,6 @@ export async function createScene(canvas, level, character) {
     }
   }
 
-  function updateScreens() {
-    for (const { video, texture } of Object.values(screens)) {
-      if (video.readyState < 2 || !video.videoWidth) continue
-      const size = [Math.min(video.videoWidth, texture.width), Math.min(video.videoHeight, texture.height)]
-      try {
-        device.queue.copyExternalImageToTexture({ source: video }, { texture }, size)
-      } catch {
-        // The screen keeps its last picture, the game goes on
-      }
-    }
-  }
-
   // The agent, turned and moved to its place.
   function placeAgent({ x, y, z, angle }, write) {
     const { positions } = character
@@ -298,63 +265,29 @@ export async function createScene(canvas, level, character) {
       device.queue.writeBuffer(pointBuffer, trails[index].first * 32, trail)
     },
 
-    // Some browsers only play videos after a click, a tap or a key
-    playVideos() {
-      for (const video of [screens.sign.video, ...Object.values(terminalVideos)]) {
-        if (video.paused) video.play().catch(() => {})
-      }
-    },
-
-    setTerminal(color) {
-      screens.terminal.video = terminalVideos[color]
-    },
-
-    // `phone` is its height, and `fade` goes from 0 to 1, all black
-    draw({
-      stage,
-      phone,
-      fade,
-      shock,
-      time,
-      eye,
-      target,
-      appeared,
-      treadmills,
-      agent: place,
-      checkpoints,
-      wall,
-      trails: visibleTrails,
-    }) {
-      const {
-        background,
-        glow,
-        dark,
-        sea: { height: seaHeight, scale, spark },
-      } = STAGES[stage]
+    // `algorithm` is where it is, along z
+    draw({ shock, time, eye, target, appeared, lanes, agent: place, algorithm, wall, trails: visibleTrails }) {
       resize()
-      updateScreens()
       const { width, height } = targets
       const pixelRatio = width / Math.max(canvas.clientWidth, 1)
 
       uniforms.set(lookAt(eye, target), 0)
       uniforms.set(perspective(FOV, width / height, NEAR, FAR), 16)
       uniforms.set([...eye, time, width, height, LINE_WIDTH * pixelRatio], 32)
-      uniforms.set([appeared.green, appeared.black, appeared.solid, seaHeight, scale, ...spark, dark], 39)
+      uniforms.set([appeared.green, appeared.black, appeared.solid, algorithm], 39)
       device.queue.writeBuffer(uniformBuffer, 0, uniforms)
 
       if (time - seedTime > NOISE_EVERY) {
         seed = Math.random()
         seedTime = time
       }
-      postUniforms.set([seed, pixelRatio, glow, fade, dark, shock])
+      postUniforms.set([seed, pixelRatio, GLOW, shock])
       device.queue.writeBuffer(postUniformBuffer, 0, postUniforms)
 
-      if (place) {
-        setEdges(edges, place)
-        device.queue.writeBuffer(pointBuffer, agentLines.first * 32, edges)
-        placeAgent(place, (i, ...point) => characterVertices.set(point, i * FLOATS_PER_VERTEX))
-        device.queue.writeBuffer(vertexBuffer, agent.base * FLOATS_PER_VERTEX * 4, characterVertices)
-      }
+      setEdges(edges, place)
+      device.queue.writeBuffer(pointBuffer, agentLines.first * 32, edges)
+      placeAgent(place, (i, ...point) => characterVertices.set(point, i * FLOATS_PER_VERTEX))
+      device.queue.writeBuffer(vertexBuffer, agent.base * FLOATS_PER_VERTEX * 4, characterVertices)
 
       let used = 0
       const addInstances = (list) => {
@@ -364,25 +297,24 @@ export async function createScene(canvas, level, character) {
         return { first: used - kept.length, count: kept.length }
       }
       const origin = addInstances([[0, 0, 0, 0]])
-      const posts = treadmills.flatMap((treadmill) => treadmill.posts)
-      const levelThings = () => [
-        { ...models.level, at: origin },
-        { ...models.treadmill, at: addInstances(treadmills.map(({ x, z }) => [x, 0, z, 0])) },
-        { ...models.belt, at: addInstances(treadmills.map(({ x, z, offset }) => [x + offset, 0, z, 0])) },
+      const feeds = lanes.filter(({ velocity }) => velocity)
+      const platforms = lanes.filter(({ velocity }) => !velocity)
+      const posts = lanes.flatMap((lane) => lane.posts)
+      const popups = lanes.flatMap(({ z, popups: all }) => all.map((x) => [x, 1, z, 0]))
+      const likes = lanes.flatMap((lane) => lane.likes)
+      const float = (x) => 1.3 + 0.08 * Math.sin(time * 3 + x)
+      const things = [
+        { ...models.platform, at: addInstances(platforms.map(({ z }) => [CENTER, 1, z, 0])) },
+        { ...models.treadmill, at: addInstances(feeds.map(({ z }) => [CENTER, 0, z, 0])) },
+        { ...models.belt, at: addInstances(feeds.map(({ z, offset }) => [CENTER + offset, 0, z, 0])) },
+        { ...models.popup, at: addInstances(popups) },
+        { ...models.like, at: addInstances(likes.map(({ x, z }) => [x, float(z), z, 0])) },
         ...models.posts.map((model, type) => ({
           ...model,
           at: addInstances(posts.filter((post) => post.type === type).map(({ x, z }) => [x, 1, z, type])),
         })),
+        { mesh: agent, lines: agentLines, at: origin },
       ]
-      const introThings = () => [
-        { ...models.intro, at: origin },
-        { ...models.phone, at: addInstances([[0, phone, 0, 0]]) },
-      ]
-      const things = stage === 'intro' ? introThings() : levelThings()
-      if (place) things.push({ mesh: agent, lines: agentLines, at: origin })
-      const checkpointsAt = addInstances(
-        (stage === 'intro' ? [] : checkpoints).map(({ place: at, green }) => [...at, green]),
-      )
       const trailsAt = addInstances(visibleTrails.map(({ alpha }) => [0, 0, 0, alpha]))
       device.queue.writeBuffer(instanceBuffer, 0, instances, 0, used * 4)
 
@@ -396,7 +328,7 @@ export async function createScene(canvas, level, character) {
             resolveTarget: targets.scene,
             loadOp: 'clear',
             storeOp: 'discard',
-            clearValue: background,
+            clearValue: [0, 0, 0, 1],
           },
         ],
         depthStencilAttachment: {
@@ -417,14 +349,10 @@ export async function createScene(canvas, level, character) {
       const drawLines = (lines, first, count) => pass.draw(lines.count * 6, count, lines.first * 6, first)
       pass.setPipeline(line)
       pass.setVertexBuffer(0, instanceBuffer)
-      for (const { lines, at } of things) if (lines) drawLines(lines, at.first, at.count)
+      for (const { lines, at } of things) drawLines(lines, at.first, at.count)
 
       pass.setPipeline(sea)
       pass.draw(SEA_VERTICES)
-      if (checkpointsAt.count) {
-        pass.setPipeline(checkpoint)
-        pass.draw(24, checkpointsAt.count, 0, checkpointsAt.first)
-      }
       if (wall.length > 8) {
         pass.setPipeline(wallFaces)
         pass.draw((wall.length / 8 - 1) * 18)
@@ -433,6 +361,8 @@ export async function createScene(canvas, level, character) {
       visibleTrails.slice(0, trailsAt.count).forEach(({ index }, i) => {
         drawLines(trails[index], trailsAt.first + i, 1)
       })
+      pass.setPipeline(algorithmFace)
+      pass.draw(6)
       pass.end()
 
       for (const { pipeline, view, loadOp = 'clear', group } of targets.passes) {

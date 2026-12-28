@@ -1,40 +1,17 @@
-// The intro and the factory of level 1: what is drawn, and where the agent can walk.
+// The parts that the world is made of: treadmills and posts from files, and simpler shapes made here.
 
 import { transform } from './math.js'
 import { load, loadGlb, loadObj } from './models.js'
 
-export const POSTS = ['instagram', 'youtube', 'twitter', 'whatsapp', 'facebook', 'snapchat']
+export const NETWORKS = ['Instagram', 'YouTube', 'Twitter', 'WhatsApp', 'Facebook', 'Snapchat']
 
 // Keep in sync with scene.wgsl
-export const MATERIAL = { metal: 0, green: 1, post: 2, sign: 3, terminal: 4, body: 5, white: 6, paper: 7, phone: 8 }
-const LINE = { green: 0, black: 1, white: 2 }
+export const MATERIAL = { metal: 0, green: 1, post: 2, body: 3, white: 4, like: 5 }
+export const LINE = { grid: 0, edge: 1, white: 2, like: 3 }
 
 export const FLOATS_PER_VERTEX = 9 // position, normal, uv, material
 
-const MATERIALS = {
-  model_border: 'green',
-  model_platform: 'metal',
-  model_sign: 'metal',
-  model_sign_screen: 'sign',
-  model_terminal_black: 'metal',
-  model_terminal_green: 'green',
-  model_terminal_screen: 'terminal',
-  tapis: 'metal',
-  bordure_black: 'metal',
-  soustapis_green: 'green',
-  machine_green: 'green',
-  // Intro
-  model_floor: 'paper',
-  model_interact: 'paper',
-  model_spawn: 'paper',
-  model_pipes_vert: 'green',
-  model_smartphone: 'paper',
-  model_smartphone_cam: 'paper',
-  model_smartphone_screen: 'phone',
-}
-
-// Copies are numbered, like model_border_2
-const getMaterial = (name) => MATERIALS[name] ?? MATERIALS[name.replace(/_\d+$/, '')]
+const MATERIALS = { tapis: 'metal', bordure_black: 'metal', soustapis_green: 'green', machine_green: 'green' }
 
 function createMesh(nodes) {
   const vertices = []
@@ -48,7 +25,7 @@ function createMesh(nodes) {
         ...transform(matrix, normals.subarray(i * 3, i * 3 + 3), 0),
         uvs[i * 2],
         uvs[i * 2 + 1],
-        MATERIAL[getMaterial(name)],
+        MATERIAL[MATERIALS[name]],
       )
     }
     for (const index of geometry.indices) indices.push(first + index)
@@ -67,11 +44,132 @@ function createPostMesh({ positions, normals, uvs }) {
 }
 
 // Two points per line, with its colour
-function createLines(objects, color) {
-  return objects.flatMap(({ name, lines }) => {
-    const code = LINE[color ?? (name.includes('green') ? 'green' : 'black')]
-    return lines.flatMap((point) => [...point, code])
+function createLines(objects, getColor) {
+  return objects.flatMap(({ name, lines }) => lines.flatMap((point) => [...point, getColor(name)]))
+}
+
+const toLines = (pairs, color) => pairs.flatMap(([a, b]) => [...a, color, ...b, color])
+
+// A shape in front, and the same behind
+function createPrism(outline, [near, far], material) {
+  const vertices = []
+  const indices = []
+  const addFace = (points, normal) => {
+    const first = vertices.length / FLOATS_PER_VERTEX
+    for (const point of points) vertices.push(...point, ...normal, 0, 0, material)
+    for (let i = 2; i < points.length; i++) indices.push(first, first + i - 1, first + i)
+  }
+  addFace(
+    outline.map(([x, y]) => [x, y, near]),
+    [0, 0, 1],
+  )
+  addFace(
+    outline.map(([x, y]) => [x, y, far]),
+    [0, 0, -1],
+  )
+  outline.forEach(([x, y], i) => {
+    const [nextX, nextY] = outline[(i + 1) % outline.length]
+    const length = Math.hypot(nextX - x, nextY - y)
+    const normal = [(nextY - y) / length, (x - nextX) / length, 0]
+    addFace(
+      [
+        [x, y, near],
+        [nextX, nextY, near],
+        [nextX, nextY, far],
+        [x, y, far],
+      ],
+      normal,
+    )
   })
+  return { vertices, indices }
+}
+
+function getPrismEdges(outline, [near, far], hasSides = true) {
+  return outline.flatMap(([x, y], i) => {
+    const [nextX, nextY] = outline[(i + 1) % outline.length]
+    const edges = [near, far].map((z) => [
+      [x, y, z],
+      [nextX, nextY, z],
+    ])
+    if (hasSides) edges.push([[x, y, near], [x, y, far]]) // prettier-ignore
+    return edges
+  })
+}
+
+// Counterclockwise, seen from the front
+const getRectangle = (left, bottom, right, top) => [
+  [left, bottom],
+  [right, bottom],
+  [right, top],
+  [left, top],
+]
+
+function createPlatform() {
+  const outline = getRectangle(-6.5, -0.55, 6.5, 0)
+  const depth = [0.5, -0.5]
+  const columns = Array.from({ length: 12 }, (_, i) => [
+    [i - 5.5, 0, 0.5],
+    [i - 5.5, 0, -0.5],
+  ])
+  return {
+    mesh: createPrism(outline, depth, MATERIAL.metal),
+    lines: [...toLines(getPrismEdges(outline, depth), LINE.grid), ...toLines(columns, LINE.grid)],
+  }
+}
+
+// A window that nobody asked for, with a cross that is too small
+function createPopup() {
+  const outline = getRectangle(-0.44, 0, 0.44, 0.72)
+  const depth = [0.1, -0.1]
+  const z = depth[0] + 0.005
+  const draw = (points) => points.map((point) => point.map(([x, y]) => [x, y, z]))
+  const box = (...sides) => getRectangle(...sides).map((point, i, all) => [point, all[(i + 1) % 4]])
+  const edges = [
+    ...getPrismEdges(outline, depth),
+    ...draw([
+      [
+        [-0.44, 0.57],
+        [0.44, 0.57],
+      ],
+    ]),
+  ]
+  const content = draw([
+    [
+      [0.33, 0.61],
+      [0.39, 0.67],
+    ],
+    [
+      [0.33, 0.67],
+      [0.39, 0.61],
+    ],
+    [
+      [-0.32, 0.45],
+      [0.32, 0.45],
+    ],
+    [
+      [-0.32, 0.36],
+      [0.12, 0.36],
+    ],
+    ...box(-0.32, 0.1, 0.32, 0.25),
+  ])
+  return {
+    mesh: createPrism(outline, depth, MATERIAL.green),
+    lines: toLines([...edges, ...content], LINE.white),
+  }
+}
+
+function createLike() {
+  const outline = Array.from({ length: 28 }, (_, i) => {
+    const t = (-i / 28) * Math.PI * 2
+    const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+    return [(16 * Math.sin(t) ** 3) / 70, y / 70]
+  })
+  // From its dip, which sees all of the shape
+  const depth = [0.06, -0.06]
+  return {
+    mesh: createPrism(outline, depth, MATERIAL.like),
+    lines: toLines(getPrismEdges(outline, depth, false), LINE.like),
+  }
 }
 
 function getBounds(positions) {
@@ -84,93 +182,43 @@ function getBounds(positions) {
   return { min, max }
 }
 
-// Finds what is under a point: the name and the height of each zone, from the top.
-function createGround(zones) {
-  const triangles = zones.flatMap(({ name, matrix, geometry }) => {
-    const { positions, indices } = geometry
-    const corners = [...indices].map((i) => transform(matrix, positions.subarray(i * 3, i * 3 + 3)))
-    return Array.from({ length: corners.length / 3 }, (_, i) => ({
-      name,
-      corners: corners.slice(i * 3, i * 3 + 3),
-    }))
-  })
-  return (x, z) => {
-    const hits = []
-    for (const { name, corners } of triangles) {
-      const [a, b, c] = corners
-      const area = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
-      if (Math.abs(area) < 1e-9) continue // vertical
-      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / area
-      const v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / area
-      if (u < 0 || v < 0 || u + v > 1) continue
-      hits.push({ name, y: u * a[1] + v * b[1] + (1 - u - v) * c[1] })
-    }
-    return hits.sort((a, b) => b.y - a.y)
-  }
-}
-
-const isDrawn = ({ name, geometry }) => geometry && getMaterial(name)
-const getZones = ({ nodes }) => nodes.filter(({ name, geometry }) => geometry && name.startsWith('zone_'))
-
-async function loadIntro() {
-  const [intro, lines] = await Promise.all([loadGlb('models/intro.glb'), loadObj('models/intro-lines.obj')])
-  const isPhone = ({ name }) => name.startsWith('model_smartphone')
-  const isStill = (object) => !isPhone(object)
-  const drawn = intro.nodes.filter(isDrawn)
+async function loadPost(name) {
+  const [objects, image] = await Promise.all([
+    loadObj(`posts/${name}.obj`),
+    load(`posts/${name}.png`)
+      .then((response) => response.blob())
+      .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none' })),
+  ])
+  const find = (part) => objects.find((object) => object.name.startsWith(part))
   return {
-    still: { mesh: createMesh(drawn.filter(isStill)), lines: createLines(lines.filter(isStill), 'black') },
-    phone: { mesh: createMesh(drawn.filter(isPhone)), lines: createLines(lines.filter(isPhone), 'black') },
-    spawn: intro.find('zone_spawn').matrix.slice(12, 15),
-    getGround: createGround(getZones(intro)),
+    image,
+    mesh: createPostMesh(find('model_solid')),
+    lines: createLines([find('model_wireframe')], () => LINE.white),
+    box: getBounds(find('model_hitbox').positions),
   }
 }
 
 export async function loadLevel() {
-  const [intro, level, levelLines, treadmill, treadmillLines, character, ...posts] = await Promise.all([
-    loadIntro(),
-    loadGlb('models/level.glb'),
-    loadObj('models/level-lines.obj'),
+  const [treadmill, treadmillLines, character, ...posts] = await Promise.all([
     loadGlb('models/treadmill.glb'),
     loadObj('models/treadmill-lines.obj'),
     loadGlb('models/character.glb'),
-    ...POSTS.map(async (name) => {
-      const [objects, image] = await Promise.all([
-        loadObj(`posts/${name}.obj`),
-        load(`posts/${name}.png`)
-          .then((response) => response.blob())
-          .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none' })),
-      ])
-      const find = (part) => objects.find((object) => object.name.startsWith(part))
-      return {
-        image,
-        mesh: createPostMesh(find('model_solid')),
-        lines: createLines([find('model_wireframe')], 'white'),
-        box: getBounds(find('model_hitbox').positions),
-      }
-    }),
+    ...NETWORKS.map((name) => loadPost(name.toLowerCase())),
   ])
-
   const isBelt = ({ name }) => name.startsWith('tapis')
-  const getPlace = (name) => level.find(name).matrix.slice(12, 15)
-
+  const isStill = (object) => !isBelt(object)
+  const getColor = (name) => (name.includes('green') ? LINE.grid : LINE.edge)
+  const drawn = treadmill.nodes.filter(({ name, geometry }) => geometry && MATERIALS[name])
   return {
-    intro,
     character,
     posts,
-    level: { mesh: createMesh(level.nodes.filter(isDrawn)), lines: createLines(levelLines) },
     treadmill: {
-      mesh: createMesh(treadmill.nodes.filter((node) => isDrawn(node) && !isBelt(node))),
-      lines: createLines(treadmillLines.filter((object) => !isBelt(object))),
+      mesh: createMesh(drawn.filter(isStill)),
+      lines: createLines(treadmillLines.filter(isStill), getColor),
     },
-    belt: {
-      mesh: createMesh(treadmill.nodes.filter(isBelt)),
-      lines: createLines(treadmillLines.filter(isBelt)),
-    },
-    treadmills: level.nodes
-      .filter(({ extras }) => extras?.instance === 'treadmill')
-      .map(({ matrix, extras }) => ({ x: matrix[12], z: matrix[14], zone: extras.zone })),
-    checkpoints: ['zone_chekpoint_A', 'zone_chekpoint_B'].map((name) => ({ name, place: getPlace(name) })),
-    spawn: getPlace('zone_spawn'),
-    getGround: createGround(getZones(level)),
+    belt: { mesh: createMesh(drawn.filter(isBelt)), lines: createLines(treadmillLines.filter(isBelt), getColor) },
+    platform: createPlatform(),
+    popup: createPopup(),
+    like: createLike(),
   }
 }

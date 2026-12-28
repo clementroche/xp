@@ -29,7 +29,6 @@ export async function loadGlb(path) {
 
   const nodes = gltf.nodes.map((node) => ({
     name: node.name,
-    extras: node.extras,
     children: node.children ?? [],
     translation: node.translation ?? [0, 0, 0],
     rotation: node.rotation ?? [0, 0, 0, 1],

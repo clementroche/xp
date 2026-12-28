@@ -1,17 +1,9 @@
 import { load } from './models.js'
 
 const DASHES = ['dash-1', 'dash-2', 'dash-3', 'dash-4']
-// What plays in the background of each stage, and how loud
-const LOOPS = {
-  intro: { intro: 0.65 },
-  level: { music: 0.65, factory: 1 },
-}
-const SOUNDS = [
-  ...Object.values(LOOPS).flatMap(Object.keys),
-  ...DASHES,
-  ...['post', 'click', 'hover', 'enter', 'level'],
-]
-const FADE = 0.4 // seconds
+// What plays in the background, and how loud
+const LOOPS = { music: 0.65, factory: 1 }
+const SOUNDS = [...Object.keys(LOOPS), ...DASHES, 'post', 'click', 'hover', 'level']
 
 // The ad has its own tune, which is as annoying as it gets
 const NOTE = 0.11 // seconds
@@ -44,9 +36,7 @@ export function createSound(volume) {
   const buffers = {}
   let context
   let output
-  let background // the loops of the stage
-  let stage
-  let loops = [] // that are playing
+  let background // the loops
   let ad // its tune, while it plays
   let isAd = false
 
@@ -59,12 +49,6 @@ export function createSound(volume) {
     source.connect(level).connect(to)
     source.start()
     return { source, level }
-  }
-
-  function playLoop(name) {
-    const gain = LOOPS[stage]?.[name]
-    const loop = gain && play(name, { gain, loop: true, to: background })
-    if (loop) loops.push(loop)
   }
 
   function updateAd() {
@@ -99,7 +83,7 @@ export function createSound(volume) {
       const loaded = files.map(async (file) => {
         const [name, data] = await file
         buffers[name] = await context.decodeAudioData(data)
-        playLoop(name)
+        if (LOOPS[name]) play(name, { gain: LOOPS[name], loop: true, to: background })
       })
       for (const result of await Promise.allSettled(loaded)) {
         if (result.status === 'rejected') console.error(result.reason)
@@ -108,17 +92,7 @@ export function createSound(volume) {
 
     play,
 
-    setStage(name) {
-      stage = name
-      for (const { source, level } of loops) {
-        level.gain.setTargetAtTime(0, context.currentTime, FADE)
-        source.stop(context.currentTime + FADE * 6)
-      }
-      loops = []
-      for (const loop in LOOPS[stage]) playLoop(loop)
-    },
-
-    // The ad replaces the background of the stage, which goes on afterwards
+    // The ad replaces the background, which goes on afterwards
     setAd(value) {
       isAd = value
       updateAd()

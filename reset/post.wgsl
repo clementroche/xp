@@ -2,8 +2,6 @@ struct Uniforms {
   seed: f32,
   grain: f32, // pixels
   bloom: f32,
-  fade: f32,
-  dark: f32, // 1 for the factory, 0 for the white introduction
   shock: f32, // from 1 to 0 after a hit
 }
 
@@ -86,7 +84,7 @@ fn finalFragment(in: Screen) -> @location(0) vec4f {
 
   // The lens: its colours come apart, and what is far from the agent is out of focus
   let fringe = center * 2.0 * (FRINGE + SHOCK_FRINGE * uniforms.shock) * pixel;
-  let blur = BLUR * smoothstep(0.2, 0.62, length(center * vec2f(0.75, 1.15))) * uniforms.dark * pixel;
+  let blur = BLUR * smoothstep(0.2, 0.62, length(center * vec2f(0.75, 1.15))) * pixel;
   var color = vec3f(0.0);
   for (var i = 0; i < BLUR_SAMPLES; i++) {
     let angle = f32(i) * 2.399963;
@@ -94,8 +92,8 @@ fn finalFragment(in: Screen) -> @location(0) vec4f {
     color += vec3f(getSource(uv + fringe).r, getSource(uv).g, getSource(uv - fringe).b) / f32(BLUR_SAMPLES);
   }
   color += textureSampleLevel(glow, smooth_sampler, in.uv, 0.0).rgb * uniforms.bloom;
-  color = getBurnt(color) * (1.0 - 0.9 * uniforms.dark * dot(center, center));
+  color = getBurnt(color) * (1.0 - 0.9 * dot(center, center));
 
   let noise = random(floor(in.position.xy / uniforms.grain) + uniforms.seed * 1000.0) - 0.5;
-  return vec4f(saturate(color - noise * NOISE) * (1.0 - uniforms.fade), 1.0);
+  return vec4f(saturate(color - noise * NOISE), 1.0);
 }

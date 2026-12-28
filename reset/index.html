@@ -51,6 +51,9 @@
         --facebook: #587cd3;
         --instagram: #e1306c;
         --twitter: #00acee;
+        --whatsapp: #43d854;
+        --youtube: #ff0000;
+        --like: #ff3d81;
       }
 
       * {
@@ -150,12 +153,23 @@
         fill: var(--grey-lighten);
       }
 
-      .timer {
+      .count {
         justify-content: center;
+        gap: 14px;
         width: 220px;
         border: solid var(--grey-light);
         border-width: 0 1px;
-        font: 11px 'Cindie E';
+        font: 16px 'Cindie E';
+      }
+
+      .count small {
+        color: var(--grey-light);
+        font: 11px Violet;
+        white-space: nowrap;
+      }
+
+      .likes {
+        color: var(--like);
       }
 
       .penalty {
@@ -186,34 +200,53 @@
         white-space: nowrap;
       }
 
-      /* Captions */
+      /* Title */
 
-      .caption {
+      .title {
         position: fixed;
-        inset: auto 0 0;
-        padding: 32px 24px;
-        background: rgb(40 40 40 / 0.8);
+        inset: 44px 0 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding: clamp(24px, 9vh, 96px) 24px clamp(24px, 6vh, 56px);
         text-align: center;
+        background: linear-gradient(rgb(0 0 0 / 0.75), transparent 45%, transparent 60%, rgb(0 0 0 / 0.6));
+        text-shadow:
+          0 0 4px #000,
+          0 0 12px #000;
         opacity: 0;
         visibility: hidden;
         pointer-events: none;
         transition:
-          opacity 0.4s,
-          visibility 0.4s;
+          opacity 0.3s,
+          visibility 0.3s;
       }
 
-      .ready .caption.visible {
+      .title.visible {
         opacity: 1;
         visibility: visible;
       }
 
-      .caption em {
-        color: var(--green);
-        font-style: normal;
+      .title h1 {
+        margin: 0 0 20px;
       }
 
-      .caption p + p {
-        margin-top: 16px;
+      .title h1 svg {
+        display: block;
+        width: min(560px, 80vw);
+        margin: auto;
+        fill: #fff;
+        filter: drop-shadow(0 0 4px var(--green)) drop-shadow(0 0 24px var(--green));
+      }
+
+      .title p {
+        font-size: clamp(16px, 2.4vh, 22px);
+      }
+
+      .title em {
+        color: var(--green);
+        font-style: normal;
       }
 
       .keys {
@@ -221,7 +254,7 @@
         grid-template-columns: repeat(3, 36px);
         gap: 4px;
         justify-content: center;
-        margin-top: 20px;
+        margin-bottom: 16px;
         color: var(--green);
         font-size: 10px;
         line-height: 32px;
@@ -231,6 +264,7 @@
         height: 36px;
         border: 2px solid;
         border-radius: 3px;
+        background: rgb(0 0 0 / 0.6);
       }
 
       .keys span:first-child {
@@ -295,12 +329,6 @@
         text-transform: uppercase;
       }
 
-      .notification img {
-        display: block;
-        width: 100%;
-        margin-top: 10px;
-      }
-
       /* Volume and full screen */
 
       .controls {
@@ -363,9 +391,6 @@
           var(--corner) 100% 100% / 2px 6px;
       }
 
-      /* Briefing */
-
-      .briefing,
       .ad {
         position: fixed;
         inset: 44px 0 0;
@@ -375,60 +400,6 @@
         max-height: none;
         margin: 0;
         overflow-y: auto;
-      }
-
-      .briefing {
-        background: var(--black);
-        line-height: 1.35;
-      }
-
-      .briefing-inner {
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        gap: clamp(14px, 3.5vh, 36px);
-        width: min(660px, 100%);
-        min-height: 100%;
-        margin: auto;
-        padding: 24px 24px 32px;
-      }
-
-      .briefing h2 {
-        display: grid;
-        gap: 10px;
-        margin-bottom: clamp(0px, 2vh, 24px);
-        color: var(--green);
-        fill: currentColor;
-      }
-
-      .briefing h2 div {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-      }
-
-      .briefing h2 svg {
-        height: clamp(30px, 6vh, 56px);
-      }
-
-      .briefing h2 .erase {
-        height: clamp(22px, 4.4vh, 40px);
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 2;
-      }
-
-      .briefing em {
-        color: var(--green);
-        font-style: normal;
-      }
-
-      .briefing .later {
-        color: #757575;
-      }
-
-      .actions {
-        width: min(360px, 100%);
       }
 
       .skip {
@@ -669,7 +640,7 @@
         }
       }
 
-      /* Terminal and mission report */
+      /* Dialogs */
 
       dialog {
         padding: 0;
@@ -709,306 +680,69 @@
         fill: currentColor;
       }
 
-      .terminal {
-        position: fixed;
-        inset: 44px auto 0 64px;
-        width: min(65vh, 100vw - 104px);
-        min-width: 340px;
-        height: calc(100% - 44px);
-        margin: 0;
-        overflow: visible;
-        background: var(--grey);
-      }
-
-      .terminal-inner {
-        height: 100%;
-        padding: clamp(24px, 6vh, 64px) clamp(24px, 6vh, 64px);
-        overflow-y: auto;
-        outline: none;
-      }
-
-      .terminal h2 {
-        margin-bottom: 40px;
-        color: var(--green);
-        font: 18px 'Cindie E';
-        text-transform: uppercase;
-      }
-
-      .block {
-        position: relative;
-        margin-bottom: 40px;
-        padding: 16px 24px;
-        background: var(--black);
-        font-size: 14px;
-        line-height: 22px;
-      }
-
-      .info {
-        border-bottom: 3px solid;
-        border-image: repeating-linear-gradient(115deg, var(--green) 0 1px, transparent 1px 8px) 3;
-      }
-
-      .info::before {
-        content: 'i';
-        position: absolute;
-        top: calc(50% - 8px);
-        left: -8px;
-        width: 16px;
-        height: 16px;
-        border: 1.5px solid;
-        border-radius: 50%;
-        background: var(--black);
-        color: var(--green);
-        font: bold 10px/13px monospace;
-        text-align: center;
-      }
-
-      /* A line with a cross at both ends, above and below */
-      .cross::before,
-      .cross::after {
-        --line: linear-gradient(var(--green), var(--green)) no-repeat;
-        content: '';
-        position: absolute;
-        left: -14px;
-        width: calc(100% + 28px);
-        height: 8px;
-        background:
-          var(--line) 0 50% / 8px 1px,
-          var(--line) 4px 0 / 1px 8px,
-          var(--line) 100% 50% / 8px 1px,
-          var(--line) calc(100% - 4px) 0 / 1px 8px;
-        pointer-events: none;
-      }
-
-      .cross::before {
-        top: -10px;
-      }
-
-      .cross::after {
-        bottom: -10px;
-      }
-
-      .terminal label {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 12px;
-        line-height: 16px;
-        cursor: pointer;
-      }
-
-      .terminal [type='checkbox'] {
-        flex: none;
-        width: 12px;
-        height: 12px;
-        margin: 0;
-        border-radius: 2px;
-        appearance: none;
-        background: var(--grey-lighten);
-        cursor: pointer;
-      }
-
-      .terminal [type='checkbox']:checked {
-        background: var(--green)
-          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M2.944 3.733l-1.766-1.7L0 3.165 2.944 6l.884-.85L8 1.134 6.822 0z'/%3E%3C/svg%3E")
-          center no-repeat;
-      }
-
-      .interests {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-        gap: 12px 8px;
-      }
-
-      .error {
-        margin: 16px -24px -16px;
-        padding: 6px 24px;
-        border: 1px solid;
-        color: var(--green);
-        font-size: 11px;
-        line-height: 16px;
-      }
-
-      .small {
-        margin-top: 8px;
-        font-size: 11px;
-      }
-
-      .small button,
-      .small u {
-        cursor: pointer;
-      }
-
-      .slider {
-        --value: 0;
-        position: relative;
-        height: 48px;
-        background:
-          radial-gradient(circle, var(--green) 1px, transparent 1.5px) 0 50% / 5px 5px repeat-x content-box,
-          radial-gradient(circle, var(--grey-light) 1px, transparent 1.5px) 0 50% / 5px 5px repeat-x;
-        /* The line behind the letter is green */
-        padding-right: calc((1 - var(--value)) * 100%);
-      }
-
-      .slider::after {
-        content: '';
-        position: absolute;
-        right: 0;
-        width: 48px;
-        height: 48px;
-        border: 1px solid var(--green);
-        border-radius: 50%;
-        background: var(--black);
-      }
-
-      .slider button {
-        position: absolute;
-        z-index: 1;
-        top: 4px;
-        left: calc(var(--value) * (100% - 44px));
-        width: 40px;
-        height: 40px;
-        border-radius: 50%;
-        background: var(--grey-lighten);
-        color: var(--black);
-        font: 10px 'Cindie C';
-        cursor: grab;
-        touch-action: none;
-      }
-
-      .slider button:focus-visible {
-        outline: 2px solid var(--green);
-        outline-offset: 2px;
-      }
-
-      .slider.done button {
-        background: var(--green);
-      }
-
-      .success {
-        display: flex;
-        align-items: center;
-        gap: 24px;
-        min-height: 120px;
-        fill: var(--green);
-      }
-
-      .success svg {
-        flex: none;
-      }
-
-      .steps {
-        position: absolute;
-        right: -40px;
-        bottom: 0;
-        font: 8px 'Cindie E';
-      }
-
-      .steps li {
-        display: grid;
-        place-items: center;
-        width: 40px;
-        height: 40px;
-        margin-bottom: 5px;
-        background: var(--black);
-        color: #555;
-      }
-
-      .steps .active {
-        background: linear-gradient(var(--green), var(--green)) 0 0 / 2px 100% no-repeat var(--grey);
-        color: var(--green);
-      }
-
-      .report {
+      .end {
         position: fixed;
         inset: 44px 0 0;
-        width: min(480px, 100% - 40px);
+        width: min(400px, 100% - 40px);
+        height: fit-content;
         margin: auto;
-        overflow: visible;
-        border: 1px solid var(--grey-light);
-        padding-bottom: 24px;
-        background: var(--grey);
-        color: var(--grey-light);
+        border: 1px solid var(--green);
+        background: rgb(0 0 0 / 0.88);
+        box-shadow: 0 0 60px rgb(47 240 0 / 0.25);
+        text-align: center;
       }
 
-      .report h2 {
-        padding: 25px 32px;
+      .end h2 {
+        padding: 18px 24px;
         background: var(--green);
         color: var(--black);
-        font: 20px 'Cindie C';
-        text-align: center;
+        font: 14px/1.4 'Cindie C';
         text-transform: uppercase;
       }
 
-      .report-head,
-      .report-body,
-      .report dl {
-        padding: 25px 32px;
-        border-top: 1px solid var(--grey-light);
+      .end-body {
+        padding: 28px 28px 20px;
       }
 
-      .report-head {
-        display: flex;
-        justify-content: space-between;
-        font-size: 14px;
-        line-height: 17px;
+      .end-score {
+        color: #fff;
+        font: 64px/1 'Cindie E';
+        text-shadow:
+          0 0 8px var(--green),
+          0 0 32px var(--green);
       }
 
-      .report-head p:last-child {
-        text-align: right;
-      }
-
-      .report-body {
-        color: var(--grey-lighten);
-      }
-
-      .report-body p + p {
-        margin-top: 16px;
-      }
-
-      .report i {
+      .end-unit {
+        margin-top: 12px;
         color: var(--green);
       }
 
-      .report dl div {
-        display: flex;
-        align-items: baseline;
-        gap: 4px;
+      .end-remark {
+        margin-top: 20px;
       }
 
-      .report dl div::before {
+      .end dl {
+        margin: 24px 0;
+        color: var(--grey-light);
+        font-size: 14px;
+      }
+
+      .end dl div {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+
+      .end dl div::before {
         content: '';
         flex: 1;
         order: 1;
         border-bottom: 1px dashed;
       }
 
-      .report dd {
+      .end dd {
         order: 2;
         color: var(--grey-lighten);
-      }
-
-      .report .button {
-        position: relative;
-        left: -10px;
-        width: calc(100% + 20px);
-      }
-
-      @media (max-height: 640px) {
-        .report {
-          padding-bottom: 12px;
-        }
-
-        .report h2,
-        .report-head,
-        .report-body,
-        .report dl {
-          padding: 10px 32px;
-        }
-
-        .report-body p + p {
-          margin-top: 8px;
-        }
       }
 
       @media (max-width: 700px) {
@@ -1021,10 +755,14 @@
           display: none;
         }
 
-        .timer {
+        .count {
           flex: 1;
+          gap: 8px;
           width: auto;
           border-left: 0;
+        }
+
+        .count small {
           font-size: 9px;
         }
 
@@ -1044,11 +782,6 @@
           bottom: 8px;
         }
 
-        .terminal {
-          left: 0;
-          width: calc(100% - 40px);
-          min-width: 0;
-        }
       }
     </style>
   </head>
@@ -1080,76 +813,42 @@
           <path d="M9.812 13.334a1.11 1.11 0 110 2.22 1.11 1.11 0 010-2.22zm0-4.445c1.157 0 2.242.301 3.19.82l.255.147-1.645 1.645a4.394 4.394 0 00-1.8-.39c-.55 0-1.075.105-1.56.291l-.24.1-1.646-1.646a6.634 6.634 0 013.445-.967zm0-4.445c2.368 0 4.556.75 6.358 2.013l.281.204-1.588 1.59a8.84 8.84 0 00-5.05-1.584 8.83 8.83 0 00-4.78 1.401l-.272.182-1.589-1.589a11.049 11.049 0 016.64-2.217zm0-4.444c3.584 0 6.882 1.215 9.511 3.25l.3.239-1.59 1.591a13.254 13.254 0 00-16.157-.22l-.286.22L0 3.489A15.49 15.49 0 019.812 0z" />
         </svg>
       </div>
-      <div class="timer">00:00:000</div>
+      <div class="count">
+        <span class="score">0</span>
+        <small>best <span class="best">0</span></small>
+        <small class="likes-count">♥ <span class="likes">0</span></small>
+      </div>
       <div>
         <div class="penalty">+ <span>10</span> min</div>
         <div class="clock"></div>
       </div>
     </header>
 
-    <div class="caption" data-name="controls">
-      <div class="keyboard">
-        <p>Use the arrow keys to move!</p>
-        <div class="keys"><span>▲</span><span>◀</span><span>▼</span><span>▶</span></div>
+    <div class="title">
+      <div>
+        <h1 aria-label="Reset">
+          <svg viewBox="0 0 82 12"><use href="#logo" /></svg>
+        </h1>
+        <p>Cross the feed. <em>Don't get caught scrolling.</em></p>
       </div>
-      <p class="touch">Swipe to move, or tap to go forward!</p>
-    </div>
-    <div class="caption" data-name="story">
-      <p>
-        This must be where they make the content that fills our feeds…<br />
-        They never stop, so that we <em>scroll forever</em>.
-      </p>
-      <p>
-        Don't fall for it, Agent X!<br />
-        <em>Don't let these posts distract you from your mission!</em>
-      </p>
+      <div>
+        <div class="keyboard">
+          <div class="keys"><span>▲</span><span>◀</span><span>▼</span><span>▶</span></div>
+          <p>Go forward to start</p>
+        </div>
+        <p class="touch">Tap to go forward, swipe to turn</p>
+      </div>
     </div>
 
     <ul class="notifications"></ul>
 
-    <dialog class="briefing" aria-label="Briefing">
-      <div class="briefing-inner">
-        <h2 role="img" aria-label="Reset">
-          <div>
-            <svg viewBox="0 0 35.1 12"><use href="#logo" /></svg>
-            <svg class="erase" viewBox="0 0 34 24"><path d="M12 1.5H32.5V22.5H12L1.5 12zM16.5 7l10 10m0-10l-10 10" /></svg>
-          </div>
-          <svg viewBox="35.9 0 46.1 12"><use href="#logo" /></svg>
-        </h2>
-        <p>
-          Welcome! It's a pleasure to see you again, Agent X.<br />
-          But this is serious, and we need you.
-        </p>
-        <p>
-          Your mission is simple:<br />
-          <em>jam the infernal, addictive and time-consuming machine that is the smartphone.</em>
-        </p>
-        <p>
-          With our cutting-edge technology, we'll slip you into the heart of this machine, where you
-          can act from the inside.
-        </p>
-        <div>
-          <p>But be quick, time flies inside a smartphone. Once you're in, you must:</p>
-          <ul>
-            <li>- stop the infinite scroll,</li>
-            <li class="later">- silence the notifications,</li>
-            <li class="later">- and unmask the sponsored posts.</li>
-          </ul>
-        </div>
-        <div class="actions">
-          <button class="button" type="button" data-action="start">Start <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-          <button class="skip" type="button" data-action="skip">Skip the intro</button>
-        </div>
-      </div>
-    </dialog>
-
     <dialog class="ad" aria-label="Advertisement">
       <div class="ad-offer" data-view="offer">
         <h2>You got distracted 3 times</h2>
-        <p>Watch a short ad to continue from your last checkpoint. It's free, it only costs you time!</p>
+        <p>Watch a short ad to go on from the last place without network. It's free, it only costs you time!</p>
         <button class="button" type="button" data-action="watch">Watch the ad <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
         <button class="skip" type="button" data-action="refuse">
-          No thanks, I'd rather lose everything and start from the beginning
+          No thanks, I'd rather lose everything
         </button>
       </div>
 
@@ -1195,143 +894,24 @@
       <button class="fullscreen" type="button" aria-label="Full screen"></button>
     </div>
 
-    <dialog class="terminal" aria-label="Feed terminal">
-      <div class="terminal-inner">
-        <h2>Feed terminal</h2>
-
-        <div class="page">
-          <p class="block info">
-            This terminal regulates the feeds of your social networks. Sort them out, and only keep
-            what matters…
-          </p>
-          <div class="block cross">
-            <label><input type="checkbox" name="refuse" checked />I do not accept the Terms and Conditions</label>
-            <p class="error" hidden>Do NOT forget to accept our terms and conditions</p>
+    <dialog class="end" aria-label="Game over">
+      <h2></h2>
+      <div class="end-body">
+        <p class="end-score"></p>
+        <p class="end-unit"></p>
+        <p class="end-remark"></p>
+        <dl>
+          <div>
+            <dt>Time you won't get back</dt>
+            <dd class="end-time"></dd>
           </div>
-          <button class="button" type="button" data-action="restart">Restart <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-          <button class="button dark" type="button" data-action="close">Close <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-          <p class="small">
-            To <u>Continue</u>, CLICK <button type="button" data-action="next">here</button>.
-          </p>
-        </div>
-
-        <div class="page" hidden>
-          <p class="block info">Select 3 interests</p>
-          <div class="block cross">
-            <div class="interests">
-              <label><input type="checkbox" name="interest" checked />Ponies</label>
-              <label><input type="checkbox" name="interest" checked />Cats</label>
-              <label><input type="checkbox" name="interest" checked />Dogs</label>
-              <label><input type="checkbox" name="interest" checked />BFM TV</label>
-              <label><input type="checkbox" name="interest" checked />Manu</label>
-              <label><input type="checkbox" name="interest" checked />Queen Fatima</label>
-              <label><input type="checkbox" name="interest" checked />Jul</label>
-              <label><input type="checkbox" name="interest" checked />Cordula</label>
-              <label><input type="checkbox" name="all" checked />Select all</label>
-              <label><input type="checkbox" name="none" />Deselect all</label>
-            </div>
-            <p class="error" hidden>You must select 3 different interests</p>
+          <div>
+            <dt>Earnings</dt>
+            <dd class="end-likes"></dd>
           </div>
-          <button class="button" type="button" data-action="close">Cancel <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-          <button class="button dark" type="button" data-action="next">Continue <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-        </div>
-
-        <div class="page" hidden>
-          <p class="block info">
-            By confirming your choices, you will see fewer posts.<br />
-            Are you SURE that you want to continue?
-          </p>
-          <div class="block cross">
-            <div class="slider" data-speed="1">
-              <button
-                type="button"
-                role="slider"
-                aria-label="Y"
-                aria-valuemin="0"
-                aria-valuemax="100"
-              >
-                Y
-              </button>
-            </div>
-          </div>
-          <div class="block cross">
-            <div class="slider" data-speed="0.6">
-              <button
-                type="button"
-                role="slider"
-                aria-label="E"
-                aria-valuemin="0"
-                aria-valuemax="100"
-              >
-                E
-              </button>
-            </div>
-          </div>
-          <div class="block cross">
-            <div class="slider" data-speed="0.3">
-              <button
-                type="button"
-                role="slider"
-                aria-label="S"
-                aria-valuemin="0"
-                aria-valuemax="100"
-              >
-                S
-              </button>
-            </div>
-            <p class="error" hidden>Drag the letters to confirm your answer</p>
-          </div>
-          <button class="button" type="button" data-action="next">Confirm <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-        </div>
-
-        <div class="page" hidden>
-          <p class="block info">You have regulated your feeds!</p>
-          <div class="block cross success">
-            <svg width="41" height="40" viewBox="0 0 41 40">
-              <path d="M20.5 0c5.835 0 11.1 2.378 14.834 6.196L18.506 21.997l-9.054-8.502-6.035 5.668 15.089 14.17 4.527-4.25 16.793-15.77A19.53 19.53 0 0141 20c0 11.046-9.178 20-20.5 20S0 31.046 0 20 9.178 0 20.5 0z" />
-            </svg>
-            <p>Fewer posts are coming, and they are slower.</p>
-          </div>
-          <button class="button" type="button" data-action="next">Finish <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
-        </div>
+        </dl>
+        <button class="button again" type="button">Scroll again <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
       </div>
-      <ol class="steps">
-        <li>1</li>
-        <li>2</li>
-        <li>3</li>
-        <li>4</li>
-      </ol>
-    </dialog>
-
-    <dialog class="report" aria-label="Mission report">
-      <h2>Mission report</h2>
-      <div class="report-head">
-        <p>From : &lt;YouKnowWho&gt;<br />To : &lt;Agent X&gt;</p>
-        <p>29/06/2020<br />Contract #257468</p>
-      </div>
-      <div class="report-body">
-        <p>Congratulations, Agent X.</p>
-        <p>
-          You've made your way through the <i>infinite scroll</i>. Thanks to the crucial information
-          you collected, we made the first step towards a brighter future.
-        </p>
-        <p>Good job !</p>
-      </div>
-      <dl>
-        <div>
-          <dt>Elapsed time</dt>
-          <dd class="report-time"></dd>
-        </div>
-        <div>
-          <dt>Posts dodged</dt>
-          <dd class="report-dodged"></dd>
-        </div>
-        <div>
-          <dt>Posts hit</dt>
-          <dd class="report-hit"></dd>
-        </div>
-      </dl>
-      <button class="button again" type="button">Play again <svg class="arrow" width="16" height="12" viewBox="0 0 16 12"><use href="#arrow" /></svg></button>
     </dialog>
 
     <p class="unsupported-message">This experiment needs a browser with WebGPU.</p>

@@ -1,28 +1,33 @@
-// The header, the captions, the notifications and the mission report.
+// The header, the title, the notifications and the end screen.
 
 const MINUTES_PER_SECOND = 1 // the clock of the game runs 60 times too fast
 const NOTIFICATION_DURATION = 5000
 const PENALTY_DURATION = 2000
 
 const NOTIFICATIONS = [
-  { network: 'Facebook', title: 'HybridPanda uploaded a video.', picture: 'posts/plague.png' },
-  { network: 'Instagram', title: '@paolalct just liked your photo.' },
-  { network: 'Instagram', title: '@buzzfeedtasty just shared a post.' },
-  { network: 'Snapchat', title: 'Harvey Weinstein took a screenshot!' },
-  { network: 'Twitter', title: 'Despite the constant negative press covfefe @realDonaldTrump' },
-  { network: 'Twitter', title: '(Mom) : Hey sweety, diner is ready ! (Mom) : I made lasagna, love mom' },
+  { network: 'Facebook', title: 'Someone you met once in 2009 has a birthday today.' },
+  { network: 'Facebook', title: 'You have 1 new memory. You were on your phone.' },
+  { network: 'Instagram', title: '@nobody_you_know just liked a photo of a salad.' },
+  { network: 'Instagram', title: '@your_ex started a live video.' },
+  { network: 'Snapchat', title: 'Your 412 day streak is about to die!' },
+  { network: 'Twitter', title: 'People are angry. Find out why in 280 characters.' },
+  { network: 'Twitter', title: 'In case you missed it: everything.' },
+  { network: 'WhatsApp', title: 'Mom: dinner is ready. Mom: I can see that you are online.' },
+  { network: 'YouTube', title: 'You watched 1 video about bread. Here are 4,000 more.' },
 ]
 
-const pad = (number, length = 2) => String(number).padStart(length, '0')
+const REMARKS = [
+  (posts) => `That's ${posts} you won't remember tomorrow.`,
+  (posts) => `${posts}, and not one of them was about you.`,
+  () => 'Your thumb has never been stronger.',
+  () => 'People who scrolled this also scrolled more.',
+  () => 'You were going to do something. What was it?',
+  () => 'Five more minutes, right?',
+]
 
-function formatTime(seconds) {
-  const milliseconds = Math.floor(seconds * 1000)
-  return [
-    pad(Math.floor(milliseconds / 60000)),
-    pad(Math.floor(milliseconds / 1000) % 60),
-    pad(milliseconds % 1000, 3),
-  ].join(':')
-}
+const pad = (number) => String(number).padStart(2, '0')
+const count = (number, name) => `${number} ${name}${number === 1 ? '' : 's'}`
+const pick = (list) => list[Math.floor(Math.random() * list.length)]
 
 function createElement(tag, className, text = '') {
   const element = document.createElement(tag)
@@ -33,48 +38,43 @@ function createElement(tag, className, text = '') {
 
 export function createHud() {
   const find = (selector) => document.querySelector(selector)
-  const timer = find('.timer')
   const clock = find('.clock')
   const penalty = find('.penalty')
   const list = find('.notifications')
-  const captions = [...document.querySelectorAll('.caption')]
-  const report = find('.report')
+  const title = find('.title')
+  const end = find('.end')
   const start = Date.now()
   let lost = 0 // minutes
   let penaltyTimeout
 
+  const setText = (element, text) => {
+    if (element.textContent !== text) element.textContent = text
+  }
   const getClock = () => {
-    const now = Date.now()
-    const minutes = Math.floor((now - start) / 1000) * MINUTES_PER_SECOND + lost
+    const minutes = Math.floor((Date.now() - start) / 1000) * MINUTES_PER_SECOND + lost
     const date = new Date(start + minutes * 60000)
     return [pad(date.getHours()), pad(date.getMinutes())]
   }
 
   return {
-    update(elapsed) {
-      timer.textContent = formatTime(elapsed)
-      const text = getClock().join(' : ')
-      if (clock.textContent !== text) clock.textContent = text
+    update({ score, best, likes }) {
+      setText(find('.score'), String(score))
+      setText(find('.best'), String(best))
+      setText(find('.likes'), String(likes))
+      setText(clock, getClock().join(' : '))
     },
 
-    // One of the captions, or none
-    setCaption(name) {
-      for (const caption of captions) caption.classList.toggle('visible', caption.dataset.name === name)
+    setTitle(isVisible) {
+      title.classList.toggle('visible', isVisible)
     },
 
     notify() {
-      const { network, title, picture } = NOTIFICATIONS[Math.floor(Math.random() * NOTIFICATIONS.length)]
+      const { network, title: text } = pick(NOTIFICATIONS)
       const notification = createElement('li', 'notification')
       notification.style.setProperty('--color', `var(--${network.toLowerCase()})`)
       const top = createElement('div', 'notification-top')
       top.append(createElement('span', '', network), createElement('span', '', getClock().join(':')))
-      notification.append(top, createElement('p', '', title))
-      if (picture) {
-        const image = createElement('img', '')
-        image.src = new URL(`./assets/${picture}`, import.meta.url)
-        image.alt = ''
-        notification.append(image)
-      }
+      notification.append(top, createElement('p', '', text))
       list.append(notification)
       setTimeout(() => {
         notification.classList.add('leaving')
@@ -90,16 +90,18 @@ export function createHud() {
       penaltyTimeout = setTimeout(() => penalty.classList.remove('active'), PENALTY_DURATION)
     },
 
-    openReport({ elapsed, dodged, hit }) {
-      find('.report-time').textContent = formatTime(elapsed)
-      find('.report-dodged').textContent = dodged
-      find('.report-hit').textContent = pad(hit)
-      report.show()
+    openEnd({ cause, score, isBest, likes, elapsed }) {
+      find('.end h2').textContent = cause
+      find('.end-score').textContent = score
+      find('.end-unit').textContent = `post${score === 1 ? '' : 's'} scrolled${isBest ? ', your new record' : ''}`
+      find('.end-remark').textContent = pick(REMARKS)(count(score, 'post'))
+      find('.end-time').textContent = `${Math.floor(elapsed / 60)} min ${pad(Math.floor(elapsed % 60))} s`
+      find('.end-likes').textContent = `${count(likes, 'like')}, worth nothing`
+      end.show()
     },
 
-    closeReport() {
-      report.close()
-      lost = 0
+    closeEnd() {
+      if (end.open) end.close()
     },
   }
 }
