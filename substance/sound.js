@@ -1,7 +1,7 @@
 // What the room sounds like: neon tubes humming, and the broken one that buzzes and ticks.
 // Everything is synthesized, there is nothing to load.
 
-const VOLUME = 0.5
+const VOLUME = 0.25
 const MAINS = 100 // Hz, tubes hum at twice the frequency of the grid
 
 // How loud each layer is
