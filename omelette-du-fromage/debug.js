@@ -55,19 +55,15 @@ export async function createDebugger(settings, lists) {
       threshold: range('threshold', 0, 0.5),
       coverage: range('coverage', 0, 1),
     },
-    time: {
-      smoothing: range('smoothing', 0, 1),
-      hold: range('hold', 0, 0.75),
-    },
     step: {
       view: select('view'),
       opacity: range('opacity', 0, 1),
     },
   })
 
-  dial.subscribe(({ charset, grade, edges, time, step }) => {
+  dial.subscribe(({ charset, grade, edges, step }) => {
     const isNewView = step.view !== settings.view
-    Object.assign(settings, { charset }, grade, edges, time, step)
+    Object.assign(settings, { charset }, grade, edges, step)
     // Choosing a step shows it
     if (isNewView && !step.opacity) dial.setValue('step.opacity', 1)
   })

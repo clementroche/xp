@@ -27,9 +27,6 @@ struct Settings {
   // Of the step that shows under the characters
   view: f32,
   opacity: f32,
-  // Over time: how much of the new frame to take, and how much better another character has to be
-  blend: f32,
-  hold: f32,
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -39,11 +36,8 @@ struct Settings {
 @group(0) @binding(4) var light: texture_2d<f32>;
 @group(0) @binding(5) var detail: texture_2d<f32>;
 @group(0) @binding(6) var edges: texture_2d<f32>;
-// Of each cell: its character, its light, how sure it is a person, and the direction of its edge
-@group(0) @binding(7) var characters: texture_2d<f32>;
+@group(0) @binding(7) var votes: texture_2d<f32>;
 @group(0) @binding(8) var glyphs: texture_2d<f32>;
-@group(0) @binding(9) var last_votes: texture_2d<f32>;
-@group(0) @binding(10) var last_characters: texture_2d<f32>;
 
 @vertex
 fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -116,58 +110,23 @@ fn find_edges(@builtin(position) p: vec4f) -> @location(0) vec4f {
   return vec4f(length(gradient), fract(angle / PI + 1), 0, 0);
 }
 
-struct Choice {
-  @location(0) votes: vec4f,
-  @location(1) character: vec4f,
-}
-
-// Picks the character of each cell. Noise and small moves would change it on each frame, so the votes, the
-// light and the silhouette are blended with those of the frames before, and the last choice stays until
-// another one clearly wins.
+// The direction that most samples of a cell have, and how much of the cell is an edge. A single sample
+// would miss the edges that don't cross the middle.
 @fragment
-fn choose(@builtin(position) position: vec4f) -> Choice {
-  let cell = vec2i(position.xy);
-  let last = textureLoad(last_characters, cell, 0);
-  let hold = settings.hold;
-
-  // The samples of the cell vote for the direction of its edge. A single one would miss the edges that
-  // don't cross the middle.
-  var now = vec4f(0);
+fn count_votes(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  var bins = vec4f(0);
+  let origin = vec2i(position.xy) * SAMPLES;
   for (var y = 0; y < SAMPLES; y++) {
     for (var x = 0; x < SAMPLES; x++) {
-      let edge = textureLoad(edges, cell * SAMPLES + vec2i(x, y), 0).rg;
-      now[get_direction(edge.y)] += step(settings.threshold, edge.x);
+      let edge = textureLoad(edges, origin + vec2i(x, y), 0).rg;
+      bins[get_direction(edge.y)] += step(settings.threshold, edge.x);
     }
   }
-  let votes = mix(textureLoad(last_votes, cell, 0), now / (SAMPLES * SAMPLES), settings.blend);
-  let last_direction = u32(last.w);
-  var direction = last_direction;
-  for (var i = 0u; i < 4; i++) {
-    let handicap = select(1.0, 1 + hold, direction == last_direction);
-    if (votes[i] > votes[direction] * handicap) { direction = i; }
+  var winner = 0;
+  for (var i = 1; i < 4; i++) {
+    if (bins[i] > bins[winner]) { winner = i; }
   }
-
-  let uv = (vec2f(cell) + 0.5) / CELLS;
-  let light_now = textureLoad(light, vec2i(uv * SIZE), 0).r;
-  let person_now = textureSampleLevel(mask, linear, crop(uv), 0).r;
-  let smooth_values = mix(last.yz, vec2f(light_now, person_now), settings.blend);
-
-  // The ramp, then the edges. -1 is the background.
-  var character = -1.0;
-  let was_person = last.x >= 0;
-  if (smooth_values.y >= 0.5 + select(0.5, -0.5, was_person) * hold) {
-    let was_edge = last.x >= settings.ramp;
-    let coverage = settings.coverage * (1 + select(hold, -hold, was_edge));
-    let level = smooth_values.x * (settings.ramp - 1);
-    if (dot(votes, vec4f(1)) >= coverage) {
-      character = settings.ramp + f32(direction);
-    } else if (was_person && !was_edge && level > last.x - hold && level < last.x + 1 + hold) {
-      character = last.x;
-    } else {
-      character = clamp(floor(level), 0, settings.ramp - 1);
-    }
-  }
-  return Choice(votes, vec4f(character, smooth_values, f32(direction)));
+  return vec4f(f32(winner), dot(bins, vec4f(1)) / (SAMPLES * SAMPLES), 0, 0);
 }
 
 fn get_glyph(index: f32, pixel: vec2f) -> f32 {
@@ -180,7 +139,7 @@ fn get_direction_color(direction: u32) -> vec3f {
 }
 
 // In the order of VIEWS, in main.js
-fn get_view(uv: vec2f, cell_uv: vec2f, direction: u32, is_edge: bool) -> vec3f {
+fn get_view(uv: vec2f, cell_uv: vec2f, vote: vec2f, is_edge: f32) -> vec3f {
   let at = vec2i(uv * SIZE);
   let edge = textureLoad(edges, at, 0).rg;
   switch u32(settings.view) {
@@ -189,7 +148,7 @@ fn get_view(uv: vec2f, cell_uv: vec2f, direction: u32, is_edge: bool) -> vec3f {
     case 2: { return vec3f(abs(textureLoad(detail, at, 0).r) * 12); }
     case 3: { return vec3f(edge.x * 6); }
     case 4: { return get_direction_color(get_direction(edge.y)) * step(settings.threshold, edge.x); }
-    default: { return get_direction_color(direction) * select(0.25, 1, is_edge); }
+    default: { return get_direction_color(u32(vote.x)) * mix(0.25, 1, is_edge); }
   }
 }
 
@@ -199,12 +158,18 @@ fn draw(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let pixel = floor(position.xy) - cell * settings.cell;
   let cell_uv = (cell + 0.5) / CELLS;
 
-  let choice = textureLoad(characters, vec2i(cell), 0);
-  let is_edge = choice.x >= settings.ramp;
-  let glyph = select(0, get_glyph(choice.x, pixel), choice.x >= 0);
+  // A character is there or not: nothing is half lit
+  let person = step(0.5, textureSampleLevel(mask, linear, crop(cell_uv), 0).r);
+  let brightness = textureLoad(light, vec2i(cell_uv * SIZE), 0).r * person;
+  let last = settings.ramp - 1;
+  let fill = get_glyph(clamp(floor(brightness * last), 0, last), pixel);
+
+  let vote = textureLoad(votes, vec2i(cell), 0).rg;
+  let is_edge = step(settings.coverage, vote.y) * person;
+  let glyph = select(fill, get_glyph(settings.ramp + vote.x, pixel), is_edge > 0);
 
   if (settings.opacity == 0) { return vec4f(vec3f(glyph), 1); }
   // The views are linear, the screen is not
-  let view = pow(saturate(get_view(position.xy / (settings.cell * CELLS), cell_uv, u32(choice.w), is_edge)), vec3f(1 / 2.2));
+  let view = pow(saturate(get_view(position.xy / (settings.cell * CELLS), cell_uv, vote, is_edge)), vec3f(1 / 2.2));
   return vec4f(mix(vec3f(glyph), view, settings.opacity), 1);
 }
