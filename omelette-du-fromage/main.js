@@ -13,10 +13,10 @@ const EASING = 7.7 // per second. The face that MediaPipe finds shakes a little.
 // The debug panel changes these
 const settings = {
   charset: 'blocks',
-  brightness: 1,
-  contrast: 1,
-  saturation: 1,
-  gamma: 1,
+  brightness: 3,
+  contrast: 1.1,
+  saturation: 2,
+  gamma: 0.25,
   sigma: 1,
   spread: 1.6,
   amount: 1,
