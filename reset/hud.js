@@ -10,8 +10,10 @@ const NOTIFICATIONS = [
   { network: 'Instagram', title: '@nobody_you_know just liked a photo of a salad.' },
   { network: 'Instagram', title: '@your_ex started a live video.' },
   { network: 'Snapchat', title: 'Your 412 day streak is about to die!' },
-  { network: 'Twitter', title: 'People are angry. Find out why in 280 characters.' },
-  { network: 'Twitter', title: 'In case you missed it: everything.' },
+  { network: 'TikTok', title: 'You have been here for 4 hours. Here is a video about sleep.' },
+  { network: 'TikTok', title: 'Part 38 is out. You never saw part 1.' },
+  { network: 'X', title: 'People are angry. Find out why in 280 characters.' },
+  { network: 'X', title: 'In case you missed it: everything.' },
   { network: 'WhatsApp', title: 'Mom: dinner is ready. Mom: I can see that you are online.' },
   { network: 'YouTube', title: 'You watched 1 video about bread. Here are 4,000 more.' },
 ]
@@ -90,13 +92,14 @@ export function createHud() {
       penaltyTimeout = setTimeout(() => penalty.classList.remove('active'), PENALTY_DURATION)
     },
 
-    openEnd({ cause, score, isBest, likes, elapsed }) {
+    openEnd({ cause, score, isBest, likes, opened, elapsed }) {
       find('.end h2').textContent = cause
       find('.end-score').textContent = score
       find('.end-unit').textContent = `post${score === 1 ? '' : 's'} scrolled${isBest ? ', your new record' : ''}`
       find('.end-remark').textContent = pick(REMARKS)(count(score, 'post'))
       find('.end-time').textContent = `${Math.floor(elapsed / 60)} min ${pad(Math.floor(elapsed % 60))} s`
       find('.end-likes').textContent = `${count(likes, 'like')}, worth nothing`
+      find('.end-opened').textContent = opened ? `${count(opened, 'post')}, why?` : 'none, impressive'
       end.show()
     },
 

@@ -115,7 +115,7 @@ fn getMetal(normal: vec3f, toEye: vec3f) -> vec3f {
 fn solidFragment(in: Solid) -> @location(0) vec4f {
   // Each triangle of the agent is flat
   let facet = cross(dpdx(in.world), dpdy(in.world));
-  let post = textureSample(post_textures, smooth_sampler, in.uv, in.layer).rgb;
+  let post = textureSample(post_textures, smooth_sampler, in.uv, in.layer);
   let toEye = normalize(uniforms.eye - in.world);
 
   if (isErased(in.world.z) || (in.material != IS_GREEN && isInMachine(in.world.x, in.material == BODY))) {
@@ -133,7 +133,10 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
       return vec4f(GREEN * (0.03 + 0.07 * saturate(in.normal.y)), 1.0);
     }
     case POST: {
-      return vec4f(post * 0.75, 1.0);
+      // A screen, with a reflection that goes by. What blinks has no alpha.
+      let sweep = pow(saturate(sin(in.uv.x * 2.0 - in.uv.y - uniforms.time * 1.3 + f32(in.layer))), 24.0);
+      let blink = mix(0.35 + 1.5 * getBlink(), 1.0, post.a);
+      return vec4f(post.rgb * (0.95 + 0.5 * sweep) * blink, 1.0);
     }
     case BODY: {
       var normal = facet / max(length(facet), 1e-9);
@@ -147,6 +150,10 @@ fn solidFragment(in: Solid) -> @location(0) vec4f {
       return vec4f(1.0);
     }
   }
+}
+
+fn getBlink() -> f32 {
+  return smoothstep(-0.4, 0.4, sin(uniforms.time * 7.0));
 }
 
 fn getSign(x: f32) -> f32 {
@@ -167,6 +174,7 @@ const NEAR = 0.1;
 const EDGE_LINE = 1u;
 const LIKE_LINE = 3u;
 const AGENT_LINE = 4u;
+const ANY_LINE = 8u; // from there, a packed colour
 const FORWARD = 0.9995; // drawn a bit closer than the surface that they are on
 
 @vertex
@@ -219,6 +227,11 @@ fn lineFragment(in: Line) -> @location(0) vec4f {
   // Grids, edges, then what is white and the likes, which are always there
   if ((in.color == 0u && in.threshold > uniforms.green) || (in.color == 1u && in.threshold > uniforms.black)) {
     discard;
+  }
+  if (in.color >= ANY_LINE) {
+    let packed = in.color - ANY_LINE;
+    let color = vec3f(vec3u(packed >> 11u, (packed >> 5u) & 63u, packed & 31u)) / vec3f(31.0, 63.0, 31.0);
+    return vec4f(color * 2.2, 1.0);
   }
   return vec4f(array(GREEN * 1.1, NEON * 2.6, vec3f(1.4), PINK * 3.0, vec3f(1.4))[in.color], 1.0);
 }

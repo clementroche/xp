@@ -1,13 +1,14 @@
 import { FLOATS_PER_VERTEX, LINE, MATERIAL } from './level.js'
 import { CENTER } from './lanes.js'
 import { lookAt, perspective } from './math.js'
+import { drawScreens, POST_SIZE, VARIANTS } from './posts.js'
 import { MAX_PLACES } from './wall.js'
 
 const FORMAT = 'rgba8unorm'
 const LIGHT_FORMAT = 'rgba16float' // lights go over 1, which makes them glow
 const DEPTH_FORMAT = 'depth24plus'
 const SAMPLES = 4
-const FOV = (40 * Math.PI) / 180
+export const FOV = (40 * Math.PI) / 180
 const NEAR = 0.1
 const FAR = 1000
 const MAX_PIXEL_RATIO = 2
@@ -18,7 +19,6 @@ const GLOW_SPREAD = 0.62 // how much of the larger blurs is in the glow
 const NOISE_EVERY = 5 / 60 // seconds
 const MAX_INSTANCES = 2048
 const SEA_VERTICES = 180 * 180 * 6 // keep in sync with SEA_CELLS in scene.wgsl
-const POST_SIZE = 512
 
 export const TRAILS = 8
 
@@ -100,15 +100,22 @@ export async function createScene(canvas, level, character) {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
       ...options,
     })
-  const postTexture = createTexture([POST_SIZE, POST_SIZE, level.posts.length])
-  level.posts.forEach(({ image }, layer) => {
-    device.queue.copyExternalImageToTexture({ source: image }, { texture: postTexture, origin: [0, 0, layer] }, [
-      POST_SIZE,
-      POST_SIZE,
-    ])
+  const screens = drawScreens()
+  const postTexture = createTexture([POST_SIZE, POST_SIZE, screens.length], { mipLevelCount: screens[0].length })
+  screens.forEach((levels, layer) => {
+    levels.forEach((data, mipLevel) => {
+      const size = POST_SIZE >> mipLevel
+      const to = { texture: postTexture, mipLevel, origin: [0, 0, layer] }
+      device.queue.writeTexture(to, data, { bytesPerRow: size * 4 }, [size, size])
+    })
   })
 
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const sampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    mipmapFilter: 'linear',
+    maxAnisotropy: 4,
+  })
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const sceneLayout = device.createBindGroupLayout({
     entries: [
@@ -311,7 +318,9 @@ export async function createScene(canvas, level, character) {
         { ...models.like, at: addInstances(likes.map(({ x, z }) => [x, float(z), z, 0])) },
         ...models.posts.map((model, type) => ({
           ...model,
-          at: addInstances(posts.filter((post) => post.type === type).map(({ x, z }) => [x, 1, z, type])),
+          at: addInstances(
+            posts.filter((post) => post.type === type).map(({ x, z, variant }) => [x, 1, z, type * VARIANTS + variant]),
+          ),
         })),
         { mesh: agent, lines: agentLines, at: origin },
       ]

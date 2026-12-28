@@ -75,32 +75,18 @@ export async function loadGlb(path) {
   }
 }
 
-// Each object of the file: its triangles, not indexed, and its lines, as pairs of points.
+// The lines of each object of the file, as pairs of points
 export async function loadObj(path) {
   const text = await (await load(path)).text()
   const positions = []
-  const normals = []
-  const uvs = []
   const objects = []
   for (const line of text.split('\n')) {
     const [type, ...values] = line.trim().split(/\s+/)
     if (type === 'v') positions.push(values.map(Number))
-    else if (type === 'vn') normals.push(values.map(Number))
-    else if (type === 'vt') uvs.push(values.map(Number))
-    else if (type === 'o') objects.push({ name: values[0], positions: [], normals: [], uvs: [], lines: [] })
+    else if (type === 'o') objects.push({ name: values[0], lines: [] })
     else if (type === 'l') {
       const points = values.map((value) => positions[parseInt(value) - 1])
       for (let i = 1; i < points.length; i++) objects.at(-1).lines.push(points[i - 1], points[i])
-    } else if (type === 'f') {
-      const object = objects.at(-1)
-      const corners = values.map((value) => value.split('/').map((index) => index - 1))
-      for (let i = 2; i < corners.length; i++) {
-        for (const [position, uv, normal] of [corners[0], corners[i - 1], corners[i]]) {
-          object.positions.push(...positions[position])
-          object.uvs.push(...(uvs[uv] ?? [0, 0]))
-          object.normals.push(...normals[normal])
-        }
-      }
     }
   }
   return objects

@@ -50,7 +50,8 @@
         --snapchat: #fffc00;
         --facebook: #587cd3;
         --instagram: #e1306c;
-        --twitter: #00acee;
+        --x: #cfe0ff;
+        --tiktok: #20f0ea;
         --whatsapp: #43d854;
         --youtube: #ff0000;
         --like: #ff3d81;
@@ -103,6 +104,8 @@
         width: 100%;
         height: 100%;
         touch-action: none;
+        user-select: none;
+        -webkit-touch-callout: none;
       }
 
       body:not(.ready) > :not(.unsupported-message) {
@@ -327,6 +330,72 @@
         color: var(--color);
         font: 11px Orbitron;
         text-transform: uppercase;
+      }
+
+      /* What is in a post */
+
+      .preview {
+        position: fixed;
+        top: 65px;
+        left: 20px;
+        width: 290px;
+        max-height: calc(100% - 85px);
+        overflow-y: auto;
+        border: 1px solid var(--color);
+        background: rgb(5 7 14 / 0.94);
+        box-shadow: 0 0 40px color-mix(in srgb, var(--color) 40%, transparent);
+        font-size: 14px;
+        opacity: 0;
+        visibility: hidden;
+        transform: translateX(-16px);
+        transition:
+          opacity 0.15s,
+          transform 0.15s,
+          visibility 0.15s;
+      }
+
+      .preview.visible {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+      }
+
+      .preview-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 4px 4px 14px;
+        color: var(--color);
+        font: 11px Orbitron;
+      }
+
+      .preview-close {
+        width: 32px;
+        height: 32px;
+      }
+
+      .preview canvas {
+        width: auto;
+        max-width: calc(100% - 28px);
+        height: auto;
+        max-height: min(310px, 40vh);
+        margin: 0 auto;
+        border-radius: 6px;
+      }
+
+      .preview.message canvas {
+        border-radius: 32px;
+      }
+
+      .preview-text {
+        padding: 12px 14px;
+      }
+
+      .preview li {
+        padding: 8px 14px;
+        border-top: 1px solid rgb(255 255 255 / 0.12);
+        color: var(--grey-lighten);
+        font-size: 12px;
       }
 
       /* Volume and full screen */
@@ -782,6 +851,11 @@
           bottom: 8px;
         }
 
+        .preview {
+          top: 54px;
+          left: 10px;
+          width: 220px;
+        }
       }
     </style>
   </head>
@@ -834,13 +908,23 @@
       <div>
         <div class="keyboard">
           <div class="keys"><span>▲</span><span>◀</span><span>▼</span><span>▶</span></div>
-          <p>Go forward to start</p>
+          <p>Go forward to start. Click a post to open it, the algorithm won't wait.</p>
         </div>
-        <p class="touch">Tap to go forward, swipe to turn</p>
+        <p class="touch">Tap to go forward, swipe to turn, hold a post to open it</p>
       </div>
     </div>
 
     <ul class="notifications"></ul>
+
+    <aside class="preview" aria-live="polite">
+      <div class="preview-top">
+        <span class="preview-author"></span>
+        <button class="preview-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <canvas></canvas>
+      <p class="preview-text"></p>
+      <ul></ul>
+    </aside>
 
     <dialog class="ad" aria-label="Advertisement">
       <div class="ad-offer" data-view="offer">
@@ -904,6 +988,10 @@
           <div>
             <dt>Time you won't get back</dt>
             <dd class="end-time"></dd>
+          </div>
+          <div>
+            <dt>Posts you had to open</dt>
+            <dd class="end-opened"></dd>
           </div>
           <div>
             <dt>Earnings</dt>

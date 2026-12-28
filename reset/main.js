@@ -2,9 +2,11 @@ import { createAd } from './ad.js'
 import { createCharacter } from './character.js'
 import { createHud } from './hud.js'
 import { CENTER, createLanes, getRow, getZ, HALF_WIDTH } from './lanes.js'
-import { loadLevel, NETWORKS } from './level.js'
-import { normalize } from './math.js'
-import { createScene, TRAILS } from './scene.js'
+import { loadLevel } from './level.js'
+import { cross, dot, normalize, subtract } from './math.js'
+import { POSTS } from './posts.js'
+import { createPreview } from './preview.js'
+import { createScene, FOV, TRAILS } from './scene.js'
 import { createSound } from './sound.js'
 import { easeOut, Tween } from './tween.js'
 import { createWall } from './wall.js'
@@ -20,6 +22,7 @@ const KEYS = {
   KeyS: [0, 1],
 }
 const SWIPE = 24 // pixels
+const HOLD = 350 // milliseconds, to open a post on a touch screen
 
 const GROUND = 1 // how high everything is
 const MOVE_DURATION = 0.15
@@ -28,6 +31,7 @@ const TRAIL_DURATION = 0.35
 const AGENT_SIZE = 0.2 // from its middle
 const GONE = 9 // from the middle, where nothing is left of an agent that has fallen
 const LIKE_SIZE = 0.5
+const CLICK_MARGIN = 0.12 // around a post
 const AD_EVERY = 3 // falls
 const AD_PENALTY = 30 // minutes
 const NOTIFY_EVERY = 20 // rows
@@ -53,7 +57,7 @@ const bars = [...volume.querySelectorAll('span')]
 const slider = volume.querySelector('input')
 slider.value = localStorage.getItem('reset-volume') ?? slider.value
 
-function createGame({ level, character, lanes, scene, sound, hud }) {
+function createGame({ level, character, lanes, scene, sound, hud, preview }) {
   const agent = { x: new Tween(0), z: new Tween(0), angle: new Tween(0) }
   const appeared = { green: new Tween(0), black: new Tween(0), solid: new Tween(0) }
   const look = { x: new Tween(0), y: new Tween(0) }
@@ -61,6 +65,8 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
   const trails = Array.from({ length: TRAILS }, () => ({ alpha: new Tween(0) }))
   const wall = createWall()
   const camera = [0, 0] // the point that it follows
+  let eye = [0, 1, 0]
+  let target = [0, 0, 0]
   let nextTrail = 0
   let row = 0 // where the agent is, or goes
   let refuge // the last platform it was on
@@ -75,6 +81,7 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
   let falls = 0 // since the last ad
   let score = 0
   let likes = 0
+  let opened = 0 // posts
   let best = Number(localStorage.getItem('reset-best')) || 0
   let isBest = false
   let cause = '' // of the last fall
@@ -117,7 +124,7 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
   function end() {
     state = 'over'
     sinceOver = 0
-    hud.openEnd({ cause, score, isBest, likes, elapsed })
+    hud.openEnd({ cause, score, isBest, likes, opened, elapsed })
   }
 
   function restart() {
@@ -130,6 +137,7 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
     elapsed = 0
     score = 0
     likes = 0
+    opened = 0
     isBest = false
     state = 'ready'
     hud.setTitle(true)
@@ -144,7 +152,10 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
   }
 
   function fall(reason) {
-    cause = reason
+    // Whatever happened, it was because of what they were looking at
+    const seen = preview.getName()
+    cause = seen ? `Distracted by ${seen}` : reason
+    preview.close()
     state = 'fallen'
     falls++
     sound.play('post')
@@ -179,7 +190,7 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
           post.x + max[0] > x - AGENT_SIZE &&
           post.z + min[2] < z + AGENT_SIZE &&
           post.z + max[2] > z - AGENT_SIZE
-        if (isTouched) return fall(`Distracted by ${NETWORKS[post.type]}`)
+        if (isTouched) return fall(`Distracted by ${POSTS[post.type].name}`)
       }
       const like = lane.likes.find((at) => Math.hypot(at.x - x, at.z - z) < LIKE_SIZE)
       if (!like) continue
@@ -189,7 +200,43 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
     }
   }
 
+  // The post under a point of the screen
+  function findPost(clientX, clientY) {
+    if (state === 'ad') return
+    const { clientWidth: width, clientHeight: height } = canvas
+    const forward = normalize(subtract(target, eye))
+    const right = normalize(cross(forward, [0, 1, 0]))
+    const up = cross(right, forward)
+    const size = Math.tan(FOV / 2)
+    const x = ((clientX / width) * 2 - 1) * size * (width / height)
+    const y = (1 - (clientY / height) * 2) * size
+    const ray = forward.map((v, i) => v + right[i] * x + up[i] * y)
+    for (const lane of lanes.getAll()) {
+      for (const post of lane.posts) {
+        const { min, max } = level.posts[post.type].box
+        const far = (GROUND + max[1] - eye[1]) / ray[1]
+        const [atX, atZ] = [eye[0] + ray[0] * far - post.x, eye[2] + ray[2] * far - post.z]
+        const isInside =
+          far > 0 &&
+          atX > min[0] - CLICK_MARGIN &&
+          atX < max[0] + CLICK_MARGIN &&
+          atZ > min[2] - CLICK_MARGIN &&
+          atZ < max[2] + CLICK_MARGIN
+        if (isInside && Math.abs(post.x + atX - CENTER) < HALF_WIDTH && post.z < algorithm) return post
+      }
+    }
+  }
+
+  function open(clientX, clientY) {
+    const post = findPost(clientX, clientY)
+    if (!post) return preview.close()
+    preview.open(post)
+    sound.play('click')
+    if (state === 'playing') opened++
+  }
+
   function move([stepX, stepZ]) {
+    preview.close()
     if (state === 'over' && sinceOver > AGAIN_DELAY) return restart()
     if (state !== 'ready' && state !== 'playing') return
     if (untilStop > 0) {
@@ -238,6 +285,8 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
   return {
     move,
     restart,
+    open,
+    findPost,
 
     look(x, y) {
       look.x.to(x * LOOK.x, 2, quintOut)
@@ -301,9 +350,9 @@ function createGame({ level, character, lanes, scene, sound, hud }) {
       camera[0] += (x - camera[0]) * follow
       camera[1] += (agent.z.value - camera[1]) * follow
       const distance = VIEW.distance * Math.max(LEAST_ASPECT / (canvas.clientWidth / canvas.clientHeight), 1)
-      const target = [camera[0] + LOOK_AT[0], GROUND + LOOK_AT[1], camera[1] + LOOK_AT[2]]
+      target = [camera[0] + LOOK_AT[0], GROUND + LOOK_AT[1], camera[1] + LOOK_AT[2]]
       const wiggle = Math.sin(shake.value * SHAKE.wiggles * Math.PI) * (1 - shake.value) * SHAKE.distance
-      const eye = [
+      eye = [
         target[0] + VIEW.angle[0] * distance + look.x.value + wiggle,
         target[1] + VIEW.angle[1] * distance + look.y.value,
         target[2] + VIEW.angle[2] * distance,
@@ -349,7 +398,9 @@ function listen(game, sound) {
 
   // On a touch screen a swipe moves the agent, and a tap moves it forward
   let from
-  canvas.addEventListener('pointerdown', ({ pointerType, clientX, clientY }) => {
+  let since
+  canvas.addEventListener('pointerdown', ({ pointerType, clientX, clientY, timeStamp }) => {
+    since = timeStamp
     from = pointerType === 'mouse' ? undefined : [clientX, clientY]
   })
   const swipe = ({ clientX, clientY }) => {
@@ -362,14 +413,24 @@ function listen(game, sound) {
   }
   canvas.addEventListener('pointermove', swipe)
   canvas.addEventListener('pointerup', (event) => {
-    if (from && !swipe(event)) game.move([0, -1])
+    if (from && !swipe(event)) {
+      const at = [event.clientX, event.clientY]
+      if (event.timeStamp - since > HOLD && game.findPost(...at)) game.open(...at)
+      else game.move([0, -1])
+    }
     from = undefined
   })
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault())
   canvas.addEventListener('pointercancel', () => (from = undefined))
 
   window.addEventListener('pointermove', ({ pointerType, clientX, clientY }) => {
     if (pointerType !== 'mouse') return
+    canvas.style.cursor = game.findPost(clientX, clientY) ? 'pointer' : ''
     game.look((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2)
+  })
+
+  canvas.addEventListener('click', ({ pointerType, clientX, clientY }) => {
+    if (pointerType === 'mouse') game.open(clientX, clientY)
   })
 
   document.querySelector('.again').addEventListener('click', game.restart)
@@ -400,7 +461,15 @@ async function init() {
   const scene = await createScene(canvas, level, character)
   const sound = createSound(slider.valueAsNumber)
   updateVolume(sound)
-  const game = createGame({ level, character, lanes: createLanes(), scene, sound, hud: createHud() })
+  const game = createGame({
+    level,
+    character,
+    lanes: createLanes(),
+    scene,
+    sound,
+    hud: createHud(),
+    preview: createPreview(),
+  })
   listen(game, sound)
 
   let last

@@ -1,6 +1,7 @@
 // The world: endless rows of platforms and feeds, made while the agent goes forward.
 
-import { NETWORKS, SLAT } from './level.js'
+import { SLAT } from './level.js'
+import { POSTS, VARIANTS } from './posts.js'
 
 export const CENTER = -0.5
 export const HALF_WIDTH = 6.5 // of a row, between the machines
@@ -9,8 +10,15 @@ const BEHIND = 11
 const SAFE_ROWS = 3 // at the start
 const HARDEST = 120 // the row from which it doesn't get harder
 
-const POST_LIMIT = 7.7 // from the middle, where all of a post is hidden in a machine
-const REELS = { chance: 0.06, moreChance: 0.14, speed: 5.5, gap: 6, moreGap: 5 } // a few feeds are much faster
+const POST_LIMIT = 7.9 // from the middle, where all of a post is hidden in a machine
+const KINDS = POSTS.map(({ format, size }, type) => ({ format, type, half: size[0] / 2 }))
+// Most feeds mix everything. The others have a habit, more and more often. Gaps are between two posts.
+const FEEDS = {
+  mixed: { formats: ['post', 'video', 'live', 'group', 'message', 'clip'] },
+  clips: { formats: ['clip'], chance: 0.07, moreChance: 0.13, speed: 5.5, gaps: [5.2, 10] }, // short videos, much faster
+  messages: { formats: ['message'], chance: 0.12, moreChance: 0.05, gaps: [2.8, 5], burst: [2, 4], inBurst: 0.2 },
+  groups: { formats: ['group'], chance: 0.08, moreChance: 0.04, gaps: [2.6, 4.5] },
+}
 const POPUP_CHANCE = 0.13
 const LIKE_CHANCE = 0.28
 
@@ -25,28 +33,50 @@ export function createLanes() {
   let left // rows before the next change between platforms and feeds
   let isFeed
 
+  const pickKind = ({ kinds }) => kinds[Math.floor(Math.random() * kinds.length)]
+
   function addPost(lane, x) {
-    lane.posts.push({ type: Math.floor(Math.random() * NETWORKS.length), x, z: lane.z })
-    lane.gap = random(lane.gaps[0], lane.gaps[1])
+    const { type, half } = lane.next
+    lane.posts.push({ type, variant: Math.floor(Math.random() * VARIANTS), x, z: lane.z })
+    lane.next = pickKind(lane)
+    lane.burst--
+    const isInBurst = lane.burst > 0
+    if (lane.burst <= 0 && lane.feed.burst) lane.burst = Math.floor(random(...lane.feed.burst))
+    lane.gap = half + lane.next.half + (isInBurst ? lane.feed.inBurst : random(...lane.gaps))
+  }
+
+  function pickFeed(difficulty) {
+    let left = Math.random()
+    for (const feed of Object.values(FEEDS)) {
+      left -= feed.chance === undefined ? 0 : feed.chance + feed.moreChance * difficulty
+      if (left < 0) return feed
+    }
+    return FEEDS.mixed
   }
 
   function createFeed(z, difficulty) {
-    const isReels = Math.random() < REELS.chance + REELS.moreChance * difficulty
-    const speed = isReels ? REELS.speed : random(0.9, 1.9) + random(0, 2.2) * difficulty
-    const least = 3 - 0.7 * difficulty
+    const feed = pickFeed(difficulty)
+    const speed = feed.speed ?? random(0.9, 1.9) + random(0, 2.2) * difficulty
+    const least = 2.1 - 0.6 * difficulty
     const lane = {
       z,
+      feed,
+      kinds: KINDS.filter(({ format }) => feed.formats.includes(format)),
       velocity: speed * (Math.random() > 0.5 ? 1 : -1), // per second
-      gaps: isReels ? [REELS.gap, REELS.gap + REELS.moreGap] : [least, least + 3.5 - 1.2 * difficulty],
+      gaps: feed.gaps ?? [least, least + 3.4 - 1.2 * difficulty],
       gap: 0, // before the next post
+      burst: 0, // posts left in it
       offset: 0,
       posts: [],
       popups: [],
       likes: [],
     }
+    lane.next = pickKind(lane)
     // Posts are already on their way
     const direction = Math.sign(lane.velocity)
-    for (let at = POST_LIMIT - random(0, 3); at > -POST_LIMIT; at -= lane.gap) addPost(lane, CENTER + at * direction)
+    let at = POST_LIMIT - random(0, 3)
+    for (; at > -POST_LIMIT; at -= lane.gap) addPost(lane, CENTER + at * direction)
+    lane.gap = -POST_LIMIT - at
     return lane
   }
 

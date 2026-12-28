@@ -1,13 +1,12 @@
-// The parts that the world is made of: treadmills and posts from files, and simpler shapes made here.
+// The parts that the world is made of: treadmills from files, posts, and simpler shapes made here.
 
 import { transform } from './math.js'
-import { load, loadGlb, loadObj } from './models.js'
-
-export const NETWORKS = ['Instagram', 'YouTube', 'Twitter', 'WhatsApp', 'Facebook', 'Snapchat']
+import { loadGlb, loadObj } from './models.js'
+import { createPost, POSTS } from './posts.js'
 
 // Keep in sync with scene.wgsl
 export const MATERIAL = { metal: 0, green: 1, post: 2, body: 3, white: 4, like: 5 }
-export const LINE = { grid: 0, edge: 1, white: 2, like: 3, agent: 4 }
+export const LINE = { grid: 0, edge: 1, white: 2, like: 3, agent: 4, any: 8 }
 
 export const SLAT = 0.5 // between two slats of a belt
 
@@ -35,19 +34,15 @@ function createMesh(nodes) {
   return { vertices, indices }
 }
 
-function createPostMesh({ positions, normals, uvs }) {
-  const vertices = []
-  const count = positions.length / 3
-  for (let i = 0; i < count; i++) {
-    vertices.push(...positions.slice(i * 3, i * 3 + 3), ...normals.slice(i * 3, i * 3 + 3))
-    vertices.push(uvs[i * 2], uvs[i * 2 + 1], MATERIAL.post)
-  }
-  return { vertices, indices: Array.from({ length: count }, (_, i) => i) }
-}
-
 // Two points per line, with its colour
 function createLines(objects, getColor) {
   return objects.flatMap(({ name, lines }) => lines.flatMap((point) => [...point, getColor(name)]))
+}
+
+// Any colour, for a line of a post: 5 bits for red and blue, 6 for green, after the colours above
+function getColorLine(color) {
+  const [red, green, blue] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16))
+  return LINE.any + ((red >> 3) << 11) + ((green >> 2) << 5) + (blue >> 3)
 }
 
 const toLines = (pairs, color) => pairs.flatMap(([a, b]) => [...a, color, ...b, color])
@@ -193,44 +188,17 @@ function createLike() {
   }
 }
 
-function getBounds(positions) {
-  const min = [Infinity, Infinity, Infinity]
-  const max = [-Infinity, -Infinity, -Infinity]
-  positions.forEach((v, i) => {
-    min[i % 3] = Math.min(min[i % 3], v)
-    max[i % 3] = Math.max(max[i % 3], v)
-  })
-  return { min, max }
-}
-
-async function loadPost(name) {
-  const [objects, image] = await Promise.all([
-    loadObj(`posts/${name}.obj`),
-    load(`posts/${name}.png`)
-      .then((response) => response.blob())
-      .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none' })),
-  ])
-  const find = (part) => objects.find((object) => object.name.startsWith(part))
-  return {
-    image,
-    mesh: createPostMesh(find('model_solid')),
-    lines: createLines([find('model_wireframe')], () => LINE.white),
-    box: getBounds(find('model_hitbox').positions),
-  }
-}
-
 export async function loadLevel() {
-  const [treadmill, treadmillLines, character, ...posts] = await Promise.all([
+  const [treadmill, treadmillLines, character] = await Promise.all([
     loadGlb('models/treadmill.glb'),
     loadObj('models/treadmill-lines.obj'),
     loadGlb('models/character.glb'),
-    ...NETWORKS.map((name) => loadPost(name.toLowerCase())),
   ])
   const getColor = (name) => (name.includes('green') ? LINE.grid : LINE.edge)
   const drawn = treadmill.nodes.filter(({ name, geometry }) => geometry && MATERIALS[name])
   return {
     character,
-    posts,
+    posts: POSTS.map((post) => createPost(post, { material: MATERIAL.post, line: getColorLine })),
     treadmill: {
       mesh: createMesh(drawn),
       lines: createLines(
