@@ -13,8 +13,8 @@ const WHITE = [0.86, 0.86, 0.84]
 const STEEL = [0.7, 0.71, 0.74]
 const FOIL = [0.95, 0.62, 0.22]
 const BLACK = [0.03, 0.03, 0.035]
-const BLUE = [0.25, 0.6, 1.3]
-const AMBER = [1.4, 0.75, 0.22]
+const BLUE = [0.16, 0.74, 1.05]
+const AMBER = [1.5, 0.7, 0.18]
 const DARK = [0.05, 0.035, 0.025]
 
 const range = (count) => Array.from({ length: count }, (_, i) => i)
@@ -31,6 +31,21 @@ function drawArrow(stage, a, b, radius, color, options) {
   const neck = mixPoints(a, b, 0.6)
   stage.tube(a, neck, radius, color, options)
   stage.tube(neck, b, radius * 2.6, color, { ...options, name: 'cone' })
+}
+
+// The rays of a star on a photo
+function drawFlare({ stage, right, up }, center, size, color, strength) {
+  const ray = (direction, length) => {
+    // Thinner and thinner
+    for (const part of [0.3, 0.45, 0.6, 0.75, 0.9, 1]) {
+      const end = scale(direction, length * part)
+      const radius = size * 0.045 * (1.15 - part)
+      stage.light(add(center, scale(end, -1)), radius, color, strength, add(center, end))
+    }
+  }
+  ray(right, size)
+  ray(up, size)
+  for (const side of [-1, 1]) ray(normalize(add(right, scale(up, side))), size * 0.45)
 }
 
 // Hydrogen: the electron of an atom flips, and the wave makes the one of the other atom flip too
@@ -187,6 +202,7 @@ const pulsars = {
     const sun = up(ground, z * s.rise(0))
     stage.sphere(sun, 2.4 * s.rise(0), WHITE, { kind: SUN })
     stage.light(sun, 11 * s.rise(0), AMBER, 0.8)
+    drawFlare(s, sun, 14 * s.rise(0), AMBER, 0.7)
 
     const stars = PULSARS.map((pulsar, i) => {
       const reach = pulsar.length * s.scale * s.rise(0.25 + i * 0.07)
@@ -240,6 +256,7 @@ const pulsars = {
     const swirl = s.rise(1.3)
     if (swirl < 0.02) return
     stage.light(center, 9 * swirl, AMBER, 1)
+    drawFlare(s, center, 16 * swirl, AMBER, 0.6)
     for (const i of range(520)) {
       const away = random(i, 3) ** 0.8
       const arm = (i % 4) / 4
@@ -255,7 +272,10 @@ const pulsars = {
         0.75,
       )
     }
-    stage.label('Center of the galaxy', add(center, [0, 0, 15]), { alpha: s.rise(1.8) })
+    stage.label('Center of the galaxy', add(center, [0, 0, s.isNarrow ? -9 : 15]), {
+      alpha: s.rise(1.8),
+      below: s.isNarrow,
+    })
   },
 }
 
@@ -537,6 +557,7 @@ const planets = {
       axes: frameAlong([0.1, 0, 1], s.time * 0.1),
     })
     stage.light(sun, 17 * sunGrow, AMBER, 0.75)
+    drawFlare(s, sun, 25 * sunGrow, AMBER, 0.45)
     stage.label('Sun', add(sun, [0, 0, 7.6]), { alpha: s.rise(0.6) })
 
     const places = PLANETS.map(({ x, y }, i) => up(s.place([x, y]), z * s.rise(0.12 + i * 0.09)))

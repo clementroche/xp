@@ -2,7 +2,7 @@
 
 import { SCENES } from './scenes.js'
 import { Tween } from './tween.js'
-import { add, clamp, normalize, subtract } from './vector.js'
+import { add, clamp } from './vector.js'
 
 const LEAVE = 0.45 // seconds
 const RISE = 1
@@ -59,7 +59,7 @@ export class Show {
     this.movedAt = this.clock
   }
 
-  update(delta, { eye, target, project, size }) {
+  update(delta, { right, up, toEye, project, size }) {
     this.clock += delta
     this.presence.update(delta)
     if (this.isOpen && this.presence.value === 0) this.enter()
@@ -75,7 +75,9 @@ export class Show {
       time: Math.max(time, 0),
       memory: this.memory,
       isNarrow: size[0] < 700,
-      toEye: normalize(subtract(eye, target)),
+      right, // of the screen
+      up,
+      toEye,
       pointer: pointer && pointer.map((v, i) => v / size[i]),
       rise: (delay) => settle(clamp((time - delay) / RISE, 0, 1)) * presence.value,
       // Which of these points is under the pointer. Without one, each has its turn.

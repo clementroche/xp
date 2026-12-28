@@ -1,3 +1,4 @@
+import { Backdrop } from './backdrop.js'
 import { Brush } from './brush.js'
 import { Chips } from './chips.js'
 import { readDrawing, strokeEnd, strokeSegments, wholeStroke } from './drawing.js'
@@ -7,7 +8,7 @@ import { Show } from './show.js'
 import { Scratch } from './sound.js'
 import { Stage } from './stage.js'
 import { Tween } from './tween.js'
-import { add, clamp, dot, scale, subtract } from './vector.js'
+import { add, clamp, dot, normalize, scale, subtract } from './vector.js'
 
 const radians = (degrees) => (degrees * Math.PI) / 180
 
@@ -52,6 +53,7 @@ const BAR = 70 // px kept for the buttons under the text of a scene
 const MARGIN = 20 // px above a scene, and under the buttons when they are there
 const MAX_SCENE_PITCH = radians(84)
 const DIM = 0.9 // seconds
+const SKY_SLIDE = 0.7 // heights of the screen, per radian
 
 const LAMP = { height: 520, reach: 70 } // reach is how far the pointer moves it
 const STORAGE = 'pioneer'
@@ -86,6 +88,7 @@ let chipsDue = 0
 let scratch
 let engraver
 let show
+let backdrop
 const dim = new Tween(0)
 let pressed // where a click on a part may be starting
 let hovered = -1 // the part under the pointer
@@ -197,6 +200,7 @@ function openPart(index) {
   introduced = true
   if (side) turnOver()
   pressed = undefined
+  backdrop.show(index, !dim.value)
   show.open(index)
   dim.to(1, DIM)
   onShow()
@@ -242,7 +246,9 @@ function closeScene() {
 
 function onShow() {
   document.body.classList.toggle('showing', show.isOpen)
-  caption.textContent = show.isOpen ? SCENES[show.index].text : ''
+  const [title, text] = caption.children
+  title.textContent = show.isOpen ? SCENES[show.index].title : ''
+  text.textContent = show.isOpen ? SCENES[show.index].text : ''
   canvas.style.cursor = ''
   canvas.classList.remove('engraving')
   updateParts()
@@ -660,12 +666,12 @@ function createEngraver(device, code, drawing) {
   }
 }
 
-function createScene(device, context, code, { grooves, fresh }, stage) {
+function createScene(device, context, code, { grooves, fresh }, stage, backdrop) {
   const format = navigator.gpu.getPreferredCanvasFormat()
   context.configure({ device, format, alphaMode: 'opaque' })
   const module = device.createShaderModule({ code })
   const uniforms = device.createBuffer({
-    size: 128,
+    size: 144,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const chipBuffer = device.createBuffer({
@@ -703,6 +709,12 @@ function createScene(device, context, code, { grooves, fresh }, stage) {
     primitive: { topology: 'triangle-strip' },
   })
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const mirrored = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    addressModeU: 'mirror-repeat',
+    addressModeV: 'mirror-repeat',
+  })
   const createBindGroup = () =>
     device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -714,10 +726,12 @@ function createScene(device, context, code, { grooves, fresh }, stage) {
         { binding: 4, resource: stage.image.createView() },
         { binding: 5, resource: stage.mirror.createView() },
         { binding: 6, resource: stage.shadow.createView() },
+        { binding: 7, resource: backdrop.texture.createView() },
+        { binding: 8, resource: mirrored },
       ],
     })
   let bindGroup
-  let image // of the bind group
+  let [image, sky] = [] // of the bind group
   const chipBindGroup = device.createBindGroup({
     layout: chipPipeline.getBindGroupLayout(0),
     entries: [{ binding: 0, resource: { buffer: uniforms } }],
@@ -725,8 +739,9 @@ function createScene(device, context, code, { grooves, fresh }, stage) {
 
   return (encoder, data) => {
     device.queue.writeBuffer(uniforms, 0, data)
-    if (image !== stage.image) {
+    if (image !== stage.image || sky !== backdrop.texture) {
       image = stage.image
+      sky = backdrop.texture
       bindGroup = createBindGroup()
     }
     const pass = encoder.beginRenderPass({
@@ -758,6 +773,15 @@ const getLight = () => [
   LAMP.height,
 ]
 
+// The sky is far: it slides when the camera turns, less than a real one would
+function getSkyShift() {
+  const { yaw, pitch } = SCENES[Math.max(show.shown, 0)].view
+  return [
+    (radians(yaw) - view.yaw.value) * SKY_SLIDE,
+    clamp((view.pitch.value - radians(pitch)) * SKY_SLIDE, -0.3, 0.3),
+  ]
+}
+
 function getUniforms() {
   const { eye, right, up, forward, pixel } = getCamera()
   const angle = flip.value % (2 * Math.PI)
@@ -771,6 +795,7 @@ function getUniforms() {
     ...[...HALF, CORNER],
     ...[HOLES.x, HOLES.top, HOLES.radius, HOLES.bottom],
     ...[canvas.width, canvas.height, HOLES.slotRadius, HOLES.slotHalf],
+    ...[...getSkyShift(), backdrop.blend.value, 0],
   ])
 }
 
@@ -784,12 +809,13 @@ async function start() {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
   const context = canvas.getContext('webgpu')
   if (!adapter || !context) throw new Error('WebGPU is not available')
-  const [device, svg, engravingCode, sceneCode, vizCode] = await Promise.all([
+  const [device, svg, engravingCode, sceneCode, vizCode, backdropCode] = await Promise.all([
     adapter.requestDevice(),
     loadText('./plaque.svg'),
     loadText('./engraving.wgsl'),
     loadText('./scene.wgsl'),
     loadText('./viz.wgsl'),
+    loadText('./backdrop.wgsl'),
   ])
   const drawing = readDrawing(svg)
   const place = ([ax, ay, ar, bx, by, br]) => [
@@ -815,7 +841,8 @@ async function start() {
   createParts()
   engraver.redraw(0)
   engraver.redraw(1)
-  const drawScene = createScene(device, context, sceneCode, engraver, stage)
+  backdrop = new Backdrop(device, backdropCode)
+  const drawScene = createScene(device, context, sceneCode, engraver, stage, backdrop)
 
   const onResize = () => {
     resize(device.limits.maxTextureDimension2D)
@@ -829,10 +856,11 @@ async function start() {
   let drawn = ''
   let shown = 0
   function updateShow(delta) {
-    const { eye } = getCamera()
+    const { right, up, forward } = getCamera()
     show.update(delta, {
-      eye,
-      target: [view.x.value, view.y.value, SURFACE + view.z.value],
+      right: normalize(right),
+      up: normalize(up),
+      toEye: scale(forward, -1),
       project: toScreen,
       size: [canvas.clientWidth, canvas.clientHeight],
     })
@@ -846,6 +874,7 @@ async function start() {
     for (const tween of Object.values(view)) tween.update(delta)
     flip.update(delta)
     dim.update(delta)
+    backdrop.blend.update(delta)
     const amount = 1 - Math.exp(-delta * 4)
     lamp.x += (lamp.goalX - lamp.x) * amount
     lamp.y += (lamp.goalY - lamp.y) * amount

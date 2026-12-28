@@ -17,6 +17,8 @@ struct Scene {
   bottom: f32, // y of the other two, which are slots
   size: vec2f, // of the screen
   slot: vec2f, // radius, then half of the length of its sides
+  shift: vec2f, // of the painted sky, in heights of the screen
+  blend: f32, // from its first layer to the second
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -26,10 +28,14 @@ struct Scene {
 @group(0) @binding(4) var stage: texture_2d<f32>; // what is above the plaque, see viz.wgsl
 @group(0) @binding(5) var mirrored: texture_2d<f32>; // the same upside down
 @group(0) @binding(6) var shadows: texture_2d<f32>; // of it, on the plaque, and from how high
+@group(0) @binding(7) var skies: texture_2d_array<f32>; // see backdrop.wgsl
+@group(0) @binding(8) var tiled: sampler;
 
 const GOLD = vec3f(1.0, 0.6, 0.19);
 const ALUMINIUM = vec3f(0.95, 0.94, 0.92);
 const INK = vec3f(0.012, 0.009, 0.007);
+const NIGHT = vec3f(0.075, 0.055, 0.045); // what the metal sees of the painted sky
+const SKY = vec2f(2.8, 1.6); // size of the paintings, in heights of the screen
 const CLOTH = vec3f(0.46, 0.0, 0.004);
 const BEVEL = 0.32; // mm
 const LAMP = vec2f(120, 60); // half of its size
@@ -89,7 +95,8 @@ fn toPlaque(p: vec3f) -> vec3f {
 // slide along the metal.
 fn studio(p: vec3f, r: vec3f, blur: f32) -> vec3f {
   let horizon = smoothstep(-0.12, 0.12, r.z);
-  let cloth = CLOTH * (0.1 + 0.2 * saturate(-r.z)) + 0.035 + 0.05 * saturate(1 + r.z);
+  let red = CLOTH * (0.1 + 0.2 * saturate(-r.z)) + 0.035 + 0.05 * saturate(1 + r.z);
+  let cloth = mix(red, NIGHT, scene.dim);
   if (r.z < 0.02) {
     return mix(cloth, vec3f(0.13), horizon);
   }
@@ -99,7 +106,8 @@ fn studio(p: vec3f, r: vec3f, blur: f32) -> vec3f {
   let lamp = exp(-dot(toLamp, toLamp) / (blur * blur));
   let fill = exp(-dot(toFill, toFill) / (blur * blur));
   let room = 0.13 + 0.12 * r.y * r.y + 0.12 * scene.dim;
-  let light = room + lamp * vec3f(1.12, 1.04, 0.92) + fill * vec3f(0.12, 0.11, 0.12);
+  let light = room * mix(vec3f(1), vec3f(1.12, 1.0, 0.92), scene.dim)
+    + lamp * vec3f(1.12, 1.04, 0.92) + fill * vec3f(0.12, 0.11, 0.12);
   return mix(cloth, light, horizon);
 }
 
@@ -265,7 +273,18 @@ fn shadeCloth(p: vec3f, footprint: f32) -> vec3f {
   let local = toPlaque(p);
   let near = exp(-max(outline(local.xy), 0.0) / 5) * exp(-max(abs(local.z) - 4, 0.0) / 12);
   let light = lamp * shadow(p) * (1 - 0.35 * near) * 1.15 + 0.05 * (1 - 0.8 * near);
-  return CLOTH * light * (1 + weave * 0.38 + folds * 0.16) * (1 - 0.72 * scene.dim);
+  return CLOTH * light * (1 + weave * 0.38 + folds * 0.16);
+}
+
+// A painted canvas behind the scenes
+fn sky(position: vec2f) -> vec3f {
+  let p = (position - scene.size / 2) / scene.size.y + scene.shift;
+  let uv = p / SKY + 0.5;
+  return 2 * mix(
+    textureSampleLevel(skies, tiled, uv, 0, 0).rgb,
+    textureSampleLevel(skies, tiled, uv, 1, 0).rgb,
+    scene.blend,
+  );
 }
 
 struct Sample {
@@ -293,7 +312,11 @@ fn trace(position: vec2f) -> Sample {
   let o = toPlaque(scene.eye);
   let d = turn(ray, -scene.angle);
   let across = o - d * o.z / select(d.z, 1e-4, abs(d.z) < 1e-4);
-  return Sample(shadeCloth(world, footprint), outline(across.xy) / footprint);
+  let gap = outline(across.xy) / footprint;
+  if (scene.dim == 1) {
+    return Sample(sky(position), gap);
+  }
+  return Sample(mix(shadeCloth(world, footprint), sky(position), scene.dim), gap);
 }
 
 @vertex
@@ -321,7 +344,7 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     color = color * (1 - above.a) + above.rgb * 2;
   }
   color = color * (1 + color * 0.08) / (1 + color * 0.42);
-  let grain = (hash(position.xy) - 0.5) / 160;
+  let grain = (hash(position.xy) - 0.5) * mix(0.006, 0.035, scene.dim); // like film above the plaque
   return vec4f(pow(max(color, vec3f(0)), vec3f(1 / 2.2)) + grain, 1);
 }
 

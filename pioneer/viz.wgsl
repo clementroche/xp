@@ -95,13 +95,13 @@ fn studio(p: vec3f, r: vec3f, blur: f32) -> vec3f {
   let room = mix(0.1, 0.42, smoothstep(0.0, 1.0, r.z));
   let gold = GOLD * mix(0.42, 0.15, saturate(-r.z));
   return mix(gold, vec3f(room), smoothstep(-0.15, 0.1, r.z))
-    + lamp * vec3f(1.9, 1.78, 1.6) + fill * vec3f(0.4, 0.45, 0.55);
+    + lamp * vec3f(2.0, 1.72, 1.35) + fill * vec3f(0.2, 0.5, 0.6);
 }
 
 fn diffuse(n: vec3f, toLamp: vec3f) -> vec3f {
   let lamp = pow(saturate(dot(n, toLamp) * 0.8 + 0.2), 1.4);
-  let sky = mix(GOLD * 0.22, vec3f(0.13, 0.145, 0.17), n.z * 0.5 + 0.5);
-  return lamp * vec3f(1.2, 1.12, 1.0) + sky;
+  let sky = mix(GOLD * 0.2, vec3f(0.07, 0.15, 0.18), n.z * 0.5 + 0.5);
+  return lamp * vec3f(1.3, 1.12, 0.9) + sky;
 }
 
 struct Vertex {
@@ -272,8 +272,13 @@ fn shade(in: SolidVaryings) -> vec4f {
   let matte = color * diffuse(n, toLamp) + mirror * fresnel * gloss;
   var lit = mix(matte, mix(color, vec3f(1), rim) * mirror, metal);
   if (in.kind >= PLANET) {
-    // A thin air
-    lit += vec3f(0.25, 0.4, 0.7) * pow(1 - facing, 3.0) * select(0.12, 0.7, in.kind == PLANET + 2);
+    // Airbrushed: deep colors, a soft night and a thin air on the side of the Sun
+    let grey = dot(color, vec3f(0.3, 0.5, 0.2));
+    let deep = max(mix(vec3f(grey), color, 1.3), vec3f(0));
+    let day = smoothstep(-0.25, 0.95, dot(n, SUNLIGHT));
+    let air = select(vec3f(1.0, 0.55, 0.25) * 0.5, vec3f(0.2, 0.6, 0.9), in.kind == PLANET + 2);
+    lit = deep * (day * vec3f(1.75, 1.55, 1.3) + vec3f(0.03, 0.06, 0.075)) + mirror * fresnel * gloss;
+    lit += air * pow(1 - facing, 2.6) * (0.12 + day);
   }
   return encode(lit + in.color * in.look.w, 1);
 }

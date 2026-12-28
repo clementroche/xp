@@ -4,6 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>pioneer</title>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600&family=EB+Garamond:wght@500&display=swap"
+    />
     <style>
       html,
       body {
@@ -15,6 +20,31 @@
         font:
           16px/1.4 system-ui,
           sans-serif;
+      }
+
+      /* Titles as on the covers of the science books of the 1980s, in gold */
+      nav,
+      #caption h2,
+      #labels {
+        font-family: Cinzel, 'Palatino Linotype', Palatino, serif;
+        font-weight: 500;
+      }
+
+      .showing nav button,
+      #caption h2,
+      #labels span {
+        background: linear-gradient(#ffeec2 20%, #e9b65c 60%, #b8752c);
+        background-clip: text;
+        -webkit-background-clip: text;
+        color: transparent;
+      }
+
+      .showing nav {
+        filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 5px #000);
+      }
+
+      #labels span {
+        background-image: linear-gradient(#fff6de 30%, #ffd58c);
       }
 
       canvas {
@@ -44,6 +74,8 @@
         bottom: 12px;
         left: 12px;
         display: flex;
+        font-size: 14px;
+        letter-spacing: 0.03em;
       }
 
       #parts {
@@ -71,7 +103,7 @@
       }
 
       /* The parts go above the plaque when there is no room next to the tools */
-      @media (max-width: 1000px) {
+      @media (max-width: 1240px) {
         #parts {
           top: 12px;
           right: 12px;
@@ -85,7 +117,8 @@
         }
       }
 
-      /* For the text to be readable on the metal */
+      /* For the text to be readable on the metal and on the stars */
+      body::before,
       body::after {
         content: '';
         position: absolute;
@@ -97,8 +130,29 @@
         transition: opacity 0.6s;
       }
 
+      body::before {
+        inset: 0 0 auto;
+        height: 180px;
+        background: linear-gradient(#000c, transparent);
+      }
+
       .showing::after {
         opacity: 1;
+      }
+
+      .showing #parts button {
+        opacity: 0.75;
+      }
+
+      .showing #parts button:hover,
+      .showing #parts .shown {
+        opacity: 1;
+      }
+
+      @media (max-width: 1240px) {
+        .showing::before {
+          opacity: 1;
+        }
       }
 
       nav,
@@ -113,7 +167,25 @@
         max-width: min(62ch, calc(100vw - 48px));
         margin: 0;
         pointer-events: none;
+        font:
+          500 19px/1.35 'EB Garamond',
+          Garamond,
+          'Palatino Linotype',
+          serif;
         text-wrap: pretty;
+      }
+
+      #caption h2 {
+        width: fit-content;
+        margin: 0 0 4px;
+        font-size: clamp(30px, 4vw, 52px);
+        line-height: 1.15;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+      }
+
+      #caption p {
+        margin: 0;
       }
 
       #labels {
@@ -121,22 +193,26 @@
         inset: 0;
         overflow: hidden;
         pointer-events: none;
-        font-size: 14px;
+        font-size: 15px;
         line-height: 1.3;
+        letter-spacing: 0.03em;
       }
 
       #labels div {
         position: absolute;
         opacity: 0;
         text-align: center;
-        text-shadow: 0 0 6px #000;
+        filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #000);
         white-space: nowrap;
       }
 
       #labels small {
         display: block;
-        font-size: inherit;
-        opacity: 0.8;
+        font:
+          500 16px/1.2 'EB Garamond',
+          Garamond,
+          serif;
+        letter-spacing: 0;
       }
 
       button {
@@ -185,7 +261,10 @@
     </nav>
     <nav id="parts" aria-label="Show a part"></nav>
     <div id="labels" aria-hidden="true"></div>
-    <p id="caption" aria-live="polite"></p>
+    <div id="caption" aria-live="polite">
+      <h2></h2>
+      <p></p>
+    </div>
     <p id="unsupported">This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>
