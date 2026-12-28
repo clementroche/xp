@@ -48,7 +48,9 @@ const state = {
 
 const pointer = { x: 0, y: 0, active: false }
 const canvas = document.querySelector('canvas')
-const soundButton = document.querySelector('button')
+const soundControls = document.querySelector('aside')
+const soundButton = soundControls.querySelector('button')
+const volumeSlider = soundControls.querySelector('input')
 
 // Power of the broken lamp: it stutters, dies, struggles to restart, then holds until the next time.
 // Never more than three flashes a second. [seconds, power], loops every LAMP_LOOP seconds.
@@ -114,8 +116,21 @@ function pointsAtVial({ position, right, up, forward }) {
   return t > 0 && Math.hypot(x, z) < VIAL_RADIUS && y > VIAL_BOTTOM && y < VIAL_TOP
 }
 
+const DEFAULT_VOLUME = 0.5
+const VOLUME_KEY = 'substance-volume'
+
 let audio // { context, sound }, once the page is allowed to play something
-let muted = false
+let volume = readVolume()
+let muted = volume === 0
+volumeSlider.value = volume
+
+function readVolume() {
+  try {
+    const saved = parseFloat(localStorage.getItem(VOLUME_KEY))
+    if (saved >= 0 && saved <= 1) return saved
+  } catch {} // storage can be blocked
+  return DEFAULT_VOLUME
+}
 
 // Browsers keep a page silent until someone clicks or presses a key, so this waits for it.
 function startSound() {
@@ -124,8 +139,8 @@ function startSound() {
     const context = new AudioContext()
     audio = { context, sound: createSound(context) }
     context.onstatechange = updateSoundButton
+    audio.sound.setVolume(volume, 0.8)
   }
-  audio.sound.setVolume(true)
   if (!document.hidden) audio.context.resume()
 }
 
@@ -136,9 +151,27 @@ function updateSoundButton() {
 
 function toggleSound() {
   muted = !muted && audio?.context.state === 'running'
-  if (muted) audio.sound.setVolume(false)
-  else startSound()
+  if (!muted && volume === 0) {
+    volume = volumeSlider.valueAsNumber = DEFAULT_VOLUME
+    saveVolume()
+  }
+  startSound()
+  audio?.sound.setVolume(muted ? 0 : volume)
   updateSoundButton()
+}
+
+function changeVolume() {
+  volume = volumeSlider.valueAsNumber
+  muted = volume === 0
+  startSound()
+  audio?.sound.setVolume(volume)
+  updateSoundButton()
+}
+
+function saveVolume() {
+  try {
+    localStorage.setItem(VOLUME_KEY, volume)
+  } catch {}
 }
 
 // Ease towards the pointer's side of the blob, at the same pace on any display.
@@ -484,10 +517,19 @@ async function init() {
   }
 
   soundButton.addEventListener('click', toggleSound)
+  volumeSlider.addEventListener('input', changeVolume)
+  volumeSlider.addEventListener('change', () => {
+    changeVolume() // a finger only allows sound once it lets go
+    saveVolume()
+  })
+  // the controls take care of themselves, and don't disturb the liquid
+  for (const type of ['pointermove', 'pointerdown', 'keydown']) {
+    soundControls.addEventListener(type, (event) => event.stopPropagation())
+  }
   for (const type of ['pointerdown', 'pointerup', 'keydown']) {
-    // the button takes care of itself, and doesn't disturb the liquid
-    soundButton.addEventListener(type, (event) => event.stopPropagation())
-    window.addEventListener(type, startSound)
+    window.addEventListener(type, (event) => {
+      if (!soundControls.contains(event.target)) startSound()
+    })
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) audio?.context.suspend()

@@ -38,24 +38,59 @@
       }
 
       /* readable both in the light and in the dark */
-      button {
+      aside {
         position: fixed;
         right: 12px;
         bottom: 12px;
+        display: flex;
+        align-items: center;
+        color: #fff;
+        opacity: 0.7;
+        mix-blend-mode: difference;
+      }
+
+      aside:hover,
+      aside:focus-within {
+        opacity: 1;
+      }
+
+      button {
+        min-width: 84px; /* the slider stays in place when the text changes */
         padding: 12px;
         border: 0;
         background: none;
-        color: #fff;
+        color: inherit;
         font: inherit;
         font-size: 13px;
-        opacity: 0.7;
-        mix-blend-mode: difference;
+        text-align: left;
         cursor: pointer;
       }
 
-      button:hover,
-      button:focus-visible {
-        opacity: 1;
+      input {
+        appearance: none;
+        width: 88px;
+        height: 44px;
+        margin: 0;
+        background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+        color: inherit;
+        touch-action: none;
+        cursor: pointer;
+      }
+
+      input::-webkit-slider-thumb {
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      input::-moz-range-thumb {
+        width: 12px;
+        height: 12px;
+        border: 0;
+        border-radius: 50%;
+        background: currentColor;
       }
 
       p {
@@ -64,7 +99,7 @@
         padding: 24px;
       }
 
-      .unsupported button,
+      .unsupported aside,
       .unsupported main,
       .unsupported canvas {
         display: none;
@@ -78,7 +113,10 @@
   <body>
     <main></main>
     <canvas></canvas>
-    <button type="button">Sound off</button>
+    <aside>
+      <input type="range" min="0" max="1" step="0.01" aria-label="Volume" />
+      <button type="button">Sound off</button>
+    </aside>
     <p>This experiment needs a browser with WebGPU.</p>
     <script type="module" src="./main.js"></script>
   </body>
