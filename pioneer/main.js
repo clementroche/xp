@@ -671,7 +671,7 @@ function createScene(device, context, code, { grooves, fresh }, stage, backdrop)
   context.configure({ device, format, alphaMode: 'opaque' })
   const module = device.createShaderModule({ code })
   const uniforms = device.createBuffer({
-    size: 144,
+    size: 160,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const chipBuffer = device.createBuffer({
@@ -773,9 +773,10 @@ const getLight = () => [
   LAMP.height,
 ]
 
-// The sky is far: it slides when the camera turns, less than a real one would
-function getSkyShift() {
-  const { yaw, pitch } = SCENES[Math.max(show.shown, 0)].view
+// The skies are far: they slide when the camera turns, less than real ones would. Each one is in
+// place for the view of its scene, and both slide together during a fade.
+function getSkyShift(index) {
+  const { yaw, pitch } = SCENES[index].view
   return [
     (radians(yaw) - view.yaw.value) * SKY_SLIDE,
     clamp((view.pitch.value - radians(pitch)) * SKY_SLIDE, -0.3, 0.3),
@@ -795,7 +796,8 @@ function getUniforms() {
     ...[...HALF, CORNER],
     ...[HOLES.x, HOLES.top, HOLES.radius, HOLES.bottom],
     ...[canvas.width, canvas.height, HOLES.slotRadius, HOLES.slotHalf],
-    ...[...getSkyShift(), backdrop.blend.value, 0],
+    ...backdrop.layers.flatMap(getSkyShift),
+    ...[backdrop.blend.value, 0, 0, 0],
   ])
 }
 
@@ -874,7 +876,7 @@ async function start() {
     for (const tween of Object.values(view)) tween.update(delta)
     flip.update(delta)
     dim.update(delta)
-    backdrop.blend.update(delta)
+    backdrop.update(delta)
     const amount = 1 - Math.exp(-delta * 4)
     lamp.x += (lamp.goalX - lamp.x) * amount
     lamp.y += (lamp.goalY - lamp.y) * amount

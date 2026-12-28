@@ -17,8 +17,8 @@ struct Scene {
   bottom: f32, // y of the other two, which are slots
   size: vec2f, // of the screen
   slot: vec2f, // radius, then half of the length of its sides
-  shift: vec2f, // of the painted sky, in heights of the screen
-  blend: f32, // from its first layer to the second
+  shifts: vec4f, // of the two painted skies, in heights of the screen
+  blend: f32, // from the first to the second
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -278,11 +278,10 @@ fn shadeCloth(p: vec3f, footprint: f32) -> vec3f {
 
 // A painted canvas behind the scenes
 fn sky(position: vec2f) -> vec3f {
-  let p = (position - scene.size / 2) / scene.size.y + scene.shift;
-  let uv = p / SKY + 0.5;
+  let p = (position - scene.size / 2) / scene.size.y;
   return 2 * mix(
-    textureSampleLevel(skies, tiled, uv, 0, 0).rgb,
-    textureSampleLevel(skies, tiled, uv, 1, 0).rgb,
+    textureSampleLevel(skies, tiled, (p + scene.shifts.xy) / SKY + 0.5, 0, 0).rgb,
+    textureSampleLevel(skies, tiled, (p + scene.shifts.zw) / SKY + 0.5, 1, 0).rgb,
     scene.blend,
   );
 }
