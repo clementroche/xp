@@ -18,6 +18,7 @@ const FILL = 0.76 // how much of the smallest side of the screen the sphere take
 const START = { longitude: 15, latitude: 18 } // what faces the eye at first, in degrees
 const MAX_TILT = 1.4 // in radians, short of the poles
 const DRAG = 6 // how far the pointer goes before it is a drag and not a click, in pixels
+const MAX_THROW = 2.5 // radians per second, faster would smear the map
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
 const FILM_RATE = 24 // how many times per second the film grain changes
@@ -169,7 +170,7 @@ function onPointerUp(event) {
   if (!drag) return
   if (!drag.moved) pointer.blast = true
   // It keeps the speed of the throw, unless the pointer stopped first
-  else if (event.timeStamp - drag.time < 80) view.speed = Math.min(Math.max(drag.speed, -6), 6)
+  else if (event.timeStamp - drag.time < 80) view.speed = Math.min(Math.max(drag.speed, -MAX_THROW), MAX_THROW)
 }
 
 function onPointerCancel() {

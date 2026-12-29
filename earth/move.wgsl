@@ -1,5 +1,5 @@
 const REACH = 0.24; // radius of the pointer
-const BLAST_REACH = 0.75;
+const BLAST_REACH = 0.5;
 
 @group(0) @binding(1) var<storage, read> homes: array<vec4f>; // w is a random number
 @group(0) @binding(2) var<storage, read_write> grains: array<Grain>;
