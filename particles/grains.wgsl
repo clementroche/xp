@@ -19,6 +19,8 @@ struct Scene {
   noiseScale: f32,
   ripple: f32, // how far the surface moves
   dust: f32, // how far loose grains hover
+  blur: f32, // how long the shutter stays open, in seconds
+  spin: f32, // radians per second
 }
 
 struct Grain {

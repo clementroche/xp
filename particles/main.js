@@ -31,6 +31,7 @@ const settings = {
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
+  blur: 0.08, // how long the shutter stays open, in seconds. 0 for no motion blur
 }
 
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
@@ -158,7 +159,7 @@ async function init() {
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
   const buffers = [
-    device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST }),
+    device.createBuffer({ size: 176, usage: UNIFORM | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 32, usage: STORAGE | COPY_DST }),
   ]
@@ -225,6 +226,7 @@ async function init() {
       (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
       size, mode, settings.light, settings.sizeRandom,
       settings.sizeNoise, settings.noiseScale, settings.ripple, settings.dust,
+      settings.blur, settings.spin, 0, 0,
     ]))
 
     const encoder = device.createCommandEncoder()

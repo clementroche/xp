@@ -9,6 +9,21 @@ struct Vertex {
   @location(0) offset: vec2f, // from the center, in pixels
   @location(1) @interpolate(flat) radius: f32, // in pixels
   @location(2) @interpolate(flat) ink: vec3f,
+  @location(3) @interpolate(flat) trail: vec2f, // from the center to where the grain was, in pixels
+}
+
+// Where a grain was when the shutter opened, in the world
+fn getStart(grain: Grain) -> vec3f {
+  let p = grain.position - grain.velocity * scene.blur;
+  let angle = -scene.spin * scene.blur;
+  let c = cos(angle);
+  let s = sin(angle);
+  return scene.rotation * vec3f(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
+}
+
+// In pixels, from the center of the screen
+fn project(position: vec3f) -> vec2f {
+  return position.xy / ((scene.distance - position.z) * scene.pixel);
 }
 
 @vertex
@@ -39,15 +54,24 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
 
   let depth = scene.distance - position.z;
   let radius = scene.radius * size / (scene.pixel * depth);
-  let quad = vec2f(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
+  let start = getStart(grains[i]);
+  let center = project(position);
+  var trail = project(start) - center;
+  if (scene.distance - start.z < 0.3) { trail = vec2f(0.0); }
+
+  // A rectangle around the whole path
+  let trailLength = length(trail);
+  let along = select(vec2f(1.0, 0.0), trail / max(trailLength, 1e-4), trailLength > 1e-4);
+  let across = vec2f(-along.y, along.x);
+  let quad = vec2f(f32(corner & 1u), f32(corner >> 1u));
+  let margin = max(radius, 0.5) + 1.0;
 
   var out: Vertex;
   out.radius = radius;
-  // Red, green and blue are what cyan, magenta and yellow take away
   out.ink = abs(scene.additive - INKS[min(u32(fract(random * 7919.7) * 3.0), 2u)]);
-  out.offset = quad * (radius + 1.0);
-  let world = position.xy + out.offset * scene.pixel * depth;
-  out.clip = vec4f(world * scene.scale, 0.0, depth);
+  out.trail = trail;
+  out.offset = along * mix(-margin, trailLength + margin, quad.x) + across * mix(-margin, margin, quad.y);
+  out.clip = vec4f((center + out.offset) * scene.pixel * scene.scale, 0.0, 1.0);
   // Nothing to draw, or too close to the eye
   if (size < 0.02 || depth < 0.3) { out.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
   return out;
@@ -57,8 +81,12 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
 fn fragment(in: Vertex) -> @location(0) vec4f {
   // A grain smaller than a pixel gets lighter instead of flickering
   let radius = max(in.radius, 0.5);
-  let edge = saturate(radius + 0.5 - length(in.offset));
-  let alpha = edge * min(1.0, pow(in.radius / radius, 2.0));
+  let t = saturate(dot(in.offset, in.trail) / max(dot(in.trail, in.trail), 1e-6));
+  let edge = saturate(radius + 0.5 - length(in.offset - in.trail * t));
+  // A moving grain spreads the same color over its whole path, so it gets lighter
+  let area = 3.1416 * radius;
+  let exposure = area / (area + 2.0 * length(in.trail));
+  let alpha = edge * min(1.0, pow(in.radius / radius, 2.0)) * exposure;
   // Inks multiply what is already there: two of them give blue, red or green, and all three give
   // black. Lights add up: two of them give yellow, cyan or magenta, and all three give white.
   let nothing = vec3f(1.0 - scene.additive);
