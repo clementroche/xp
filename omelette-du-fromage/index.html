@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>omelette-du-fromage</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #000;
+        color: #fff;
+        font:
+          16px/1.4 ui-monospace,
+          monospace;
+      }
+
+      /* These leave the debug panel alone: it has canvases and buttons too */
+      body > canvas {
+        position: absolute; /* main.js centers it */
+      }
+
+      .start,
+      .message {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+      }
+
+      .start,
+      .message {
+        display: none;
+        width: fit-content;
+        height: fit-content;
+        max-width: calc(100% - 48px);
+        box-sizing: border-box;
+        text-align: center;
+      }
+
+      .waiting .start,
+      .message:not(:empty) {
+        display: block;
+      }
+
+      .start button {
+        padding: 12px 24px;
+        border: 1px solid;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .start button:hover {
+        background: #fff;
+        color: #000;
+      }
+
+      .start :focus-visible {
+        outline: 1px solid #fff;
+        outline-offset: 4px;
+      }
+
+      .start p {
+        margin: 16px 0 0;
+        color: rgb(255 255 255 / 0.65);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas role="img" aria-label="Your portrait, drawn with characters"></canvas>
+    <div class="start">
+      <button type="button">Turn on the camera</button>
+      <p role="status">The picture stays in your browser.</p>
+    </div>
+    <p class="message" role="status"></p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
