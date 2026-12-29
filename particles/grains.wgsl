@@ -5,7 +5,7 @@ struct Scene {
   ray: vec3f,
   delta: f32,
   wind: vec3f, // how fast the pointer moves
-  touching: f32,
+  touching: f32, // from 0 when it is away, to how hard it pushes
   blast: vec3f,
   blastForce: f32,
   scale: vec2f, // from the world to clip space, at a distance of 1

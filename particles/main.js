@@ -33,6 +33,7 @@ const settings = {
   light: 0, // from 0 to 1, how much the light and the edge hide grains
   ripple: 0, // how far the surface moves, when the radius of the sphere is 1
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
+  push: 0.25, // how hard the pointer brushes grains off. A click has its own force
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
   trail: 0.2, // how long the trail of a grain lasts, in seconds. 0 for no trail
@@ -271,7 +272,7 @@ async function init() {
       ...rotation.flatMap((column) => [...column, 0]),
       ...toSphere([0, 0, distance]), time,
       ...toSphere(ray), steps ? delta / steps : 0,
-      ...toSphere([...pointer.wind, 0]), pointer.touching,
+      ...toSphere([...pointer.wind, 0]), pointer.touching * settings.push,
       ...toSphere(getHit(ray)), blast,
       (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
       size, mode, settings.light, settings.sizeRandom,

@@ -54,6 +54,9 @@ export async function createDebugger(settings, { maxCount }) {
       ripple: [settings.ripple, 0, 0.3, 0.001],
       dust: [settings.dust, 0, 10, 0.1],
     },
+    pointer: {
+      push: [settings.push, 0, 1, 0.01],
+    },
     camera: {
       distance: [settings.distance, 1.5, 8, 0.1],
       spin: [settings.spin, -2, 2, 0.01],
@@ -61,7 +64,7 @@ export async function createDebugger(settings, { maxCount }) {
     },
   })
 
-  dial.subscribe(({ additive, light, spread, size, elevation, camera }) =>
-    Object.assign(settings, { additive, light }, spread, size, elevation, camera),
+  dial.subscribe(({ additive, light, spread, size, elevation, pointer, camera }) =>
+    Object.assign(settings, { additive, light }, spread, size, elevation, pointer, camera),
   )
 }
