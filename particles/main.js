@@ -26,6 +26,8 @@ const settings = {
   additive: true,
   jitter: 5, // how far a grain may be from its even place, 1 is the space between two grains
   count: MAX_COUNT,
+  wander: 0.04, // how far a grain strays from its place over time, when the radius of the sphere is 1
+  wanderSpeed: 3, // in radians per second
   size: 0.002, // radius of a grain, when the radius of the sphere is 1
   sizeRandom: 0.38, // from 0 to 1, how much the size changes from a grain to another
   sizeNoise: 0, // the same, in patches that flow over the surface
@@ -182,7 +184,7 @@ async function init() {
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
   const buffers = [
-    device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST }),
+    device.createBuffer({ size: 176, usage: UNIFORM | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 32, usage: STORAGE | COPY_DST }),
     device.createBuffer({ size: (MAX_POINTS + 1) * 16, usage: UNIFORM | COPY_DST }),
@@ -256,6 +258,7 @@ async function init() {
 
   let time = 0
   let yaw = 0
+  let wanderTime = 0
   let last
 
   function frame(now) {
@@ -263,6 +266,7 @@ async function init() {
     last = now
     time += delta
     yaw += delta * settings.spin
+    wanderTime += delta * settings.wanderSpeed
 
     resize()
     placeHomes()
@@ -291,6 +295,7 @@ async function init() {
       (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
       size, mode, settings.light, settings.sizeRandom,
       settings.sizeNoise, settings.noiseScale, settings.ripple, settings.dust,
+      settings.wander, wanderTime, 0, 0,
     ]))
 
     const { background } = modes[mode]

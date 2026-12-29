@@ -19,6 +19,8 @@ struct Scene {
   noiseScale: f32,
   ripple: f32, // how far the surface moves
   dust: f32, // how far loose grains hover
+  wander: f32, // how far a grain strays from its place on the surface
+  wanderTime: f32,
 }
 
 struct Grain {

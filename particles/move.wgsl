@@ -15,10 +15,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var position = grains[i].position;
   var velocity = grains[i].velocity;
 
+  // Each grain wanders on the surface, on a path of its own that never repeats
+  let phase = fract(random * vec3f(311.7, 733.3, 1521.9)) * 6.2832;
+  let pace = 0.6 + fract(other * vec3f(53.1, 97.7, 171.3)) * 0.8;
+  let turn = scene.wanderTime * pace;
+  let stray = (sin(turn + phase) + 0.5 * sin(turn.yzx * 2.3 + phase.zxy)) * scene.wander;
+  let ground = normalize(normal + stray);
+
   // The surface ripples, and a few loose grains hover above it
   let field = swirl(normal, scene.time);
   let loose = pow(other, 24.0) * scene.dust;
-  let home = normal * (1.0 + loose * (0.12 + 0.1 * field.x)) + field * (scene.ripple + 0.07 * loose);
+  let home = ground * (1.0 + loose * (0.12 + 0.1 * field.x)) + field * (scene.ripple + 0.07 * loose);
 
   // Each grain comes home at its own pace
   var force = (home - position) * mix(9.0, 26.0, random) - velocity * mix(3.6, 6.0, other);

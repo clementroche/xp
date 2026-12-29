@@ -43,6 +43,8 @@ export async function createDebugger(settings, { maxCount, maxHistory }) {
     spread: {
       jitter: [settings.jitter, 0, 10, 0.01],
       count: [settings.count, 256, maxCount, 256],
+      wander: [settings.wander, 0, 0.3, 0.005],
+      wanderSpeed: [settings.wanderSpeed, 0, 10, 0.1],
     },
     size: {
       size: [settings.size, 0.0005, 0.15, 0.0005],
