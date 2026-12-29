@@ -120,8 +120,8 @@ async function init() {
   })
 
   let text = alphabet.write(input.value)
-  let current = 0
-  let last = 0
+  let current = shapes.findIndex(({ name }) => name === settings.object)
+  let last = current
   const change = new Tween(1)
   const velocity = [0, 0] // radians per second
   let dragged // where the pointer was
