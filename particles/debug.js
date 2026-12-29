@@ -40,6 +40,7 @@ export async function createDebugger(settings, { maxCount, maxHistory }) {
     fps: { type: 'monitor', read: createCounter(), min: 0, decimals: 0, interval: 500 },
     additive: settings.additive,
     light: [settings.light, 0, 1, 0.01],
+    filmGrain: [settings.filmGrain, 0, 1, 0.01],
     spread: {
       jitter: [settings.jitter, 0, 10, 0.01],
       count: [settings.count, 256, maxCount, 256],
@@ -69,7 +70,7 @@ export async function createDebugger(settings, { maxCount, maxHistory }) {
     },
   })
 
-  dial.subscribe(({ additive, light, spread, size, elevation, pointer, camera, trail }) =>
-    Object.assign(settings, { additive, light }, spread, size, elevation, pointer, camera, trail),
+  dial.subscribe(({ additive, light, filmGrain, spread, size, elevation, pointer, camera, trail }) =>
+    Object.assign(settings, { additive, light, filmGrain }, spread, size, elevation, pointer, camera, trail),
   )
 }

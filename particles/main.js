@@ -18,6 +18,7 @@ const FILL = 0.66 // how much of the smallest side of the screen the sphere take
 const TILT = 0.32
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
+const FILM_RATE = 24 // how many times per second the film grain changes
 const MAX_HISTORY = 64 // as many as fit in a buffer that any graphics card takes
 const MAX_POINTS = MAX_HISTORY + 1 // of a trail, same as in trail.wgsl
 
@@ -36,6 +37,7 @@ const settings = {
   ripple: 0, // how far the surface moves, when the radius of the sphere is 1
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
   push: 0.15, // how hard the pointer brushes grains off. A click has its own force
+  filmGrain: 0.15, // from 0 to 1
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
   trail: 0.2, // how long the trail of a grain lasts, in seconds. 0 for no trail
@@ -45,6 +47,7 @@ const settings = {
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
 
 const isLocal = /(^|\.)localhost$|\.local$|^127\./.test(location.hostname)
+const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const canvas = document.querySelector('canvas')
 const pointer = { x: 0, y: 0, previous: null, active: false, touching: 0, wind: [0, 0], blast: false }
 
@@ -74,7 +77,6 @@ function createHomes({ count, jitter }) {
 function createGrains() {
   const homes = createHomes({ count: MAX_COUNT, jitter: 0 })
   const grains = new Float32Array(MAX_COUNT * 8)
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   for (let i = 0; i < MAX_COUNT; i++) {
     const height = still ? 1 : 1.2 + 2 * Math.random() ** 2
     for (let axis = 0; axis < 3; axis++) {
@@ -145,17 +147,23 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [grainsCode, moveCode, drawCode, trailCode] = await Promise.all(
-    ['./grains.wgsl', './move.wgsl', './draw.wgsl', './trail.wgsl'].map(loadText),
+  const [grainsCode, moveCode, drawCode, trailCode, filmCode] = await Promise.all(
+    ['./grains.wgsl', './move.wgsl', './draw.wgsl', './trail.wgsl', './film.wgsl'].map(loadText),
   )
   const moveModule = device.createShaderModule({ label: 'move', code: grainsCode + moveCode })
   const drawModule = device.createShaderModule({ label: 'draw', code: grainsCode + drawCode + trailCode })
+  const filmModule = device.createShaderModule({ label: 'film', code: filmCode })
 
   // In both modes, the order of the grains doesn't matter
   const modes = Object.values(MODES)
-  const [movePipeline, rememberPipeline, ...drawPipelines] = await Promise.all([
+  const [movePipeline, rememberPipeline, filmPipeline, ...drawPipelines] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: moveModule } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: drawModule, entryPoint: 'remember' } }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: filmModule },
+      fragment: { module: filmModule, targets: [{ format }] },
+    }),
     ...modes.map(({ trailBlend }) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
@@ -219,14 +227,29 @@ async function init() {
     )
   }
 
+  // What the film grain goes over, as big as the canvas
+  const filmBuffer = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST })
+  let image
+  let filmGroup
+  function createImage() {
+    image?.destroy()
+    image = device.createTexture({
+      size: [canvas.width, canvas.height],
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    })
+    filmGroup = createGroup(filmPipeline, [{ buffer: filmBuffer }, image.createView()])
+  }
+
   function resize() {
     const ratio = Math.min(window.devicePixelRatio, 2)
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
-    if (canvas.width === width && canvas.height === height) return
+    if (image && canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
+    createImage()
   }
 
   // Grains then travel to their new homes by themselves
@@ -307,6 +330,11 @@ async function init() {
     const { r, g, b } = background
     device.queue.writeBuffer(buffers[3], 0, new Float32Array([...points.flat(), r, g, b, slot]))
 
+    // About as big as a pixel of the page, on every screen
+    const speck = Math.max(1, Math.round(canvas.width / canvas.clientWidth))
+    const film = still ? 0 : Math.floor(time * FILM_RATE)
+    device.queue.writeBuffer(filmBuffer, 0, new Float32Array([settings.filmGrain, speck, film, 0]))
+
     const encoder = device.createCommandEncoder()
     const compute = encoder.beginComputePass()
     compute.setPipeline(movePipeline)
@@ -314,9 +342,8 @@ async function init() {
     for (let i = 0; i < steps; i++) compute.dispatchWorkgroups(Math.ceil(count / 64))
     compute.end()
 
-    const view = context.getCurrentTexture().createView()
     const render = encoder.beginRenderPass({
-      colorAttachments: [{ view, clearValue: background, loadOp: 'clear', storeOp: 'store' }],
+      colorAttachments: [{ view: image.createView(), clearValue: background, loadOp: 'clear', storeOp: 'store' }],
     })
     render.setPipeline(drawPipelines[mode])
     render.setBindGroup(0, drawGroups[mode])
@@ -327,6 +354,13 @@ async function init() {
       render.draw((history + 1) * 2, count)
     }
     render.end()
+
+    const view = context.getCurrentTexture().createView()
+    const develop = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] })
+    develop.setPipeline(filmPipeline)
+    develop.setBindGroup(0, filmGroup)
+    develop.draw(3)
+    develop.end()
 
     if (remembers) {
       // After the trails, that still need the oldest place
