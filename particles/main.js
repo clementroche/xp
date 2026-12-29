@@ -1,6 +1,6 @@
-const COUNT = 2 ** 16
+const COUNT = 2 ** 15
 const BACKGROUND = { r: 0.953, g: 0.949, b: 0.933, a: 1 } // same as in index.html
-const DISTANCE = 2.6 // from the eye to the center of the sphere, whose radius is 1. Close, so that the back looks smaller
+const DISTANCE = 2.4 // from the eye to the center of the sphere, whose radius is 1. Close, so that the back looks smaller
 const FILL = 0.66 // how much of the smallest side of the screen the sphere takes
 const TILT = 0.32
 const SPIN = 0.25 // radians per second
