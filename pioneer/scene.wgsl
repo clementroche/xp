@@ -6,9 +6,7 @@ struct Scene {
   right: vec3f, // from the center of the screen to its edge
   dim: f32, // from 0 to 1, when the lamp leaves the light to what is above the plaque
   up: vec3f,
-  height: f32, // of the center of the plaque
   forward: vec3f,
-  angle: f32, // of the flip
   light: vec3f, // the center of the lamp
   range: f32, // of the map of grooves
   half: vec3f, // half of the plaque
@@ -23,8 +21,8 @@ struct Scene {
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var linear: sampler;
-@group(0) @binding(2) var grooves: texture_2d_array<f32>;
-@group(0) @binding(3) var fresh: texture_2d_array<f32>;
+@group(0) @binding(2) var grooves: texture_2d<f32>;
+@group(0) @binding(3) var shine: texture_2d<f32>;
 @group(0) @binding(4) var stage: texture_2d<f32>; // what is above the plaque, see viz.wgsl
 @group(0) @binding(5) var mirrored: texture_2d<f32>; // the same upside down
 @group(0) @binding(6) var shadows: texture_2d<f32>; // of it, on the plaque, and from how high
@@ -80,14 +78,8 @@ fn outward(p: vec2f) -> vec2f {
   ) + 1e-6);
 }
 
-fn turn(v: vec3f, angle: f32) -> vec3f {
-  let c = cos(angle);
-  let s = sin(angle);
-  return vec3f(c * v.x + s * v.z, v.y, c * v.z - s * v.x);
-}
-
 fn toPlaque(p: vec3f) -> vec3f {
-  return turn(p - vec3f(0, 0, scene.height), -scene.angle);
+  return p - vec3f(0, 0, scene.half.z);
 }
 
 // A large soft lamp above the table, and a weak one opposite. Close enough for its reflection to
@@ -120,7 +112,7 @@ struct Hit {
 
 fn hitPlaque(eye: vec3f, ray: vec3f) -> Hit {
   let o = toPlaque(eye);
-  let d = turn(ray, -scene.angle);
+  let d = ray;
   let slope = select(d.z, 1e-5, abs(d.z) < 1e-5);
   let enter = (-sign(slope) * scene.half.z - o.z) / slope;
   let leave = (sign(slope) * scene.half.z - o.z) / slope;
@@ -141,13 +133,14 @@ fn hitPlaque(eye: vec3f, ray: vec3f) -> Hit {
 }
 
 fn shadeSide(world: vec3f, ray: vec3f, local: vec3f) -> vec3f {
-  let normal = turn(vec3f(outward(local.xy), 0), scene.angle);
+  let normal = vec3f(outward(local.xy), 0);
   let r = reflect(ray, normal);
   return GOLD * studio(world, normalize(r + vec3f(0, 0, 0.15)), 220) * 0.55;
 }
 
-fn depthAt(uv: vec2f, layer: u32) -> f32 {
-  return (textureSampleLevel(grooves, linear, uv, layer, 0).r - 0.5) * scene.range;
+// The back is blank
+fn depthAt(uv: vec2f, back: bool) -> f32 {
+  return select(textureSampleLevel(grooves, linear, uv, 0).r - 0.5, -0.5, back) * scene.range;
 }
 
 const TAPS = 16;
@@ -191,10 +184,9 @@ fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32, position: v
   let facing = select(1.0, -1.0, back);
   let p = vec2f(local.x * facing, local.y); // as read from this side
   let uv = p / scene.half.xy * vec2f(0.5, -0.5) + 0.5;
-  let layer = u32(back);
 
   // The brushed metal: long scratches, that spread reflections across them
-  let seed = p + f32(layer) * 311;
+  let seed = p + f32(back) * 311;
   let coarse = noise(seed * vec2f(0.035, 2.2)) * detail(0.45, footprint);
   let medium = noise(seed * vec2f(0.09, 6.5) + 17) * detail(0.15, footprint);
   let fine = noise(seed * vec2f(0.25, 19) + 71) * detail(0.05, footprint);
@@ -205,37 +197,36 @@ fn shadeFace(world: vec3f, ray: vec3f, local: vec3f, footprint: f32, position: v
   let step = max(1.2 * scene.half.x * 2 / f32(textureDimensions(grooves).x), footprint * 0.5);
   let e = vec2f(step, 0) / scene.half.xy * 0.5;
   let v = vec2f(0, step) / scene.half.xy * 0.5;
-  let deep = depthAt(uv, layer);
+  let deep = depthAt(uv, back);
   let gradient = vec2f(
-    depthAt(uv + e, layer) - depthAt(uv - e, layer),
-    depthAt(uv - v, layer) - depthAt(uv + v, layer),
+    depthAt(uv + e, back) - depthAt(uv - e, back),
+    depthAt(uv - v, back) - depthAt(uv + v, back),
   ) / (2 * step);
   let cut = saturate((deep + 0.015) / footprint + 0.5);
   let lip = smoothstep(-0.07, 0.0, deep) * (1 - smoothstep(0.02, 0.09, deep))
     * detail(0.25, footprint);
   let wall = smoothstep(0.0, 0.05, deep) * (1 - smoothstep(0.06, 0.22, deep));
-  let hot = textureSampleLevel(fresh, linear, uv, layer, 0).r;
+  let hot = textureSampleLevel(shine, linear, uv, 0).r;
 
   let rim = saturate(1 + outline(local.xy) / BEVEL);
   var tilt = vec2f(0.0025 * stains, brushed * 0.16 + 0.004 * stains);
   tilt += outward(local.xy) * vec2f(facing, 1) * rim * 0.8;
 
   // Blurred along y, where the scratches scatter the light
-  let toWorld = vec2f(facing, facing);
   var light = vec3f(0);
   for (var i = -2; i <= 2; i++) {
     let n = vec3f(tilt + gradient * lip * 0.9 + vec2f(0, f32(i) * 0.05), 1);
-    let normal = turn(normalize(vec3f(n.xy, n.z)) * vec3f(toWorld.x, 1, toWorld.y), scene.angle);
+    let normal = normalize(n) * vec3f(facing, 1, facing);
     light += studio(world, reflect(ray, normal), 170);
   }
   light /= 5;
-  let cosine = saturate(abs(turn(ray, -scene.angle).z));
+  let cosine = saturate(abs(ray.z));
   let fresnel = pow(1 - cosine, 5.0);
   var color = mix(GOLD, vec3f(1), fresnel) * light * (0.82 + brushed * 0.28 + stains * 0.05);
 
-  // Inside: dark, or bare aluminium when just cut
+  // Inside: dark, or bare aluminium when it shines
   let floorNormal = normalize(vec3f(gradient * wall * 1.3 * detail(0.3, footprint), 1));
-  let normal = turn(floorNormal * vec3f(toWorld.x, 1, toWorld.y), scene.angle);
+  let normal = floorNormal * vec3f(facing, 1, facing);
   let glint = studio(world, reflect(ray, normal), 120);
   let bare = ALUMINIUM * (glint * 0.65 + 0.3) * (1 + 2 * scene.dim);
   let ink = INK + glint * GOLD * (0.004 + 0.16 * wall * detail(0.3, footprint));
@@ -272,7 +263,7 @@ fn trace(position: vec2f) -> Sample {
   let hit = hitPlaque(scene.eye, ray);
   if (hit.distance < NONE) {
     let world = scene.eye + ray * hit.distance;
-    let local = turn(ray, -scene.angle);
+    let local = ray;
     let footprint = hit.distance * scene.pixel / max(sqrt(abs(local.z)), 0.2);
     if (hit.side) {
       return Sample(shadeSide(world, ray, hit.local) * (1 - 0.55 * scene.dim), 0, true);
@@ -281,7 +272,7 @@ fn trace(position: vec2f) -> Sample {
   }
   // Where the ray crosses the plane of the plaque
   let o = toPlaque(scene.eye);
-  let d = turn(ray, -scene.angle);
+  let d = ray;
   let across = o - d * o.z / select(d.z, 1e-4, abs(d.z) < 1e-4);
   let footprint = length(across - o) * scene.pixel;
   return Sample(sky(position), outline(across.xy) / footprint, false);
@@ -315,44 +306,4 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
   color = color * (1 + color * 0.08) / (1 + color * 0.42);
   let grain = (hash(position.xy) - 0.5) * 0.035; // like film
   return vec4f(pow(max(color, vec3f(0)), vec3f(1 / 2.2)) + grain, 1);
-}
-
-// Metal that flies off the tool
-
-struct Chip {
-  @location(0) position: vec3f,
-  @location(1) size: f32,
-  @location(2) spin: vec2f,
-}
-
-struct ChipVaryings {
-  @builtin(position) position: vec4f,
-  @location(0) corner: vec2f,
-  @location(1) shine: f32,
-}
-
-@vertex
-fn chipVertex(@builtin(vertex_index) index: u32, chip: Chip) -> ChipVaryings {
-  let corner = vec2f(f32(index & 1u), f32(index >> 1u)) * 2 - 1;
-  let along = vec3f(cos(chip.spin.x), sin(chip.spin.x), 0);
-  let across = vec3f(-along.y, along.x, 0) * abs(cos(chip.spin.y)) * 0.35;
-  let world = chip.position + (along * corner.x + across * corner.y) * chip.size;
-  let v = world - scene.eye;
-  let depth = dot(v, scene.forward);
-  let screen = vec2f(
-    dot(v, scene.right) / dot(scene.right, scene.right),
-    dot(v, scene.up) / dot(scene.up, scene.up),
-  );
-  return ChipVaryings(
-    vec4f(screen, 0, depth),
-    corner,
-    pow(abs(sin(chip.spin.y + chip.spin.x)), 6.0),
-  );
-}
-
-@fragment
-fn chipFragment(in: ChipVaryings) -> @location(0) vec4f {
-  let alpha = 1 - smoothstep(0.7, 1.0, length(in.corner));
-  let color = mix(vec3f(0.5, 0.3, 0.1), vec3f(1, 0.95, 0.8), in.shine);
-  return vec4f(color * alpha, alpha);
 }

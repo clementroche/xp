@@ -26,7 +26,7 @@
       nav,
       #caption h2,
       #labels {
-        font-family: Cinzel, "Palatino Linotype", Palatino, serif;
+        font-family: Cinzel, 'Palatino Linotype', Palatino, serif;
         font-weight: 500;
       }
 
@@ -61,14 +61,6 @@
         opacity: 1;
       }
 
-      canvas.engraving {
-        /* The cross of a drawing tool, black with a white outline */
-        cursor:
-          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' fill='none' stroke-linecap='round'%3E%3Cpath d='M16 7v18M7 16h18' stroke='%23fff' stroke-width='3.5'/%3E%3Cpath d='M16 7v18M7 16h18' stroke='%23000' stroke-width='1.5'/%3E%3C/svg%3E")
-            16 16,
-          crosshair;
-      }
-
       nav {
         position: absolute;
         bottom: 12px;
@@ -93,8 +85,7 @@
         opacity: 1;
       }
 
-      #back,
-      .showing #tools {
+      #back {
         display: none;
       }
 
@@ -102,8 +93,8 @@
         display: flex;
       }
 
-      /* The parts go above the plaque when there is no room next to the tools */
-      @media (max-width: 1240px) {
+      /* The parts go above the plaque when there is no room next to the other button */
+      @media (max-width: 960px) {
         #parts {
           top: 12px;
           right: 12px;
@@ -120,7 +111,7 @@
       /* For the text to be readable on the metal and on the stars */
       body::before,
       body::after {
-        content: "";
+        content: '';
         position: absolute;
         inset: auto 0 0;
         height: 90px;
@@ -139,7 +130,7 @@
         height: 260px;
       }
 
-      @media (max-width: 1240px) {
+      @media (max-width: 960px) {
         body::before {
           display: block;
         }
@@ -164,9 +155,9 @@
         margin: 0;
         pointer-events: none;
         font:
-          500 19px/1.35 "EB Garamond",
+          500 19px/1.35 'EB Garamond',
           Garamond,
-          "Palatino Linotype",
+          'Palatino Linotype',
           serif;
         text-wrap: pretty;
       }
@@ -205,7 +196,7 @@
       #labels small {
         display: block;
         font:
-          500 16px/1.2 "EB Garamond",
+          500 16px/1.2 'EB Garamond',
           Garamond,
           serif;
         letter-spacing: 0;
@@ -218,11 +209,6 @@
         color: inherit;
         font: inherit;
         cursor: pointer;
-      }
-
-      button:disabled {
-        opacity: 0.4;
-        cursor: default;
       }
 
       #unsupported {
@@ -245,13 +231,8 @@
   </head>
   <body>
     <canvas
-      aria-label="The Pioneer plaque. Draw to engrave it, click a part to see what it means."
+      aria-label="The Pioneer plaque. Drag to turn around it, click a part to see what it means."
     ></canvas>
-    <nav id="tools">
-      <button id="flip">Flip</button>
-      <button id="undo" disabled>Undo</button>
-      <button id="clear" disabled>Clear</button>
-    </nav>
     <nav id="back">
       <button id="close">Back to the plaque</button>
     </nav>

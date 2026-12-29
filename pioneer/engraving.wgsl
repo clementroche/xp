@@ -45,9 +45,9 @@ fn fragment(in: Varyings) -> @location(0) vec4f {
   return vec4f(0.5 + depthInside(in.point, in.a, in.b) / map.range);
 }
 
-// The metal is bright where it has just been cut
+// The lines of a part shine
 @fragment
-fn fresh(in: Varyings) -> @location(0) vec4f {
+fn shine(in: Varyings) -> @location(0) vec4f {
   return vec4f(1 - smoothstep(0.2, 0.7, -depthInside(in.point, in.a, in.b)));
 }
 

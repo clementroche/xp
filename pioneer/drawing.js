@@ -1,7 +1,5 @@
-// Turns drawings into segments, [ax, ay, a radius, bx, by, b radius]. Those of the strokes are in
-// millimeters from the center of the plaque, y up.
+// Turns the drawing of the plaque into segments, [ax, ay, a radius, bx, by, b radius]
 
-const CURVE_STEPS = 8 // of a stroke
 const CURVE_LENGTH = 7 // of the lines that replace a curve, in units of plaque.svg
 const CIRCLE_STEPS = 64
 
@@ -71,34 +69,3 @@ export function readDrawing(source) {
   }
   return parts
 }
-
-const middle = (a, b) => a.map((v, i) => (v + b[i]) / 2)
-
-// The part of a stroke that its point i makes certain: a curve between the middles of its last two
-// lines, so that the hand never leaves corners.
-export function strokeSegments(stroke, i) {
-  if (i === 0) return [[...stroke[0], ...stroke[0]]]
-  const to = middle(stroke[i - 1], stroke[i])
-  if (i === 1) return [[...stroke[0], ...to]]
-  const from = middle(stroke[i - 2], stroke[i - 1])
-  const control = stroke[i - 1]
-  const segments = []
-  let last = from
-  for (let step = 1; step <= CURVE_STEPS; step++) {
-    const t = step / CURVE_STEPS
-    const point = from.map(
-      (v, k) => (1 - t) ** 2 * v + 2 * t * (1 - t) * control[k] + t * t * to[k],
-    )
-    segments.push([...last, ...point])
-    last = point
-  }
-  return segments
-}
-
-export const strokeEnd = (stroke) =>
-  stroke.length > 1 ? [[...middle(stroke.at(-2), stroke.at(-1)), ...stroke.at(-1)]] : []
-
-export const wholeStroke = (stroke) => [
-  ...stroke.flatMap((_, i) => strokeSegments(stroke, i)),
-  ...strokeEnd(stroke),
-]
