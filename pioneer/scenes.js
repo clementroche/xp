@@ -414,11 +414,11 @@ export const FIGURES = {
   woman: { feet: FEET.woman, sky: 48 },
 }
 
-function drawFigure(s, name, feet, size, stand, bend = 0) {
+function drawFigure(s, name, feet, stand, bend = 0) {
   const { stage } = s
   const { lines, pivot } = s.figures[name]
   const [c, d] = [Math.cos((stand * Math.PI) / 2), Math.sin((stand * Math.PI) / 2)]
-  const k = s.scale * size
+  const k = s.scale
   const axes = [
     [k, 0, 0],
     [0, k * c, k * d],
@@ -450,14 +450,14 @@ const people = {
   text: 'Who made the plaque, drawn by Linda Salzman Sagan. The carbon and the oxygen in our bodies were made in stars. The raised hand is a sign of good will. It also shows a thumb, and how an arm moves.',
   parts: ['man', 'woman'],
   area: [1840, 530, 2880, 1840],
-  view: { x: 2370, y: 1700, z: 40, width: 104, height: 96, pitch: 74, yaw: -12 },
+  view: { x: 2370, y: 1700, z: 42, width: 108, height: 104, pitch: 60, yaw: -12 },
   draw(s) {
     // The hand follows the pointer, else it waves
     const goal = s.pointer ? clamp((s.pointer[0] - 0.3) * -3, -1, 1) : Math.sin(s.time * 3.6)
     s.memory.hand = mix(s.memory.hand ?? 0, goal * 0.32, 1 - Math.exp(-s.delta * 9))
     const [man, woman] = [s.rise(0), s.rise(0.25)]
-    const onMan = drawFigure(s, 'man', s.place(FEET.man), 0.95, man, s.memory.hand * man)
-    const onWoman = drawFigure(s, 'woman', s.place(FEET.woman), 0.95, woman)
+    const onMan = drawFigure(s, 'man', s.place(FEET.man), man, s.memory.hand * man)
+    const onWoman = drawFigure(s, 'woman', s.place(FEET.woman), woman)
     const alpha = s.rise(1.1)
     s.stage.label('Good will', onMan(1905, 540), { alpha })
     s.stage.label('Woman', onWoman(2630, 590), { alpha, detail: '1.68 m' })
@@ -476,7 +476,7 @@ const height = {
   draw(s) {
     const { stage } = s
     const stand = s.rise(0)
-    const onWoman = drawFigure(s, 'woman', s.place(FEET.woman), 1, stand)
+    const onWoman = drawFigure(s, 'woman', s.place(FEET.woman), stand)
     const tall = onWoman(2630, 640)[2] - 0.4
     const [x, y] = s.place([2900, 1822])
     const count = clamp((s.time - 1) / 0.3, 0, 8) * stand
