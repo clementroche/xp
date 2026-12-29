@@ -7,7 +7,6 @@ import { settings } from './settings.js'
 export const FLOATS = 20 // for each letter
 const SHORTEST = 2.5 // ems, no text on lines under this
 const SAMPLES = 64 // of a line, to find where its text was
-const FADE = 0.2 // ems, where a line ends
 const AWAY = 0.03 // from the surface, to see if a letter is hidden
 
 const clamp = (value) => Math.min(Math.max(value, 0), 1)
@@ -166,12 +165,11 @@ export function createWriter(shape) {
         const place = (axis) =>
           read(line.screen, 2, middle, axis) / 2 +
           (read(line.screen, 2, first, axis) + read(line.screen, 2, last, axis)) / 4
-        const end = clamp(Math.min(from, line.length - to) / FADE)
 
         const at = count * FLOATS
         data[at] = place(0)
         data[at + 1] = place(1)
-        data[at + 2] = read(line.scale, 1, middle, 0) * settings.size * end
+        data[at + 2] = read(line.scale, 1, middle, 0) * settings.size
         data[at + 3] = Math.atan2(y, x)
         data[at + 4] = cell[0]
         data[at + 5] = cell[1]

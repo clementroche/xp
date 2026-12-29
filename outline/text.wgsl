@@ -62,7 +62,7 @@ fn isClear(map: texture_depth_2d, seen: vec3f) -> f32 {
   return step(seen.z, textureLoad(map, vec2u(pixel), 0));
 }
 
-// How much of the letter nothing hides: it shrinks as it goes behind
+// A letter is there or not, from whether something hides most of it
 fn visibility(map: texture_depth_2d, letter: Letter) -> f32 {
   var clear = 0.0;
   for (var i = 0; i < LOOKS; i++) {
@@ -70,7 +70,7 @@ fn visibility(map: texture_depth_2d, letter: Letter) -> f32 {
     let side = min(u32(along), 1);
     clear += isClear(map, mix(letter.seen[side].xyz, letter.seen[side + 1].xyz, along - f32(side)));
   }
-  return mix(uniforms.hidden, 1, smoothstep(0.25, 0.9, clear / f32(LOOKS)));
+  return select(uniforms.hidden, 1, clear * 2 > f32(LOOKS));
 }
 
 struct Fragment {
