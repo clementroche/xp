@@ -41,7 +41,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let near = smoothstep(0.1, -0.15, dot(position, scene.ray));
   let push = exp(-gap * gap / (REACH * REACH)) * near * scene.touching;
   let speed = min(length(scene.wind), 8.0);
-  force += push * (away / max(gap, 0.02) * (5.0 + speed * 5.0)
+  force += push * (away / max(gap, 0.02) * (2.5 + speed * 5.0)
     + scene.wind * (2.0 + 5.0 * random)
     + normal * speed * 6.0 * other);
 
