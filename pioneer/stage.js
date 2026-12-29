@@ -18,6 +18,7 @@ export const PLAIN = 0
 export const SUN = 1
 export const GLASS = 2
 export const RING = 3
+export const STARS = 4
 export const PLANET = 10
 
 const isBlended = (kind) => kind === GLASS || kind === RING

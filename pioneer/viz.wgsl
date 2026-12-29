@@ -28,6 +28,7 @@ const PLAIN = 0u;
 const SUN = 1u;
 const GLASS = 2u;
 const RING = 3u;
+const STARS = 4u;
 const PLANET = 10u; // the first of nine
 
 fn toClip(p: vec3f) -> vec4f {
@@ -131,6 +132,7 @@ struct SolidVaryings {
   @location(4) @interpolate(flat) color: vec3f,
   @location(5) @interpolate(flat) kind: u32,
   @location(6) @interpolate(flat) look: vec4f,
+  @location(7) ray: vec3f, // from the eye, in the space of the solid
 }
 
 @vertex
@@ -149,6 +151,7 @@ fn solidVertex(vertex: Vertex, instance: Instance) -> SolidVaryings {
   let normal = instance.x * vertex.normal.x / dot(instance.x, instance.x)
     + instance.y * vertex.normal.y / dot(instance.y, instance.y)
     + instance.z * vertex.normal.z / dot(instance.z, instance.z);
+  let ray = world - getEye();
   return SolidVaryings(
     toClip(world),
     world,
@@ -158,6 +161,11 @@ fn solidVertex(vertex: Vertex, instance: Instance) -> SolidVaryings {
     instance.color,
     u32(instance.kind),
     instance.look,
+    vec3f(
+      dot(ray, instance.x) / dot(instance.x, instance.x),
+      dot(ray, instance.y) / dot(instance.y, instance.y),
+      dot(ray, instance.z) / dot(instance.z, instance.z),
+    ),
   );
 }
 
@@ -227,10 +235,53 @@ fn solidFragment(in: SolidVaryings) -> Solid {
   if (cover == 0) {
     discard;
   }
-  return Solid(shade(in), (1u << u32(round(cover * 4))) - 1);
+  let pixel = max(fwidth(in.local.x), fwidth(in.local.y));
+  return Solid(shade(in, pixel), (1u << u32(round(cover * 4))) - 1);
 }
 
-fn shade(in: SolidVaryings) -> vec4f {
+// One star in some of the cells of a plane
+fn starsAt(p: vec2f, cell: f32, pixel: f32, seed: f32) -> vec3f {
+  let id = floor(p / cell);
+  let luck = hash(vec3f(id, seed));
+  if (luck > 0.6) {
+    return vec3f(0);
+  }
+  let shift = vec2f(hash(vec3f(id, seed + 3)), hash(vec3f(id, seed + 7)));
+  let away = distance(p, (id + 0.2 + 0.6 * shift) * cell);
+  let bright = pow(hash(vec3f(id, seed + 11)), 5.0);
+  // At least a pixel wide, and weaker instead of smaller
+  let radius = cell * (0.022 + 0.05 * bright);
+  let width = max(radius, pixel * 0.8);
+  let power = (0.5 + 2.6 * bright) * radius * radius / (width * width);
+  let twinkle = 0.8 + 0.2 * sin(view.time * (1 + luck * 4) + luck * 90);
+  let color = mix(vec3f(1, 0.72, 0.42), vec3f(0.65, 0.85, 1), hash(vec3f(id, seed + 17)));
+  let core = exp(-away * away / (width * width));
+  let halo = exp(-away * away / (width * width * 9)) * 0.12;
+  return color * (core + halo) * power * twinkle;
+}
+
+// A window on a deep sky, which slides behind the outline when the camera moves
+fn deepSky(in: SolidVaryings, pixel: f32) -> vec3f {
+  let slope = in.ray.xy / max(abs(in.ray.z), length(in.ray) * 0.25);
+  let far = in.local.xy + slope * 420;
+  let seed = in.color.x; // no two figures have the same sky
+  let q = vec3f(far * 0.0042, seed + view.time * 0.012);
+  let warp = clouds(q * 0.8 + 3) - 0.5;
+  let gas = smoothstep(0.36, 0.7, clouds(q + warp * 2.2));
+  let dust = smoothstep(0.42, 0.68, clouds(q * 1.9 + warp * 3 + 31));
+  let tint = smoothstep(0.35, 0.65, noise(q * 0.7 + 17));
+  var color = vec3f(0.012, 0.02, 0.07);
+  color += gas * mix(vec3f(0.25, 0.045, 0.3), vec3f(0.015, 0.24, 0.42), tint);
+  color += gas * gas * mix(vec3f(0.3, 0.08, 0.16), vec3f(0.04, 0.16, 0.14), tint);
+  color *= 1 - dust * 0.72;
+  for (var i = 0; i < 6; i++) {
+    let depth = 60 + f32(i * i) * 90;
+    color += starsAt(in.local.xy + slope * depth, 66 - f32(i) * 9, pixel, f32(i) * 23 + seed);
+  }
+  return color;
+}
+
+fn shade(in: SolidVaryings, pixel: f32) -> vec4f {
   let ray = normalize(in.world - getEye());
   var n = normalize(in.normal);
   n = select(n, -n, dot(n, ray) > 0);
@@ -242,6 +293,12 @@ fn shade(in: SolidVaryings) -> vec4f {
     let grains = clouds(in.local * 5 + vec3f(0, 0, view.time * 0.25));
     let color = mix(vec3f(1.5, 0.5, 0.06), vec3f(2.0, 1.55, 0.75), grains * 0.7 + facing * 0.4);
     return encode(color * (0.55 + 0.5 * facing), 1);
+  }
+  if (in.kind == STARS) {
+    // Light runs along the outline
+    let edge = saturate(1 - abs(in.local.z) / 20);
+    let glow = pow(edge, 3.0) * vec3f(1.5, 0.85, 0.3) + edge * vec3f(0.22, 0.12, 0.05);
+    return encode(deepSky(in, pixel) + glow, 1);
   }
   if (in.kind == GLASS) {
     let edge = pow(1 - facing, 2.2);

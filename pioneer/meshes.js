@@ -105,31 +105,15 @@ export const createSolids = () => ({
   }),
 })
 
-// Makes a low relief of a figure of the plaque, like on a medal. The height of the surface solves
-// Poisson's equation inside of the outline, up to a flat top, and dips along the lines that separate
-// the limbs.
+// Makes the silhouette of a figure of the plaque, with soft edges. The height of the surface solves
+// Poisson's equation inside of the outline, up to a flat top.
 
 const CELL = 2.5 // units of plaque.svg
 const PAD = 8 // cells
 const GAP = 12 // units, the widest one that the drawing leaves in an outline
 const FLATNESS = 0.82
 const THICKNESS = 21 // units, of the relief
-const CREASE = 5 // units, the width of a line that separates
-const CREASE_HEIGHT = 5 // square of cells
 const SMOOTHING = 4 // passes, against the steps of the cells
-
-// The strokes of a drawing, which are where a line ends and another one starts
-function splitStrokes(segments) {
-  const strokes = []
-  let end
-  for (const segment of segments) {
-    const [ax, ay, , bx, by] = segment
-    if (!end || Math.hypot(ax - end[0], ay - end[1]) > 0.5) strokes.push([])
-    strokes.at(-1).push(segment)
-    end = [bx, by]
-  }
-  return strokes
-}
 
 function blur(values, width) {
   return values.map((_, i) => {
@@ -140,12 +124,8 @@ function blur(values, width) {
   })
 }
 
-// All the lines of the drawing are on the surface, and most of them also dig the relief. flat lists
-// the strokes that don't, by their order in the drawing, and isFace tells where none does.
-export function createFigure(segments, { feet, hand, flat, isFace }) {
-  const digging = splitStrokes(segments)
-    .filter((_, i) => !flat.includes(i))
-    .flat()
+// The lines of the drawing are on the surface
+export function createFigure(segments, { feet, hand }) {
   const xs = segments.flatMap(([ax, , , bx]) => [ax, bx])
   const ys = segments.flatMap(([, ay, , , by]) => [ay, by])
   const left = Math.min(...xs) - PAD * CELL
@@ -157,23 +137,13 @@ export function createFigure(segments, { feet, hand, flat, isFace }) {
   context.scale(1 / CELL, 1 / CELL)
   context.translate(-left, -top)
   context.lineCap = 'round'
-  // Gives an opacity, in every fourth value
-  const draw = (lines, lineWidth) => {
-    context.clearRect(left, top, width * CELL, height * CELL)
-    context.lineWidth = lineWidth
-    context.beginPath()
-    for (const [ax, ay, , bx, by] of lines) {
-      context.moveTo(ax, ay)
-      context.lineTo(bx, by)
-    }
-    context.stroke()
-    return context.getImageData(0, 0, width, height).data
+  context.lineWidth = GAP
+  for (const [ax, ay, , bx, by] of segments) {
+    context.moveTo(ax, ay)
+    context.lineTo(bx, by)
   }
-  const ink = draw(segments, GAP)
-  const creases = draw(
-    digging.filter(([ax, ay]) => !isFace(ax, ay)),
-    CREASE,
-  )
+  context.stroke()
+  const ink = context.getImageData(0, 0, width, height).data // the opacity is every fourth value
 
   const isOutside = new Uint8Array(width * height)
   const queue = [0]
@@ -216,7 +186,6 @@ export function createFigure(segments, { feet, hand, flat, isFace }) {
         const goal =
           (inflated[i - 1] + inflated[i + 1] + inflated[i - width] + inflated[i + width] + 2) / 4
         inflated[i] += (goal - inflated[i]) * 1.92
-        if (creases[i * 4 + 3] > 127) inflated[i] = Math.min(inflated[i], CREASE_HEIGHT)
       }
   let heights = inflated.map((v) => {
     const round = Math.sqrt(Math.max(v, 0)) * CELL * FLATNESS

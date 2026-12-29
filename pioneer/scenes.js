@@ -3,7 +3,7 @@
 // Facts: Sagan, Sagan & Drake, "A Message from Earth", Science, 1972.
 
 import { DISH_DEPTH } from './meshes.js'
-import { GLASS, PLANET, RING, SUN } from './stage.js'
+import { GLASS, PLANET, RING, STARS, SUN } from './stage.js'
 import { add, clamp, frameAlong, mix, mixPoints, normalize, scale, smooth } from './vector.js'
 
 const TAU = 2 * Math.PI
@@ -15,7 +15,7 @@ const FOIL = [0.95, 0.62, 0.22]
 const BLACK = [0.03, 0.03, 0.035]
 const BLUE = [0.16, 0.74, 1.05]
 const AMBER = [1.5, 0.7, 0.18]
-const DARK = [0.05, 0.035, 0.025]
+const LINE = [1.5, 1.15, 0.62]
 
 const range = (count) => Array.from({ length: count }, (_, i) => i)
 const spaced = (number) => String(number).replace(/\B(?=(\d{3})+$)/g, ' ')
@@ -403,16 +403,15 @@ const spacecraft = {
   },
 }
 
-// Man and woman, standing up from their drawing: a low relief in the same gold as the plaque, with
-// all the lines of the engraving
+// Man and woman, standing up from their drawing: silhouettes open on the stars that we are made of,
+// with all the lines of the engraving in light
 
 const FEET = { man: [2130, 1822], woman: [2630, 1822] }
 const HAND = { x: 1905, y: 850, right: 2010, length: 130 }
-const MAN_FLAT = [5, 32, 33, 34, 35, 36, 46, 47, 48, 49, 50, 59, 61, 62, 63, 64, 65, 66]
-const WOMAN_FLAT = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 55, 56]
+// sky is the seed of the stars inside
 export const FIGURES = {
-  man: { feet: FEET.man, hand: HAND, flat: MAN_FLAT, isFace: (x, y) => x > 2030 && y < 745 },
-  woman: { feet: FEET.woman, flat: WOMAN_FLAT, isFace: (x, y) => y < 850 },
+  man: { feet: FEET.man, hand: HAND, sky: 5 },
+  woman: { feet: FEET.woman, sky: 48 },
 }
 
 function drawFigure(s, name, feet, size, stand, bend = 0) {
@@ -426,7 +425,7 @@ function drawFigure(s, name, feet, size, stand, bend = 0) {
     [0, -k * d, k * c],
   ]
   const origin = up(feet, 0.4)
-  stage.mesh(name, axes, origin, FOIL, { gloss: 0.4, metal: 0.75, bend, pivot })
+  stage.mesh(name, axes, origin, [FIGURES[name].sky, 0, 0], { kind: STARS, bend, pivot })
   const place = ([x, y, z, weight]) => {
     if (weight) {
       const [dx, dy] = [x - pivot[0], y - pivot[1]]
@@ -434,16 +433,21 @@ function drawFigure(s, name, feet, size, stand, bend = 0) {
       x = pivot[0] + dx * cos - dy * sin
       y = pivot[1] + dx * sin + dy * cos
     }
-    return add(origin, scale(axes[0], x), scale(axes[1], y), scale(axes[2], z + 1.5))
+    return add(origin, scale(axes[0], x), scale(axes[1], y), scale(axes[2], z))
   }
-  for (const [a, b] of lines) stage.line(place(a), place(b), 0.17, DARK)
+  // On both faces
+  for (const side of [1, -1])
+    for (const [a, b] of lines) {
+      const [from, to] = [a, b].map(([x, y, z, weight]) => place([x, y, (z + 1.5) * side, weight]))
+      stage.line(from, to, 0.15, LINE)
+    }
   return (x, y, z = 0) => place([x - FEET[name][0], FEET[name][1] - y, z, 0])
 }
 
 const people = {
   id: 'people',
   title: 'Man and woman',
-  text: 'Who made the plaque, drawn by Linda Salzman Sagan. The raised hand is a sign of good will. Even if nobody understands it, it shows a thumb, and how an arm moves.',
+  text: 'Who made the plaque, drawn by Linda Salzman Sagan. The carbon and the oxygen in our bodies were made in stars. The raised hand is a sign of good will. It also shows a thumb, and how an arm moves.',
   parts: ['man', 'woman'],
   area: [1840, 530, 2880, 1840],
   view: { x: 2370, y: 1700, z: 40, width: 104, height: 96, pitch: 74, yaw: -12 },
