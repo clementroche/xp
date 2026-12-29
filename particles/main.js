@@ -22,7 +22,7 @@ const settings = {
   additive: false,
   jitter: 0, // how far a grain may be from its even place, 1 is the space between two grains
   count: 1024,
-  size: 0.045, // radius of a grain, when the radius of the sphere is 1
+  size: 0.028, // radius of a grain, when the radius of the sphere is 1
   sizeRandom: 0, // from 0 to 1, how much the size changes from a grain to another
   sizeNoise: 0, // the same, in patches that flow over the surface
   noiseScale: 1, // higher for smaller patches
