@@ -26,7 +26,7 @@ const settings = {
   additive: true,
   jitter: 5, // how far a grain may be from its even place, 1 is the space between two grains
   count: MAX_COUNT,
-  wander: 0.04, // how far a grain strays from its place over time, when the radius of the sphere is 1
+  wander: 0.06, // how far a grain strays from its place over time, when the radius of the sphere is 1
   wanderSpeed: 3, // in radians per second
   size: 0.002, // radius of a grain, when the radius of the sphere is 1
   sizeRandom: 0.38, // from 0 to 1, how much the size changes from a grain to another
