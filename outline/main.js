@@ -1,15 +1,12 @@
 import { CELL_SIZE, createAlphabet } from './alphabet.js'
+import { settings } from './settings.js'
 import { createShapes } from './shapes.js'
 import { Tween } from './tween.js'
-import { conjugate, multiply, normalize, rotate, turn } from './vector.js'
+import { conjugate, mix, multiply, normalize, rotate, turn } from './vector.js'
 import { createWriter, FLOATS } from './writer.js'
 
-const DISTANCE = 6 // from the eye to the shape
-const [NEAR, FAR] = [2, 12]
-const ZOOM = 2 // more for a bigger shape
-const SPIN = 0.22 // radians per second, when nobody drags
+const DEPTH = 2 // that the shapes stay in, around their center
 const DRAG = 0.006 // radians per CSS pixel
-const CHANGE = 1.5 // seconds, from a shape to the next
 const MOST_LETTERS = 4096
 const CLICK = 6 // CSS pixels, further is a drag
 
@@ -89,7 +86,7 @@ async function init() {
     }
     return {
       name: shape.name,
-      color: toColor(shape.color),
+      color: shape.color,
       rotation: orient(shape.view),
       write: createWriter(shape),
       vertices: upload(Float32Array.from(positions), GPUBufferUsage.VERTEX),
@@ -104,7 +101,7 @@ async function init() {
     minFilter: 'linear',
     mipmapFilter: 'linear',
   })
-  const uniforms = createBuffer(32, GPUBufferUsage.UNIFORM)
+  const uniforms = createBuffer(64, GPUBufferUsage.UNIFORM)
 
   // One for the shape that leaves, one for the shape that is there
   const layers = [0, 1].map(() => {
@@ -166,15 +163,15 @@ async function init() {
     const [width, height] = [canvas.clientWidth, canvas.clientHeight]
     const back = conjugate(rotation)
     return {
-      eye: rotate(back, [0, 0, DISTANCE]),
+      eye: rotate(back, [0, 0, settings.distance]),
       right: rotate(back, [1, 0, 0]),
       up: rotate(back, [0, 1, 0]),
       forward: rotate(back, [0, 0, -1]),
-      focal: Math.min(width, height * 0.9) * ZOOM,
+      focal: Math.min(width, height * 0.9) * settings.zoom * settings.distance,
       center: [width / 2, height * 0.47],
       size: [width, height],
-      near: NEAR,
-      far: FAR,
+      near: settings.distance - DEPTH,
+      far: settings.distance + DEPTH,
     }
   }
 
@@ -189,9 +186,9 @@ async function init() {
         ...camera.eye,
         camera.focal,
         ...camera.right,
-        NEAR,
+        camera.near,
         ...camera.up,
-        FAR,
+        camera.far,
         ...camera.forward,
         0,
         ...camera.size,
@@ -223,7 +220,9 @@ async function init() {
     }
     if (dragged) return
     turnShapes((rotation) => {
-      const spun = still.matches ? rotation : multiply(rotation, turn([0, 1, 0], SPIN * delta))
+      const spun = still.matches
+        ? rotation
+        : multiply(rotation, turn([0, 1, 0], settings.spin * delta))
       return multiply(dragBy(velocity[0] * delta, velocity[1] * delta), spun)
     })
   }
@@ -237,11 +236,17 @@ async function init() {
 
   function next(step = 1) {
     if (change.value < 1) return
+    settings.object = shapes[(current + step + shapes.length) % shapes.length].name
+  }
+
+  // Once the last change is over
+  function follow() {
+    if (change.value < 1 || settings.object === shapes[current].name) return
     last = current
-    current = (current + step + shapes.length) % shapes.length
+    current = shapes.findIndex(({ name }) => name === settings.object)
     change.value = 0
-    change.to(1, still.matches ? 0.001 : CHANGE, linear)
-    button.textContent = shapes[current].name
+    change.to(1, still.matches ? 0.001 : settings.duration, linear)
+    button.textContent = settings.object
   }
 
   let time
@@ -250,6 +255,7 @@ async function init() {
     const delta = Math.min((now - (time ?? now)) / 1000, 0.1)
     time = now
     resize()
+    follow()
     change.update(delta)
     move(delta)
 
@@ -270,11 +276,16 @@ async function init() {
         change.value,
         alphabet.cell,
         CELL_SIZE,
+        settings.hidden,
+        ...toColor(settings.ink),
+        settings.bend,
+        settings.delay,
       ]),
     )
     const amount = Math.min(Math.max((change.value - 0.25) * 2, 0), 1)
-    const [r, g, b] = shapes[current].color.map(
-      (value, i) => shapes[last].color[i] + (value - shapes[last].color[i]) * amount,
+    const [r, g, b] = mix(
+      ...[last, current].map((index) => toColor(settings[shapes[index].color])),
+      amount,
     )
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -327,13 +338,24 @@ async function init() {
     if (input.value.trim()) text = alphabet.write(input.value)
   })
   window.addEventListener('keydown', (event) => {
-    if (event.target === input) return
+    if (event.target !== document.body && event.target !== button) return
     if (event.key === 'ArrowRight') next()
     if (event.key === 'ArrowLeft') next(-1)
   })
 
-  button.textContent = shapes[current].name
+  button.textContent = settings.object
   requestAnimationFrame(frame)
+
+  if (/^(localhost|127\.0\.0\.1|\[::1\]|.+\.(local|localhost))$/.test(location.hostname)) {
+    const { createDebugger } = await import('./debug.js')
+    await createDebugger(settings, {
+      objects: shapes.map(({ name }) => name),
+      countLetters: () => layers[1].count,
+      onText: () => {
+        text = alphabet.write(input.value.trim() || input.defaultValue)
+      },
+    }).catch(console.error)
+  }
 }
 
 init().catch((error) => {

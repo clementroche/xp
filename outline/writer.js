@@ -2,10 +2,9 @@
 // lines looks for the text that was there at the last one, and continues it.
 
 import { createContour } from './contour.js'
+import { settings } from './settings.js'
 
 export const FLOATS = 20 // for each letter
-const SIZE = 0.076 // of the text, in units of the shape
-const FLOW = 1 // ems per second
 const SHORTEST = 2.5 // ems, no text on lines under this
 const SAMPLES = 64 // of a line, to find where its text was
 const FADE = 0.2 // ems, where a line ends
@@ -51,7 +50,7 @@ function project({ points, normals, closed }, camera) {
         line.screen[i * 2] - line.screen[i * 2 - 2],
         line.screen[i * 2 + 1] - line.screen[i * 2 - 1],
       )
-      line.before[i] = line.before[i - 1] + length / (scale * SIZE)
+      line.before[i] = line.before[i - 1] + length / (scale * settings.size)
     }
   }
   line.length = line.before[count - 1]
@@ -172,7 +171,7 @@ export function createWriter(shape) {
         const at = count * FLOATS
         data[at] = place(0)
         data[at + 1] = place(1)
-        data[at + 2] = read(line.scale, 1, middle, 0) * SIZE * end
+        data[at + 2] = read(line.scale, 1, middle, 0) * settings.size * end
         data[at + 3] = Math.atan2(y, x)
         data[at + 4] = cell[0]
         data[at + 5] = cell[1]
@@ -197,7 +196,7 @@ export function createWriter(shape) {
       const before = previous[part] ?? []
       return lines.map((line) => {
         const projected = follow(line, camera, before, text.length)
-        projected.phase -= FLOW * delta
+        projected.phase -= settings.flow * delta
         if (projected.length > SHORTEST) count = write(projected, text, data, count)
         return projected
       })

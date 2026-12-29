@@ -1,12 +1,13 @@
 // Draws the letters of a text in a texture, and says where each one goes on a straight line.
 // Lengths are in ems.
 
+import { settings } from './settings.js'
+
 const SIZE = 2048
 const CELL = 224 // pixels
 const EM = 160
 const COLUMNS = Math.floor(SIZE / CELL)
 const LEVELS = 6
-const FONT = `700 ${EM}px Archivo`
 
 export const CELL_SIZE = CELL / EM
 
@@ -24,8 +25,8 @@ export function createAlphabet(device) {
   })
 
   function style() {
-    context.font = FONT
-    context.fontStretch = 'semi-expanded'
+    context.font = `${settings.weight} ${EM}px Archivo`
+    context.fontStretch = settings.width
     context.fontKerning = 'normal'
     context.textAlign = 'center'
     context.fillStyle = '#fff'
@@ -74,7 +75,7 @@ export function createAlphabet(device) {
       }
       if (cells.has(character))
         letters.push({ start: length, width: width / EM, cell: cells.get(character) })
-      length += (width + kerning) / EM
+      length += (width + kerning) / EM + settings.spacing
     })
     upload()
     return { letters, length }

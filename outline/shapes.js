@@ -180,7 +180,7 @@ function asterisk() {
   const mesh = createMesh([...front, ...back, [0, 0, depth], [0, 0, -depth]], triangles)
   return {
     name: 'asterisk',
-    color: '#f0f0f0',
+    color: 'grey',
     view: [0.35, -0.5, 0],
     round: [],
     flat: [mesh],
@@ -215,7 +215,7 @@ function planet() {
   )
   return {
     name: 'planet',
-    color: '#e1ff00',
+    color: 'yellow',
     view: [0.6, 0, -0.35],
     round: [ellipsoid([0, 0, 0], [0.62, 0.62, 0.62])],
     flat: [skin(ring)],
@@ -245,7 +245,7 @@ function cup() {
   )
   return {
     name: 'cup',
-    color: '#f0f0f0',
+    color: 'grey',
     view: [0.5, -0.45, 0],
     round: [body, handle],
     flat: [],
@@ -261,7 +261,7 @@ function knot() {
   }
   return {
     name: 'knot',
-    color: '#e1ff00',
+    color: 'yellow',
     view: [-0.35, 0.3, 0],
     round: [tube(curve, 0.2, 360, { closed: true, sides: 40 })],
     flat: [],
@@ -284,7 +284,7 @@ function duck() {
     })
   return {
     name: 'duck',
-    color: '#f0f0f0',
+    color: 'grey',
     view: [0.15, -0.55, 0],
     round: [
       body,

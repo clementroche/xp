@@ -12,6 +12,10 @@ struct Uniforms {
   change: f32, // from one to the other, 0 to 1
   cell: f32, // of the texture
   cellSize: f32, // ems
+  hidden: f32, // size of the letters behind the shape
+  ink: vec3f,
+  bend: f32, // of their way
+  delay: f32, // of the last one to leave
 }
 
 struct Camera {
@@ -66,7 +70,7 @@ fn visibility(map: texture_depth_2d, letter: Letter) -> f32 {
     let side = min(u32(along), 1);
     clear += isClear(map, mix(letter.seen[side].xyz, letter.seen[side + 1].xyz, along - f32(side)));
   }
-  return smoothstep(0.25, 0.9, clear / f32(LOOKS));
+  return mix(uniforms.hidden, 1, smoothstep(0.25, 0.9, clear / f32(LOOKS)));
 }
 
 struct Fragment {
@@ -97,11 +101,11 @@ fn vertexLetter(@builtin(vertex_index) vertex: u32, @builtin(instance_index) ind
     if (sizeBefore < 1) { before.position = letter.position; before.angle = letter.angle; }
     if (size < 1) { letter.position = before.position; letter.angle = before.angle; }
 
-    let delay = random(f32(index)) * 0.35;
-    let linearTime = clamp((uniforms.change - delay) / 0.65, 0, 1);
+    let delay = random(f32(index)) * uniforms.delay;
+    let linearTime = clamp((uniforms.change - delay) / (1 - uniforms.delay), 0, 1);
     let time = linearTime * linearTime * linearTime * (linearTime * (linearTime * 6 - 15) + 10);
     let way = letter.position - before.position;
-    let bend = vec2f(-way.y, way.x) * (random(f32(index) + 0.5) - 0.5) * 0.7;
+    let bend = vec2f(-way.y, way.x) * (random(f32(index) + 0.5) - 0.5) * uniforms.bend;
     let turn = atan2(sin(letter.angle - before.angle), cos(letter.angle - before.angle));
     letter.position = before.position + way * time + bend * sin(time * 3.14159265);
     letter.angle = before.angle + turn * time;
@@ -119,5 +123,5 @@ fn vertexLetter(@builtin(vertex_index) vertex: u32, @builtin(instance_index) ind
 
 @fragment
 fn fragmentLetter(fragment: Fragment) -> @location(0) vec4f {
-  return vec4f(0, 0, 0, textureSample(alphabet, linear, fragment.uv).a);
+  return vec4f(uniforms.ink, textureSample(alphabet, linear, fragment.uv).a);
 }
