@@ -11,10 +11,9 @@ struct Vertex {
   @location(2) @interpolate(flat) ink: vec3f,
 }
 
-@vertex
-fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Vertex {
+// When the radius of a grain is 1. The position is in the world
+fn getSize(i: u32, position: vec3f) -> f32 {
   let random = homes[i].w;
-  let position = scene.rotation * grains[i].position;
   let height = length(position);
   let normal = position / max(height, 1e-4);
   let airborne = smoothstep(0.02, 0.25, abs(height - 1.0));
@@ -35,16 +34,32 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
   size = max(size, airborne);
   size *= 1.0 + (fract(random * 531.7) * 2.0 - 1.0) * scene.sizeRandom;
   // Noise makes patches of big and small grains that flow over the surface
-  size *= max(0.0, 1.0 + swirl(homes[i].xyz * scene.noiseScale, scene.time).x * scene.sizeNoise);
+  return size * max(0.0, 1.0 + swirl(homes[i].xyz * scene.noiseScale, scene.time).x * scene.sizeNoise);
+}
 
+// Red, green and blue are what cyan, magenta and yellow take away
+fn getInk(i: u32) -> vec3f {
+  return abs(scene.additive - INKS[min(u32(fract(homes[i].w * 7919.7) * 3.0), 2u)]);
+}
+
+// How much of a pixel a grain covers, at a distance from its center. A grain smaller than a pixel
+// gets lighter instead of flickering
+fn getCoverage(radius: f32, distance: f32) -> f32 {
+  let shown = max(radius, 0.5);
+  return saturate(shown + 0.5 - distance) * min(1.0, pow(radius / shown, 2.0));
+}
+
+@vertex
+fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Vertex {
+  let position = scene.rotation * grains[i].position;
+  let size = getSize(i, position);
   let depth = scene.distance - position.z;
   let radius = scene.radius * size / (scene.pixel * depth);
   let quad = vec2f(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
 
   var out: Vertex;
   out.radius = radius;
-  // Red, green and blue are what cyan, magenta and yellow take away
-  out.ink = abs(scene.additive - INKS[min(u32(fract(random * 7919.7) * 3.0), 2u)]);
+  out.ink = getInk(i);
   out.offset = quad * (radius + 1.0);
   let world = position.xy + out.offset * scene.pixel * depth;
   out.clip = vec4f(world * scene.scale, 0.0, depth);
@@ -55,10 +70,7 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
 
 @fragment
 fn fragment(in: Vertex) -> @location(0) vec4f {
-  // A grain smaller than a pixel gets lighter instead of flickering
-  let radius = max(in.radius, 0.5);
-  let edge = saturate(radius + 0.5 - length(in.offset));
-  let alpha = edge * min(1.0, pow(in.radius / radius, 2.0));
+  let alpha = getCoverage(in.radius, length(in.offset));
   // Inks multiply what is already there: two of them give blue, red or green, and all three give
   // black. Lights add up: two of them give yellow, cyan or magenta, and all three give white.
   let nothing = vec3f(1.0 - scene.additive);

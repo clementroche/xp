@@ -57,7 +57,7 @@ export async function createDebugger(settings, { maxCount }) {
     camera: {
       distance: [settings.distance, 1.5, 8, 0.1],
       spin: [settings.spin, -2, 2, 0.01],
-      blur: [settings.blur, 0, 0.98, 0.01],
+      trail: [settings.trail, 0, 1, 0.01],
     },
   })
 

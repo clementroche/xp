@@ -5,18 +5,21 @@ const MODES = {
   subtractive: {
     background: { r: 0.953, g: 0.949, b: 0.933, a: 1 },
     blend: { srcFactor: 'dst', dstFactor: 'zero' },
+    trailBlend: { operation: 'min', srcFactor: 'one', dstFactor: 'one' },
   },
   // Light in the dark: a grain adds its color
   additive: {
     background: { r: 0.031, g: 0.031, b: 0.035, a: 1 }, // same as in index.html
     blend: { srcFactor: 'one', dstFactor: 'one' },
+    trailBlend: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
   },
 }
 const FILL = 0.66 // how much of the smallest side of the screen the sphere takes
 const TILT = 0.32
-const TEXTURE_FORMAT = 'rgba16float'
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
+const HISTORY = 10 // how many past places a grain remembers
+const POINTS = HISTORY + 1 // of a trail, same as in trail.wgsl
 
 // The debug panel changes these
 const settings = {
@@ -32,7 +35,7 @@ const settings = {
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
-  blur: 0.8, // how much of the previous frame stays, from 0 to 1, at 60 frames per second
+  trail: 0.2, // how long the trail of a grain lasts, in seconds. 0 for no trail
 }
 
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
@@ -138,27 +141,38 @@ async function init() {
   const context = canvas.getContext('webgpu')
   context.configure({ device, format, alphaMode: 'opaque' })
 
-  const [grainsCode, moveCode, drawCode, blurCode] = await Promise.all(
-    ['./grains.wgsl', './move.wgsl', './draw.wgsl', './blur.wgsl'].map(loadText),
+  const [grainsCode, moveCode, drawCode, trailCode] = await Promise.all(
+    ['./grains.wgsl', './move.wgsl', './draw.wgsl', './trail.wgsl'].map(loadText),
   )
   const moveModule = device.createShaderModule({ label: 'move', code: grainsCode + moveCode })
-  const drawModule = device.createShaderModule({ label: 'draw', code: grainsCode + drawCode })
-  const blurModule = device.createShaderModule({ label: 'blur', code: blurCode })
+  const drawModule = device.createShaderModule({ label: 'draw', code: grainsCode + drawCode + trailCode })
 
   // In both modes, the order of the grains doesn't matter
   const modes = Object.values(MODES)
-  const [movePipeline, blurPipeline, ...drawPipelines] = await Promise.all([
+  const [movePipeline, rememberPipeline, ...drawPipelines] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: moveModule } }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: blurModule },
-      fragment: { module: blurModule, targets: [{ format }, { format: TEXTURE_FORMAT }] },
-    }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: drawModule, entryPoint: 'remember' } }),
+    ...modes.map(({ trailBlend }) =>
+      device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: drawModule, entryPoint: 'trailVertex' },
+        fragment: {
+          module: drawModule,
+          entryPoint: 'trailFragment',
+          targets: [{ format, blend: { color: trailBlend, alpha: trailBlend } }],
+        },
+        primitive: { topology: 'triangle-strip' },
+      }),
+    ),
     ...modes.map(({ blend }) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: drawModule },
-        fragment: { module: drawModule, targets: [{ format: TEXTURE_FORMAT, blend: { color: blend, alpha: blend } }] },
+        vertex: { module: drawModule, entryPoint: 'vertex' },
+        fragment: {
+          module: drawModule,
+          entryPoint: 'fragment',
+          targets: [{ format, blend: { color: blend, alpha: blend } }],
+        },
         primitive: { topology: 'triangle-strip' },
       }),
     ),
@@ -169,64 +183,61 @@ async function init() {
     device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 32, usage: STORAGE | COPY_DST }),
+    device.createBuffer({ size: (POINTS + 1) * 16, usage: UNIFORM | COPY_DST }),
+    device.createBuffer({ size: MAX_COUNT * HISTORY * 16, usage: STORAGE }),
   ]
   device.queue.writeBuffer(buffers[2], 0, createGrains())
-  const [moveGroup, ...drawGroups] = [movePipeline, ...drawPipelines].map((pipeline) =>
+  // Places are written at 4 and read at 5
+  const [scene, homes, grains, trail, places] = buffers.map((buffer) => ({ buffer }))
+  const createGroup = (pipeline, resources) =>
     device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
-    }),
+      entries: Object.entries(resources).map(([binding, resource]) => ({ binding: Number(binding), resource })),
+    })
+  const moveGroup = createGroup(movePipeline, [scene, homes, grains])
+  const rememberGroup = createGroup(rememberPipeline, { 0: scene, 2: grains, 3: trail, 4: places })
+  const trailPipelines = drawPipelines.splice(0, modes.length)
+  const trailGroups = trailPipelines.map((pipeline) =>
+    createGroup(pipeline, { 0: scene, 1: homes, 2: grains, 3: trail, 5: places }),
   )
-
-  const blurBuffer = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST })
-
-  // As big as the canvas: the grains alone, then two that take turns to keep the previous frame
-  let textures = []
-  let grainsView
-  let turns
-  let isFresh
-  function createTextures() {
-    textures.forEach((texture) => texture.destroy())
-    textures = Array.from({ length: 3 }, () =>
-      device.createTexture({
-        size: [canvas.width, canvas.height],
-        format: TEXTURE_FORMAT,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      }),
-    )
-    const [grains, a, b] = textures.map((texture) => texture.createView())
-    grainsView = grains
-    turns = [
-      [a, b],
-      [b, a],
-    ].map(([previous, kept]) => ({
-      kept,
-      group: device.createBindGroup({
-        layout: blurPipeline.getBindGroupLayout(0),
-        entries: [{ buffer: blurBuffer }, grains, previous].map((resource, binding) => ({ binding, resource })),
-      }),
-    }))
-    isFresh = true
-  }
+  const drawGroups = drawPipelines.map((pipeline) => createGroup(pipeline, [scene, homes, grains]))
 
   function resize() {
     const ratio = Math.min(window.devicePixelRatio, 2)
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
-    if (turns && canvas.width === width && canvas.height === height) return
+    if (canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
-    createTextures()
   }
 
   // Grains then travel to their new homes by themselves
   let placed
+  let memories = [] // when the grains were at each remembered place, the latest first
   function placeHomes() {
     const { count, jitter } = settings
     if (placed?.count === count && placed.jitter === jitter) return
+    // New grains have been nowhere yet
+    if (placed?.count !== count) memories = []
     placed = { count, jitter }
     device.queue.writeBuffer(buffers[1], 0, createHomes(settings))
+  }
+
+  // The points of the trails, see trail.wgsl
+  function getPoints() {
+    const points = [[-1, -1, 0, 1]]
+    let newer = { slot: -1, time }
+    for (const memory of memories) {
+      const age = time - memory.time
+      // The last point slides between two places, so that the end of a trail doesn't jump
+      const part = age > settings.trail ? (settings.trail - time + newer.time) / (newer.time - memory.time) : 1
+      points.push([newer.slot, memory.slot, part, Math.max(1 - age / settings.trail, 0) ** 2])
+      if (part < 1) break
+      newer = memory
+    }
+    while (points.length < POINTS) points.push(points.at(-1))
+    return points
   }
 
   let time = 0
@@ -268,11 +279,13 @@ async function init() {
     ]))
 
     const { background } = modes[mode]
-    // The same trail on every screen, whatever its frame rate
-    const opacity = isFresh ? 0 : settings.blur ** (delta * 60)
-    isFresh = false
+    const points = getPoints()
+    // Spaced so that all the places together are just enough for a trail
+    const remembers = !memories.length || time - memories[0].time >= settings.trail / (HISTORY - 1)
+    const slot = memories.length ? (memories[0].slot + 1) % HISTORY : 0
+    if (remembers) memories = [{ slot, time }, ...memories].slice(0, HISTORY)
     const { r, g, b } = background
-    device.queue.writeBuffer(blurBuffer, 0, new Float32Array([r, g, b, opacity, mode, 0, 0, 0]))
+    device.queue.writeBuffer(buffers[3], 0, new Float32Array([...points.flat(), r, g, b, slot]))
 
     const encoder = device.createCommandEncoder()
     const compute = encoder.beginComputePass()
@@ -281,24 +294,28 @@ async function init() {
     for (let i = 0; i < steps; i++) compute.dispatchWorkgroups(Math.ceil(count / 64))
     compute.end()
 
+    const view = context.getCurrentTexture().createView()
     const render = encoder.beginRenderPass({
-      colorAttachments: [{ view: grainsView, clearValue: background, loadOp: 'clear', storeOp: 'store' }],
+      colorAttachments: [{ view, clearValue: background, loadOp: 'clear', storeOp: 'store' }],
     })
     render.setPipeline(drawPipelines[mode])
     render.setBindGroup(0, drawGroups[mode])
     render.draw(4, count)
+    if (settings.trail) {
+      render.setPipeline(trailPipelines[mode])
+      render.setBindGroup(0, trailGroups[mode])
+      render.draw(POINTS * 2, count)
+    }
     render.end()
 
-    const [{ kept, group }] = turns
-    turns.reverse()
-    const views = [context.getCurrentTexture().createView(), kept]
-    const blur = encoder.beginRenderPass({
-      colorAttachments: views.map((view) => ({ view, loadOp: 'clear', storeOp: 'store' })),
-    })
-    blur.setPipeline(blurPipeline)
-    blur.setBindGroup(0, group)
-    blur.draw(3)
-    blur.end()
+    if (remembers) {
+      // After the trails, that still need the oldest place
+      const remember = encoder.beginComputePass()
+      remember.setPipeline(rememberPipeline)
+      remember.setBindGroup(0, rememberGroup)
+      remember.dispatchWorkgroups(Math.ceil(count / 64))
+      remember.end()
+    }
 
     device.queue.submit([encoder.finish()])
     requestAnimationFrame(frame)
