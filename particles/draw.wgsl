@@ -29,9 +29,13 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
   // sphere. Fewer of them show there.
   let ray = normalize(position - vec3f(0.0, 0.0, scene.distance));
   tone *= min(1.0, abs(dot(normal, ray)) * 1.8);
+  tone = mix(1.05, tone, scene.light); // above 1 so that every grain shows in full
 
   var size = smoothstep(random - 0.02, random + 0.03, tone);
-  size = max(size, airborne) * mix(0.75, 1.15, fract(random * 531.7));
+  size = max(size, airborne);
+  size *= 1.0 + (fract(random * 531.7) * 2.0 - 1.0) * scene.sizeRandom;
+  // Noise makes patches of big and small grains that flow over the surface
+  size *= max(0.0, 1.0 + swirl(homes[i].xyz * scene.noiseScale, scene.time).x * scene.sizeNoise);
 
   let depth = scene.distance - position.z;
   let radius = scene.radius * size / (scene.pixel * depth);

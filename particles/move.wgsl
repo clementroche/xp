@@ -4,13 +4,6 @@ const BLAST_REACH = 0.75;
 @group(0) @binding(1) var<storage, read> homes: array<vec4f>; // w is a random number
 @group(0) @binding(2) var<storage, read_write> grains: array<Grain>;
 
-// A smooth field that swirls and never settles
-fn swirl(p: vec3f, t: f32) -> vec3f {
-  let a = sin(p.yzx * 3.1 + vec3f(0.0, 2.1, 4.2) + t * 0.6);
-  let b = cos(p.zxy * 5.3 + a * 1.7 - t * 0.4);
-  return a * b.yzx + 0.5 * b;
-}
-
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -22,10 +15,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var position = grains[i].position;
   var velocity = grains[i].velocity;
 
-  // A few loose grains hover above the surface, most of them stay on it
+  // The surface ripples, and a few loose grains hover above it
   let field = swirl(normal, scene.time);
-  let loose = pow(other, 24.0);
-  let home = normal * (1.0 + loose * (0.12 + 0.1 * field.x)) + field * (0.006 + 0.07 * loose);
+  let loose = pow(other, 24.0) * scene.dust;
+  let home = normal * (1.0 + loose * (0.12 + 0.1 * field.x)) + field * (scene.ripple + 0.07 * loose);
 
   // Each grain comes home at its own pace
   var force = (home - position) * mix(9.0, 26.0, random) - velocity * mix(3.6, 6.0, other);

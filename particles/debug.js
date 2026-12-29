@@ -39,16 +39,28 @@ export async function createDebugger(settings, { maxCount }) {
   const dial = createDialKit('particles', {
     fps: { type: 'monitor', read: createCounter(), min: 0, decimals: 0, interval: 500 },
     additive: settings.additive,
+    light: [settings.light, 0, 1, 0.01],
     spread: {
       jitter: [settings.jitter, 0, 5, 0.01],
-      count: [settings.count, 1024, maxCount, 1024],
+      count: [settings.count, 256, maxCount, 256],
     },
-    look: {
-      size: [settings.size, 0.002, 0.04, 0.0005],
+    size: {
+      size: [settings.size, 0.002, 0.15, 0.0005],
+      sizeRandom: [settings.sizeRandom, 0, 1, 0.01],
+      sizeNoise: [settings.sizeNoise, 0, 1, 0.01],
+      noiseScale: [settings.noiseScale, 0.1, 5, 0.1],
+    },
+    elevation: {
+      ripple: [settings.ripple, 0, 0.3, 0.001],
+      dust: [settings.dust, 0, 5, 0.1],
+    },
+    camera: {
       distance: [settings.distance, 1.5, 8, 0.1],
       spin: [settings.spin, -2, 2, 0.01],
     },
   })
 
-  dial.subscribe(({ additive, spread, look }) => Object.assign(settings, { additive }, spread, look))
+  dial.subscribe(({ additive, light, spread, size, elevation, camera }) =>
+    Object.assign(settings, { additive, light }, spread, size, elevation, camera),
+  )
 }

@@ -13,6 +13,12 @@ struct Scene {
   pixel: f32, // size of a pixel, at a distance of 1
   radius: f32, // of a grain
   additive: f32, // 0 for inks on paper, 1 for lights in the dark
+  light: f32, // how much the light hides grains, from 0 to 1
+  sizeRandom: f32,
+  sizeNoise: f32,
+  noiseScale: f32,
+  ripple: f32, // how far the surface moves
+  dust: f32, // how far loose grains hover
 }
 
 struct Grain {
@@ -21,3 +27,10 @@ struct Grain {
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
+
+// A smooth field that swirls and never settles
+fn swirl(p: vec3f, t: f32) -> vec3f {
+  let a = sin(p.yzx * 3.1 + vec3f(0.0, 2.1, 4.2) + t * 0.6);
+  let b = cos(p.zxy * 5.3 + a * 1.7 - t * 0.4);
+  return a * b.yzx + 0.5 * b;
+}

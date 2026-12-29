@@ -20,9 +20,15 @@ const BLAST = 7
 // The debug panel changes these
 const settings = {
   additive: false,
-  jitter: 0.55, // how far a grain may be from its even place, 1 is the space between two grains
-  count: 2 ** 15,
-  size: 0.0125, // radius of a grain, when the radius of the sphere is 1
+  jitter: 0, // how far a grain may be from its even place, 1 is the space between two grains
+  count: 1024,
+  size: 0.045, // radius of a grain, when the radius of the sphere is 1
+  sizeRandom: 0, // from 0 to 1, how much the size changes from a grain to another
+  sizeNoise: 0, // the same, in patches that flow over the surface
+  noiseScale: 1, // higher for smaller patches
+  light: 0, // from 0 to 1, how much the light and the edge hide grains
+  ripple: 0, // how far the surface moves, when the radius of the sphere is 1
+  dust: 0, // how far a few loose grains hover, 1 is about a tenth of the radius
   distance: 2.4, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
 }
@@ -152,7 +158,7 @@ async function init() {
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
   const buffers = [
-    device.createBuffer({ size: 144, usage: UNIFORM | COPY_DST }),
+    device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 32, usage: STORAGE | COPY_DST }),
   ]
@@ -217,7 +223,8 @@ async function init() {
       ...toSphere([...pointer.wind, 0]), pointer.touching,
       ...toSphere(getHit(ray)), blast,
       (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
-      size, mode, 0, 0,
+      size, mode, settings.light, settings.sizeRandom,
+      settings.sizeNoise, settings.noiseScale, settings.ripple, settings.dust,
     ]))
 
     const encoder = device.createCommandEncoder()
