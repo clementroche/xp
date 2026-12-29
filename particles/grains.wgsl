@@ -11,6 +11,8 @@ struct Scene {
   scale: vec2f, // from the world to clip space, at a distance of 1
   distance: f32,
   pixel: f32, // size of a pixel, at a distance of 1
+  radius: f32, // of a grain
+  additive: f32, // 0 for inks on paper, 1 for lights in the dark
 }
 
 struct Grain {

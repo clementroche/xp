@@ -14,7 +14,7 @@ fn swirl(p: vec3f, t: f32) -> vec3f {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  if (i >= arrayLength(&homes)) { return; }
+  if (i >= arrayLength(&grains)) { return; }
 
   let normal = homes[i].xyz;
   let random = homes[i].w;

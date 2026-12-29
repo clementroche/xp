@@ -1,5 +1,4 @@
 const LIGHT = vec3f(-0.5, 0.62, 0.6);
-const RADIUS = 0.0125; // wide enough for neighbors to overlap, that is where inks mix
 const INKS = array(vec3f(0.0, 1.0, 1.0), vec3f(1.0, 0.0, 1.0), vec3f(1.0, 1.0, 0.0));
 
 @group(0) @binding(1) var<storage, read> homes: array<vec4f>;
@@ -20,8 +19,10 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
   let normal = position / max(height, 1e-4);
   let airborne = smoothstep(0.02, 0.25, abs(height - 1.0));
 
-  // Inks are never shaded: light only decides how many grains show
-  let light = dot(normal, normalize(LIGHT)) * 0.5 + 0.5;
+  // Colors are never shaded: light only decides how many grains show. Inks fill the shadow, lights
+  // fill the lit side
+  let facing = dot(normal, normalize(LIGHT)) * 0.5 + 0.5;
+  let light = mix(facing, 1.0 - facing, scene.additive);
   var tone = mix(1.0, 0.03, smoothstep(0.05, 0.95, light));
 
   // Seen from the side, the surface piles its grains up into an outline that flattens the
@@ -33,12 +34,13 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
   size = max(size, airborne) * mix(0.75, 1.15, fract(random * 531.7));
 
   let depth = scene.distance - position.z;
-  let radius = RADIUS * size / (scene.pixel * depth);
+  let radius = scene.radius * size / (scene.pixel * depth);
   let quad = vec2f(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
 
   var out: Vertex;
   out.radius = radius;
-  out.ink = INKS[min(u32(fract(random * 7919.7) * 3.0), 2u)];
+  // Red, green and blue are what cyan, magenta and yellow take away
+  out.ink = abs(scene.additive - INKS[min(u32(fract(random * 7919.7) * 3.0), 2u)]);
   out.offset = quad * (radius + 1.0);
   let world = position.xy + out.offset * scene.pixel * depth;
   out.clip = vec4f(world * scene.scale, 0.0, depth);
@@ -53,7 +55,8 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
   let radius = max(in.radius, 0.5);
   let edge = saturate(radius + 0.5 - length(in.offset));
   let alpha = edge * min(1.0, pow(in.radius / radius, 2.0));
-  // What is already there gets multiplied by this, so each ink takes its own light away:
-  // two of them give blue, red or green, and all three give black
-  return vec4f(mix(vec3f(1.0), in.ink, alpha), 1.0);
+  // Inks multiply what is already there: two of them give blue, red or green, and all three give
+  // black. Lights add up: two of them give yellow, cyan or magenta, and all three give white.
+  let nothing = vec3f(1.0 - scene.additive);
+  return vec4f(mix(nothing, in.ink, alpha), 1.0);
 }

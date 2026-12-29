@@ -1,39 +1,66 @@
-const COUNT = 2 ** 15
-const BACKGROUND = { r: 0.953, g: 0.949, b: 0.933, a: 1 } // same as in index.html
-const DISTANCE = 2.4 // from the eye to the center of the sphere, whose radius is 1. Close, so that the back looks smaller
+const MAX_COUNT = 2 ** 17
+
+const MODES = {
+  // Ink on paper: a grain takes its color away from what is already there
+  subtractive: {
+    background: { r: 0.953, g: 0.949, b: 0.933, a: 1 }, // same as in index.html
+    blend: { srcFactor: 'dst', dstFactor: 'zero' },
+  },
+  // Light in the dark: a grain adds its color
+  additive: {
+    background: { r: 0.03, g: 0.03, b: 0.035, a: 1 },
+    blend: { srcFactor: 'one', dstFactor: 'one' },
+  },
+}
 const FILL = 0.66 // how much of the smallest side of the screen the sphere takes
 const TILT = 0.32
-const SPIN = 0.25 // radians per second
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
 
-const FOCAL = FILL * Math.sqrt(DISTANCE ** 2 - 1)
+// The debug panel changes these
+const settings = {
+  additive: false,
+  jitter: 0.55, // how far a grain may be from its even place, 1 is the space between two grains
+  count: 2 ** 15,
+  size: 0.0125, // radius of a grain, when the radius of the sphere is 1
+  distance: 2.4, // from the eye to the center of the sphere. Close, so that the back looks smaller
+  spin: 0.25, // radians per second
+}
 
+const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
+
+const isLocal = /(^|\.)localhost$|\.local$|^127\./.test(location.hostname)
 const canvas = document.querySelector('canvas')
 const pointer = { x: 0, y: 0, previous: null, active: false, touching: 0, wind: [0, 0], blast: false }
 
-// Evenly spread over the sphere, then shaken so that no spiral shows
-function createHomes() {
-  const homes = new Float32Array(COUNT * 4)
+// Drawn once, so that a grain keeps its place, its ink and its threshold when the settings change
+const shakes = Float32Array.from({ length: MAX_COUNT * 3 }, () => Math.random() * 2 - 1)
+const randoms = Float32Array.from({ length: MAX_COUNT }, () => Math.random())
+
+// A Fibonacci sphere: evenly spread, then shaken so that no spiral shows
+function createHomes({ count, jitter }) {
+  const homes = new Float32Array(count * 4)
   const golden = Math.PI * (3 - Math.sqrt(5))
-  const spacing = Math.sqrt((4 * Math.PI) / COUNT)
-  const shake = () => (Math.random() - 0.5) * spacing * 1.1
-  for (let i = 0; i < COUNT; i++) {
-    const y = 1 - (2 * i + 1) / COUNT
-    const radius = Math.sqrt(1 - y * y)
+  const shake = jitter * Math.sqrt((4 * Math.PI) / count)
+  for (let i = 0; i < count; i++) {
+    const height = 1 - (2 * i + 1) / count
+    const radius = Math.sqrt(1 - height * height)
     const angle = i * golden
-    const point = [Math.cos(angle) * radius + shake(), y + shake(), Math.sin(angle) * radius + shake()]
-    const length = Math.hypot(...point)
-    homes.set([...point.map((v) => v / length), Math.random()], i * 4)
+    const x = Math.cos(angle) * radius + shakes[i * 3] * shake
+    const y = height + shakes[i * 3 + 1] * shake
+    const z = Math.sin(angle) * radius + shakes[i * 3 + 2] * shake
+    const length = Math.hypot(x, y, z)
+    homes.set([x / length, y / length, z / length, randoms[i]], i * 4)
   }
   return homes
 }
 
 // Grains start as a cloud and gather
-function createGrains(homes) {
-  const grains = new Float32Array(COUNT * 8)
+function createGrains() {
+  const homes = createHomes({ count: MAX_COUNT, jitter: 0 })
+  const grains = new Float32Array(MAX_COUNT * 8)
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  for (let i = 0; i < COUNT; i++) {
+  for (let i = 0; i < MAX_COUNT; i++) {
     const height = still ? 1 : 1.2 + 2 * Math.random() ** 2
     for (let axis = 0; axis < 3; axis++) {
       grains[i * 8 + axis] = homes[i * 4 + axis] * height + (still ? 0 : (Math.random() - 0.5) * 0.6)
@@ -44,7 +71,7 @@ function createGrains(homes) {
 
 function onPointerMove(event) {
   // In units of the world, on the plane that goes through the center of the sphere
-  const unit = (Math.min(window.innerWidth, window.innerHeight) / 2) * (FOCAL / DISTANCE)
+  const unit = (Math.min(window.innerWidth, window.innerHeight) / 2) * (getFocal() / settings.distance)
   pointer.x = (event.clientX - window.innerWidth / 2) / unit
   pointer.y = (window.innerHeight / 2 - event.clientY) / unit
   // A finger that lands comes from nowhere, it has no speed yet
@@ -81,10 +108,11 @@ const normalize = (v) => v.map((value) => value / Math.hypot(...v))
 
 // Where the pointer lands on the sphere, or the closest place when it misses
 function getHit(ray) {
-  const along = DISTANCE * -ray[2]
-  const inside = 1 - (DISTANCE ** 2 - along ** 2)
+  const { distance } = settings
+  const along = distance * -ray[2]
+  const inside = 1 - (distance ** 2 - along ** 2)
   const reach = along - Math.sqrt(Math.max(inside, 0))
-  return normalize([ray[0] * reach, ray[1] * reach, DISTANCE + ray[2] * reach])
+  return normalize([ray[0] * reach, ray[1] * reach, distance + ray[2] * reach])
 }
 
 const loadText = async (name) => {
@@ -108,31 +136,28 @@ async function init() {
   const moveModule = device.createShaderModule({ label: 'move', code: grainsCode + moveCode })
   const drawModule = device.createShaderModule({ label: 'draw', code: grainsCode + drawCode })
 
-  // Multiplies, like inks on paper. The order of the grains doesn't matter
-  const blend = { srcFactor: 'dst', dstFactor: 'zero' }
-  const [movePipeline, drawPipeline] = await Promise.all([
+  // In both modes, the order of the grains doesn't matter
+  const modes = Object.values(MODES)
+  const [movePipeline, ...drawPipelines] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: moveModule } }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: drawModule },
-      fragment: { module: drawModule, targets: [{ format, blend: { color: blend, alpha: blend } }] },
-      primitive: { topology: 'triangle-strip' },
-    }),
+    ...modes.map(({ blend }) =>
+      device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: drawModule },
+        fragment: { module: drawModule, targets: [{ format, blend: { color: blend, alpha: blend } }] },
+        primitive: { topology: 'triangle-strip' },
+      }),
+    ),
   ])
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
-  const createStorage = (data) => {
-    const buffer = device.createBuffer({ size: data.byteLength, usage: STORAGE | COPY_DST })
-    device.queue.writeBuffer(buffer, 0, data)
-    return buffer
-  }
-  const homes = createHomes()
   const buffers = [
-    device.createBuffer({ size: 128, usage: UNIFORM | COPY_DST }),
-    createStorage(homes),
-    createStorage(createGrains(homes)),
+    device.createBuffer({ size: 144, usage: UNIFORM | COPY_DST }),
+    device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
+    device.createBuffer({ size: MAX_COUNT * 32, usage: STORAGE | COPY_DST }),
   ]
-  const [moveGroup, drawGroup] = [movePipeline, drawPipeline].map((pipeline) =>
+  device.queue.writeBuffer(buffers[2], 0, createGrains())
+  const [moveGroup, ...drawGroups] = [movePipeline, ...drawPipelines].map((pipeline) =>
     device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
@@ -149,58 +174,75 @@ async function init() {
     canvas.height = height
   }
 
+  // Grains then travel to their new homes by themselves
+  let placed
+  function placeHomes() {
+    const { count, jitter } = settings
+    if (placed?.count === count && placed.jitter === jitter) return
+    placed = { count, jitter }
+    device.queue.writeBuffer(buffers[1], 0, createHomes(settings))
+  }
+
   let time = 0
+  let yaw = 0
   let last
 
   function frame(now) {
     const delta = Math.min((now - (last ?? now)) / 1000, 0.1)
     last = now
     time += delta
+    yaw += delta * settings.spin
 
     resize()
+    placeHomes()
     updatePointer(delta)
 
     const steps = Math.ceil(delta / STEP)
-    const rotation = getRotation(time * SPIN)
+    const rotation = getRotation(yaw)
     // The rotation keeps lengths, so its transpose brings the world back to the sphere's own space
     const toSphere = (v) => rotation.map((column) => dot(column, v))
-    const ray = normalize([pointer.x, pointer.y, -DISTANCE])
+    const ray = normalize([pointer.x, pointer.y, -settings.distance])
     const blast = steps && pointer.blast ? BLAST / steps : 0
     if (blast) pointer.blast = false
 
+    const { count, size, distance, additive } = settings
+    const mode = additive ? 1 : 0
+    const focal = getFocal()
     const side = Math.min(canvas.width, canvas.height)
     // prettier-ignore
     device.queue.writeBuffer(buffers[0], 0, new Float32Array([
       ...rotation.flatMap((column) => [...column, 0]),
-      ...toSphere([0, 0, DISTANCE]), time,
+      ...toSphere([0, 0, distance]), time,
       ...toSphere(ray), steps ? delta / steps : 0,
       ...toSphere([...pointer.wind, 0]), pointer.touching,
       ...toSphere(getHit(ray)), blast,
-      (FOCAL * side) / canvas.width, (FOCAL * side) / canvas.height, DISTANCE, 2 / (FOCAL * side),
+      (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
+      size, mode, 0, 0,
     ]))
 
     const encoder = device.createCommandEncoder()
     const compute = encoder.beginComputePass()
     compute.setPipeline(movePipeline)
     compute.setBindGroup(0, moveGroup)
-    for (let i = 0; i < steps; i++) compute.dispatchWorkgroups(COUNT / 64)
+    for (let i = 0; i < steps; i++) compute.dispatchWorkgroups(Math.ceil(count / 64))
     compute.end()
 
     const view = context.getCurrentTexture().createView()
     const render = encoder.beginRenderPass({
-      colorAttachments: [{ view, clearValue: BACKGROUND, loadOp: 'clear', storeOp: 'store' }],
+      colorAttachments: [{ view, clearValue: modes[mode].background, loadOp: 'clear', storeOp: 'store' }],
     })
-    render.setPipeline(drawPipeline)
-    render.setBindGroup(0, drawGroup)
-    render.draw(4, COUNT)
+    render.setPipeline(drawPipelines[mode])
+    render.setBindGroup(0, drawGroups[mode])
+    render.draw(4, count)
     render.end()
 
     device.queue.submit([encoder.finish()])
     requestAnimationFrame(frame)
   }
 
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerdown', (event) => {
+  // Only on the canvas, the debug panel has its own use of the pointer
+  canvas.addEventListener('pointermove', onPointerMove)
+  canvas.addEventListener('pointerdown', (event) => {
     onPointerMove(event)
     pointer.blast = true
   })
@@ -208,9 +250,15 @@ async function init() {
     if (event.pointerType !== 'mouse') onPointerLeave()
   })
   window.addEventListener('pointercancel', onPointerLeave)
-  document.documentElement.addEventListener('pointerleave', onPointerLeave)
+  canvas.addEventListener('pointerleave', onPointerLeave)
 
   requestAnimationFrame(frame)
+
+  if (isLocal) {
+    import('./debug.js')
+      .then(({ createDebugger }) => createDebugger(settings, { maxCount: MAX_COUNT }))
+      .catch(console.error)
+  }
 }
 
 init().catch((error) => {

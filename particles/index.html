@@ -17,7 +17,8 @@
           sans-serif;
       }
 
-      canvas {
+      /* These leave the debug panel alone */
+      body > canvas {
         display: block;
         width: 100%;
         height: 100%;
@@ -25,17 +26,17 @@
         user-select: none;
       }
 
-      p {
+      body > p {
         display: none;
         margin: 0;
         padding: 24px;
       }
 
-      .unsupported canvas {
+      .unsupported > canvas {
         display: none;
       }
 
-      .unsupported p {
+      .unsupported > p {
         display: block;
       }
     </style>
