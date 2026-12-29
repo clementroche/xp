@@ -407,11 +407,24 @@ const spacecraft = {
 // with all the lines of the engraving in light
 
 const FEET = { man: [2130, 1822], woman: [2630, 1822] }
-const HAND = { x: 1905, y: 850, right: 2010, length: 130 }
-// sky is the seed of the stars inside
+const HAND = {
+  x: 1905,
+  y: 850,
+  length: 130,
+  // On the left of the shoulder, then of the head
+  isPart: (x, y) => x < Math.min(1940 + Math.max(780 - y, 0) * 0.9, 2010),
+}
+// holes are points between the arms and the body, sky is the seed of the stars inside
 export const FIGURES = {
-  man: { feet: FEET.man, hand: HAND, sky: 5 },
-  woman: { feet: FEET.woman, sky: 48 },
+  man: { feet: FEET.man, holes: [[2243, 1060]], hand: HAND, sky: 5 },
+  woman: {
+    feet: FEET.woman,
+    holes: [
+      [2518, 1030],
+      [2692, 1060],
+    ],
+    sky: 48,
+  },
 }
 
 function drawFigure(s, name, feet, stand, bend = 0) {

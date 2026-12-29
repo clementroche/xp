@@ -111,6 +111,7 @@ export const createSolids = () => ({
 const CELL = 2.5 // units of plaque.svg
 const PAD = 8 // cells
 const GAP = 12 // units, the widest one that the drawing leaves in an outline
+const STROKE = 5 // units, the width of the lines
 const FLATNESS = 0.82
 const THICKNESS = 21 // units, of the relief
 const SMOOTHING = 4 // passes, against the steps of the cells
@@ -125,7 +126,7 @@ function blur(values, width) {
 }
 
 // The lines of the drawing are on the surface
-export function createFigure(segments, { feet, hand }) {
+export function createFigure(segments, { feet, holes, hand }) {
   const xs = segments.flatMap(([ax, , , bx]) => [ax, bx])
   const ys = segments.flatMap(([, ay, , , by]) => [ay, by])
   const left = Math.min(...xs) - PAD * CELL
@@ -137,44 +138,55 @@ export function createFigure(segments, { feet, hand }) {
   context.scale(1 / CELL, 1 / CELL)
   context.translate(-left, -top)
   context.lineCap = 'round'
-  context.lineWidth = GAP
-  for (const [ax, ay, , bx, by] of segments) {
-    context.moveTo(ax, ay)
-    context.lineTo(bx, by)
-  }
-  context.stroke()
-  const ink = context.getImageData(0, 0, width, height).data // the opacity is every fourth value
-
-  const isOutside = new Uint8Array(width * height)
-  const queue = [0]
-  isOutside[0] = 1
-  while (queue.length) {
-    const i = queue.pop()
-    const x = i % width
-    const y = (i - x) / width
-    for (const [nx, ny] of [
-      [x - 1, y],
-      [x + 1, y],
-      [x, y - 1],
-      [x, y + 1],
-    ]) {
-      const n = ny * width + nx
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height || isOutside[n] || ink[n * 4 + 3] > 127)
-        continue
-      isOutside[n] = 1
-      queue.push(n)
+  // The cells around some points, up to the lines. Then grows them to the middle of these lines.
+  const fill = (starts, lineWidth) => {
+    context.clearRect(left, top, width * CELL, height * CELL)
+    context.lineWidth = lineWidth
+    context.beginPath()
+    for (const [ax, ay, , bx, by] of segments) {
+      context.moveTo(ax, ay)
+      context.lineTo(bx, by)
     }
-  }
+    context.stroke()
+    const ink = context.getImageData(0, 0, width, height).data // the opacity is every fourth value
 
-  // The outline is the middle of these lines
-  for (let pass = 0; pass < GAP / 2 / CELL - 0.5; pass++) {
-    const previous = isOutside.slice()
-    // Diagonals every other time, to go as far in all directions
-    const neighbours = [-1, 1, -width, width]
-    if (pass % 2) neighbours.push(-width - 1, -width + 1, width - 1, width + 1)
-    for (let i = width + 1; i < previous.length - width - 1; i++)
-      if (neighbours.some((step) => previous[i + step])) isOutside[i] = 1
+    const filled = new Uint8Array(width * height)
+    const queue = [...starts]
+    for (const start of starts) filled[start] = 1
+    while (queue.length) {
+      const i = queue.pop()
+      const x = i % width
+      const y = (i - x) / width
+      for (const [nx, ny] of [
+        [x - 1, y],
+        [x + 1, y],
+        [x, y - 1],
+        [x, y + 1],
+      ]) {
+        const n = ny * width + nx
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || filled[n] || ink[n * 4 + 3] > 127)
+          continue
+        filled[n] = 1
+        queue.push(n)
+      }
+    }
+
+    for (let pass = 0; pass < lineWidth / 2 / CELL - 0.5; pass++) {
+      const previous = filled.slice()
+      // Diagonals every other time, to go as far in all directions
+      const neighbours = [-1, 1, -width, width]
+      if (pass % 2) neighbours.push(-width - 1, -width + 1, width - 1, width + 1)
+      for (let i = width + 1; i < previous.length - width - 1; i++)
+        if (neighbours.some((step) => previous[i + step])) filled[i] = 1
+    }
+    return filled
   }
+  const toCell = ([x, y]) => Math.floor((y - top) / CELL) * width + Math.floor((x - left) / CELL)
+  const isOutside = fill([0], GAP)
+  // Without gaps around them, and too narrow for wide lines
+  fill(holes.map(toCell), STROKE).forEach((v, i) => {
+    if (v) isOutside[i] = 1
+  })
 
   // Over-relaxation converges in a few dozen passes
   const inflated = new Float32Array(width * height)
@@ -199,7 +211,7 @@ export function createFigure(segments, { feet, hand }) {
   const at = (values, x, y) =>
     values[Math.min(Math.max(y, 0), height - 1) * width + Math.min(Math.max(x, 0), width - 1)]
   const toLocal = (x, y) => [x - feet[0], feet[1] - y]
-  const bend = (x, y) => (hand && x < hand.right ? smooth((hand.y - y) / hand.length) : 0)
+  const bend = (x, y) => (hand?.isPart(x, y) ? smooth((hand.y - y) / hand.length) : 0)
   const face = (side) => {
     const vertices = []
     const indices = []
