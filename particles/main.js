@@ -108,7 +108,8 @@ async function init() {
   const moveModule = device.createShaderModule({ label: 'move', code: grainsCode + moveCode })
   const drawModule = device.createShaderModule({ label: 'draw', code: grainsCode + drawCode })
 
-  const blend = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+  // Multiplies, like inks on paper. The order of the grains doesn't matter
+  const blend = { srcFactor: 'dst', dstFactor: 'zero' }
   const [movePipeline, drawPipeline] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: moveModule } }),
     device.createRenderPipelineAsync({
