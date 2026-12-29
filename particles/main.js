@@ -14,7 +14,6 @@ const MODES = {
 }
 const FILL = 0.66 // how much of the smallest side of the screen the sphere takes
 const TILT = 0.32
-const TILE = 48 // same as in blur.wgsl
 const TEXTURE_FORMAT = 'rgba16float'
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
@@ -33,7 +32,7 @@ const settings = {
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
-  blur: 0.04, // how long the shutter stays open, in seconds. 0 for no motion blur
+  blur: 0.8, // how much of the previous frame stays, from 0 to 1, at 60 frames per second
 }
 
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
@@ -144,30 +143,22 @@ async function init() {
   )
   const moveModule = device.createShaderModule({ label: 'move', code: grainsCode + moveCode })
   const drawModule = device.createShaderModule({ label: 'draw', code: grainsCode + drawCode })
-
   const blurModule = device.createShaderModule({ label: 'blur', code: blurCode })
 
   // In both modes, the order of the grains doesn't matter
   const modes = Object.values(MODES)
-  const add = { srcFactor: 'one', dstFactor: 'one' }
-  const [movePipeline, reducePipeline, spreadPipeline, blurPipeline, ...drawPipelines] = await Promise.all([
+  const [movePipeline, blurPipeline, ...drawPipelines] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: moveModule } }),
-    ...['reduce', 'spread'].map((entryPoint) =>
-      device.createComputePipelineAsync({ layout: 'auto', compute: { module: blurModule, entryPoint } }),
-    ),
     device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module: blurModule },
-      fragment: { module: blurModule, targets: [{ format }] },
+      fragment: { module: blurModule, targets: [{ format }, { format: TEXTURE_FORMAT }] },
     }),
     ...modes.map(({ blend }) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module: drawModule },
-        fragment: {
-          module: drawModule,
-          targets: [blend, add].map((mix) => ({ format: TEXTURE_FORMAT, blend: { color: mix, alpha: mix } })),
-        },
+        fragment: { module: drawModule, targets: [{ format: TEXTURE_FORMAT, blend: { color: blend, alpha: blend } }] },
         primitive: { topology: 'triangle-strip' },
       }),
     ),
@@ -175,7 +166,7 @@ async function init() {
 
   const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
   const buffers = [
-    device.createBuffer({ size: 176, usage: UNIFORM | COPY_DST }),
+    device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 32, usage: STORAGE | COPY_DST }),
   ]
@@ -187,38 +178,35 @@ async function init() {
     }),
   )
 
-  const backgroundBuffer = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST })
+  const blurBuffer = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST })
 
-  // The textures of the blur, as big as the canvas
-  let targets
-  function createTargets() {
-    targets?.textures.forEach((texture) => texture.destroy())
-    const { RENDER_ATTACHMENT, TEXTURE_BINDING, STORAGE_BINDING } = GPUTextureUsage
-    const createTexture = (size, usage) =>
-      device.createTexture({ size, format: TEXTURE_FORMAT, usage: usage | TEXTURE_BINDING })
-    const size = [canvas.width, canvas.height]
-    const tiles = size.map((side) => Math.ceil(side / TILE))
-    const textures = [
-      createTexture(size, RENDER_ATTACHMENT),
-      createTexture(size, RENDER_ATTACHMENT),
-      createTexture(tiles, STORAGE_BINDING),
-      createTexture(tiles, STORAGE_BINDING),
-    ]
-    const [color, velocity, longest, reach] = textures.map((texture) => texture.createView())
-    const bind = (pipeline, resources) =>
-      device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: Object.entries(resources).map(([binding, resource]) => ({ binding: Number(binding), resource })),
-      })
-    targets = {
-      textures,
-      tiles,
-      color,
-      velocity,
-      reduceGroup: bind(reducePipeline, { 0: velocity, 1: longest }),
-      spreadGroup: bind(spreadPipeline, { 0: longest, 1: reach }),
-      blurGroup: bind(blurPipeline, { 0: velocity, 2: color, 3: reach, 4: { buffer: backgroundBuffer } }),
-    }
+  // As big as the canvas: the grains alone, then two that take turns to keep the previous frame
+  let textures = []
+  let grainsView
+  let turns
+  let isFresh
+  function createTextures() {
+    textures.forEach((texture) => texture.destroy())
+    textures = Array.from({ length: 3 }, () =>
+      device.createTexture({
+        size: [canvas.width, canvas.height],
+        format: TEXTURE_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      }),
+    )
+    const [grains, a, b] = textures.map((texture) => texture.createView())
+    grainsView = grains
+    turns = [
+      [a, b],
+      [b, a],
+    ].map(([previous, kept]) => ({
+      kept,
+      group: device.createBindGroup({
+        layout: blurPipeline.getBindGroupLayout(0),
+        entries: [{ buffer: blurBuffer }, grains, previous].map((resource, binding) => ({ binding, resource })),
+      }),
+    }))
+    isFresh = true
   }
 
   function resize() {
@@ -226,10 +214,10 @@ async function init() {
     const limit = device.limits.maxTextureDimension2D
     const width = Math.max(1, Math.min(Math.round(canvas.clientWidth * ratio), limit))
     const height = Math.max(1, Math.min(Math.round(canvas.clientHeight * ratio), limit))
-    if (targets && canvas.width === width && canvas.height === height) return
+    if (turns && canvas.width === width && canvas.height === height) return
     canvas.width = width
     canvas.height = height
-    createTargets()
+    createTextures()
   }
 
   // Grains then travel to their new homes by themselves
@@ -277,11 +265,14 @@ async function init() {
       (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
       size, mode, settings.light, settings.sizeRandom,
       settings.sizeNoise, settings.noiseScale, settings.ripple, settings.dust,
-      settings.blur, settings.spin, 0, 0,
     ]))
 
     const { background } = modes[mode]
-    device.queue.writeBuffer(backgroundBuffer, 0, new Float32Array(Object.values(background)))
+    // The same trail on every screen, whatever its frame rate
+    const opacity = isFresh ? 0 : settings.blur ** (delta * 60)
+    isFresh = false
+    const { r, g, b } = background
+    device.queue.writeBuffer(blurBuffer, 0, new Float32Array([r, g, b, opacity, mode, 0, 0, 0]))
 
     const encoder = device.createCommandEncoder()
     const compute = encoder.beginComputePass()
@@ -291,29 +282,21 @@ async function init() {
     compute.end()
 
     const render = encoder.beginRenderPass({
-      colorAttachments: [
-        { view: targets.color, clearValue: background, loadOp: 'clear', storeOp: 'store' },
-        { view: targets.velocity, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' },
-      ],
+      colorAttachments: [{ view: grainsView, clearValue: background, loadOp: 'clear', storeOp: 'store' }],
     })
     render.setPipeline(drawPipelines[mode])
     render.setBindGroup(0, drawGroups[mode])
     render.draw(4, count)
     render.end()
 
-    const reduce = encoder.beginComputePass()
-    reduce.setPipeline(reducePipeline)
-    reduce.setBindGroup(0, targets.reduceGroup)
-    reduce.dispatchWorkgroups(...targets.tiles)
-    reduce.setPipeline(spreadPipeline)
-    reduce.setBindGroup(0, targets.spreadGroup)
-    reduce.dispatchWorkgroups(...targets.tiles.map((count) => Math.ceil(count / 8)))
-    reduce.end()
-
-    const view = context.getCurrentTexture().createView()
-    const blur = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] })
+    const [{ kept, group }] = turns
+    turns.reverse()
+    const views = [context.getCurrentTexture().createView(), kept]
+    const blur = encoder.beginRenderPass({
+      colorAttachments: views.map((view) => ({ view, loadOp: 'clear', storeOp: 'store' })),
+    })
     blur.setPipeline(blurPipeline)
-    blur.setBindGroup(0, targets.blurGroup)
+    blur.setBindGroup(0, group)
     blur.draw(3)
     blur.end()
 

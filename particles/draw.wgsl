@@ -1,8 +1,6 @@
 const LIGHT = vec3f(-0.5, 0.62, 0.6);
 const INKS = array(vec3f(0.0, 1.0, 1.0), vec3f(1.0, 0.0, 1.0), vec3f(1.0, 1.0, 0.0));
 
-const MAX_TRAIL = 96.0; // in pixels
-
 @group(0) @binding(1) var<storage, read> homes: array<vec4f>;
 @group(0) @binding(2) var<storage, read> grains: array<Grain>;
 
@@ -11,21 +9,6 @@ struct Vertex {
   @location(0) offset: vec2f, // from the center, in pixels
   @location(1) @interpolate(flat) radius: f32, // in pixels
   @location(2) @interpolate(flat) ink: vec3f,
-  @location(3) @interpolate(flat) velocity: vec2f, // see blur.wgsl
-}
-
-// Where a grain was when the shutter opened, in the world
-fn getStart(grain: Grain) -> vec3f {
-  let p = grain.position - grain.velocity * scene.blur;
-  let angle = -scene.spin * scene.blur;
-  let c = cos(angle);
-  let s = sin(angle);
-  return scene.rotation * vec3f(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
-}
-
-// In pixels, from the center of the screen
-fn project(position: vec3f) -> vec2f {
-  return position.xy / ((scene.distance - position.z) * scene.pixel);
 }
 
 @vertex
@@ -56,35 +39,22 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
 
   let depth = scene.distance - position.z;
   let radius = scene.radius * size / (scene.pixel * depth);
-  let start = getStart(grains[i]);
-  let center = project(position);
-  var trail = project(start) - center;
-  if (scene.distance - start.z < 0.3) { trail = vec2f(0.0); }
-
-  // Twice the angle, for blur.wgsl
-  let trailLength = max(length(trail), 1e-4);
-  let doubled = vec2f(trail.x * trail.x - trail.y * trail.y, 2.0 * trail.x * trail.y) / trailLength;
+  let quad = vec2f(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
 
   var out: Vertex;
   out.radius = radius;
+  // Red, green and blue are what cyan, magenta and yellow take away
   out.ink = abs(scene.additive - INKS[min(u32(fract(random * 7919.7) * 3.0), 2u)]);
-  // The screen has its y down, the world has it up
-  out.velocity = doubled * min(1.0, MAX_TRAIL / trailLength) * vec2f(1.0, -1.0);
-  let quad = vec2f(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
-  out.offset = quad * (max(radius, 0.5) + 1.0);
-  out.clip = vec4f((center + out.offset) * scene.pixel * scene.scale, 0.0, 1.0);
+  out.offset = quad * (radius + 1.0);
+  let world = position.xy + out.offset * scene.pixel * depth;
+  out.clip = vec4f(world * scene.scale, 0.0, depth);
   // Nothing to draw, or too close to the eye
   if (size < 0.02 || depth < 0.3) { out.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
   return out;
 }
 
-struct Pixel {
-  @location(0) color: vec4f,
-  @location(1) velocity: vec4f, // a sum, w is how many grains are in it
-}
-
 @fragment
-fn fragment(in: Vertex) -> Pixel {
+fn fragment(in: Vertex) -> @location(0) vec4f {
   // A grain smaller than a pixel gets lighter instead of flickering
   let radius = max(in.radius, 0.5);
   let edge = saturate(radius + 0.5 - length(in.offset));
@@ -92,8 +62,5 @@ fn fragment(in: Vertex) -> Pixel {
   // Inks multiply what is already there: two of them give blue, red or green, and all three give
   // black. Lights add up: two of them give yellow, cyan or magenta, and all three give white.
   let nothing = vec3f(1.0 - scene.additive);
-  var out: Pixel;
-  out.color = vec4f(mix(nothing, in.ink, alpha), 1.0);
-  out.velocity = vec4f(in.velocity, 0.0, 1.0) * alpha;
-  return out;
+  return vec4f(mix(nothing, in.ink, alpha), 1.0);
 }
