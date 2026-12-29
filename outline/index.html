@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>outline</title>
+    <style>
+      @font-face {
+        font-family: Archivo;
+        src: url('./font/archivo.woff2') format('woff2');
+        font-weight: 100 900;
+        font-stretch: 62% 125%;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #f0f0f0;
+        color: #000;
+        font:
+          700 16px/1.4 Archivo,
+          sans-serif;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+      }
+
+      canvas:active {
+        cursor: grabbing;
+      }
+
+      form {
+        position: fixed;
+        right: 24px;
+        bottom: 24px;
+        left: 24px;
+        display: flex;
+        justify-content: space-between;
+        gap: 24px;
+        pointer-events: none;
+      }
+
+      input,
+      button {
+        height: 40px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        pointer-events: auto;
+      }
+
+      input {
+        flex: 1;
+        min-width: 0;
+        max-width: 480px;
+        border-bottom: 2px solid;
+        outline: none;
+      }
+
+      input:focus-visible {
+        border-bottom-width: 4px;
+      }
+
+      button {
+        padding: 0 4px;
+        cursor: pointer;
+      }
+
+      button:focus-visible {
+        outline: 2px solid;
+      }
+
+      p {
+        display: none;
+        margin: 0;
+        padding: 24px;
+      }
+
+      .unsupported canvas,
+      .unsupported form {
+        display: none;
+      }
+
+      .unsupported p {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <form>
+      <input
+        value="There is no object here, only words around it."
+        aria-label="Text of the outline"
+        maxlength="120"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button type="button" aria-label="Next object"></button>
+    </form>
+    <p>This experiment needs a browser with WebGPU.</p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
