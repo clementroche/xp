@@ -1,5 +1,5 @@
 const LIGHT = vec3f(-0.5, 0.62, 0.6);
-const RADIUS = 0.0056; // wide enough for neighbors to overlap, that is where inks mix
+const RADIUS = 0.0085; // wide enough for neighbors to overlap, that is where inks mix
 const INKS = array(vec3f(0.0, 1.0, 1.0), vec3f(1.0, 0.0, 1.0), vec3f(1.0, 1.0, 0.0));
 
 @group(0) @binding(1) var<storage, read> homes: array<vec4f>;
@@ -22,17 +22,15 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
 
   // Inks are never shaded: light only decides how many grains show
   let light = dot(normal, normalize(LIGHT)) * 0.5 + 0.5;
-  let tone = mix(1.0, 0.1, pow(light, 1.3));
+  var tone = mix(1.0, 0.1, pow(light, 1.3));
+
+  // Seen from the side, the surface piles its grains up into an outline that flattens the
+  // sphere. Fewer of them show there.
+  let ray = normalize(position - vec3f(0.0, 0.0, scene.distance));
+  tone *= min(1.0, abs(dot(normal, ray)) * 1.8);
+
   var size = smoothstep(random - 0.04, random + 0.08, tone);
   size = max(size, airborne) * mix(0.75, 1.15, fract(random * 531.7));
-
-  // The sphere hides the grains behind it
-  let eye = vec3f(0.0, 0.0, scene.distance);
-  let ray = normalize(position - eye);
-  let beyond = dot(position, ray);
-  let offCenter = length(position - ray * beyond);
-  let hidden = smoothstep(0.0, 0.08, beyond) * smoothstep(1.0, 0.985, offCenter);
-  size *= 1.0 - hidden * (1.0 - smoothstep(0.1, 0.4, height - 1.0));
 
   let depth = scene.distance - position.z;
   let radius = RADIUS * size / (scene.pixel * depth);

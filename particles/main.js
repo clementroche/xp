@@ -1,9 +1,9 @@
-const COUNT = 2 ** 18
+const COUNT = 2 ** 16
 const BACKGROUND = { r: 0.953, g: 0.949, b: 0.933, a: 1 } // same as in index.html
-const DISTANCE = 5 // from the eye to the center of the sphere, whose radius is 1
+const DISTANCE = 2.6 // from the eye to the center of the sphere, whose radius is 1. Close, so that the back looks smaller
 const FILL = 0.66 // how much of the smallest side of the screen the sphere takes
 const TILT = 0.32
-const SPIN = 0.12 // radians per second
+const SPIN = 0.25 // radians per second
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
 
