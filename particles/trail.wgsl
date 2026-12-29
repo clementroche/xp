@@ -1,12 +1,12 @@
 // Each grain remembers its last places, and a ribbon that fades goes through them. This code comes
 // after draw.wgsl.
 
-const POINTS = 11; // same as in main.js
+const MAX_POINTS = 65; // same as in main.js
 
 struct Trail {
   // From the grain to the end of its trail. Each point is between two places, x and y, z is how far
   // from the first to the second, and w is how much of the grain's color is left.
-  points: array<vec4f, POINTS>,
+  points: array<vec4f, MAX_POINTS>,
   background: vec3f,
   slot: f32, // where to write the current place
 }
@@ -33,7 +33,7 @@ fn getDepth(position: vec3f) -> f32 {
 }
 
 fn getPoint(i: u32, index: i32) -> vec3f {
-  let point = trail.points[clamp(index, 0, POINTS - 1)];
+  let point = trail.points[clamp(index, 0, MAX_POINTS - 1)];
   return mix(getPlace(i, point.x), getPlace(i, point.y), point.z);
 }
 

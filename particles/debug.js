@@ -28,7 +28,7 @@ function createCounter() {
   return () => rate
 }
 
-export async function createDebugger(settings, { maxCount }) {
+export async function createDebugger(settings, { maxCount, maxHistory }) {
   await Promise.all([
     load('link', { rel: 'stylesheet', href: getUrl('styles.css') }),
     load('script', { src: getUrl('browser.global.js') }),
@@ -60,11 +60,14 @@ export async function createDebugger(settings, { maxCount }) {
     camera: {
       distance: [settings.distance, 1.5, 8, 0.1],
       spin: [settings.spin, -2, 2, 0.01],
+    },
+    trail: {
       trail: [settings.trail, 0, 1, 0.01],
+      history: [settings.history, 2, maxHistory, 1],
     },
   })
 
-  dial.subscribe(({ additive, light, spread, size, elevation, pointer, camera }) =>
-    Object.assign(settings, { additive, light }, spread, size, elevation, pointer, camera),
+  dial.subscribe(({ additive, light, spread, size, elevation, pointer, camera, trail }) =>
+    Object.assign(settings, { additive, light }, spread, size, elevation, pointer, camera, trail),
   )
 }
