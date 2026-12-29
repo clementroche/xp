@@ -31,7 +31,7 @@ const settings = {
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
-  blur: 0.08, // how long the shutter stays open, in seconds. 0 for no motion blur
+  blur: 0.04, // how long the shutter stays open, in seconds. 0 for no motion blur
 }
 
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)

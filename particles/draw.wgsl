@@ -83,9 +83,10 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
   let radius = max(in.radius, 0.5);
   let t = saturate(dot(in.offset, in.trail) / max(dot(in.trail, in.trail), 1e-6));
   let edge = saturate(radius + 0.5 - length(in.offset - in.trail * t));
-  // A moving grain spreads the same color over its whole path, so it gets lighter
+  // A moving grain spreads its color over its whole path, so it gets fainter. The square root keeps
+  // fast ones in sight, a real shutter would make them fade more.
   let area = 3.1416 * radius;
-  let exposure = area / (area + 2.0 * length(in.trail));
+  let exposure = sqrt(area / (area + 2.0 * length(in.trail)));
   let alpha = edge * min(1.0, pow(in.radius / radius, 2.0)) * exposure;
   // Inks multiply what is already there: two of them give blue, red or green, and all three give
   // black. Lights add up: two of them give yellow, cyan or magenta, and all three give white.
