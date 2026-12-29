@@ -3,12 +3,12 @@ const MAX_COUNT = 2 ** 17
 const MODES = {
   // Ink on paper: a grain takes its color away from what is already there
   subtractive: {
-    background: { r: 0.953, g: 0.949, b: 0.933, a: 1 }, // same as in index.html
+    background: { r: 0.953, g: 0.949, b: 0.933, a: 1 },
     blend: { srcFactor: 'dst', dstFactor: 'zero' },
   },
   // Light in the dark: a grain adds its color
   additive: {
-    background: { r: 0.03, g: 0.03, b: 0.035, a: 1 },
+    background: { r: 0.031, g: 0.031, b: 0.035, a: 1 }, // same as in index.html
     blend: { srcFactor: 'one', dstFactor: 'one' },
   },
 }
@@ -19,17 +19,17 @@ const BLAST = 7
 
 // The debug panel changes these
 const settings = {
-  additive: false,
-  jitter: 0, // how far a grain may be from its even place, 1 is the space between two grains
-  count: 1024,
-  size: 0.028, // radius of a grain, when the radius of the sphere is 1
-  sizeRandom: 0, // from 0 to 1, how much the size changes from a grain to another
+  additive: true,
+  jitter: 5, // how far a grain may be from its even place, 1 is the space between two grains
+  count: MAX_COUNT,
+  size: 0.002, // radius of a grain, when the radius of the sphere is 1
+  sizeRandom: 0.38, // from 0 to 1, how much the size changes from a grain to another
   sizeNoise: 0, // the same, in patches that flow over the surface
-  noiseScale: 1, // higher for smaller patches
+  noiseScale: 0.1, // higher for smaller patches
   light: 0, // from 0 to 1, how much the light and the edge hide grains
   ripple: 0, // how far the surface moves, when the radius of the sphere is 1
-  dust: 0, // how far a few loose grains hover, 1 is about a tenth of the radius
-  distance: 2.4, // from the eye to the center of the sphere. Close, so that the back looks smaller
+  dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
+  distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
 }
 
