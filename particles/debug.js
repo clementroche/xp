@@ -28,7 +28,7 @@ function createCounter() {
   return () => rate
 }
 
-export async function createDebugger(settings, { maxCount, maxHistory }) {
+export async function createDebugger(settings, { maxCount }) {
   await Promise.all([
     load('link', { rel: 'stylesheet', href: getUrl('styles.css') }),
     load('script', { src: getUrl('browser.global.js') }),
@@ -41,6 +41,7 @@ export async function createDebugger(settings, { maxCount, maxHistory }) {
     additive: settings.additive,
     light: [settings.light, 0, 1, 0.01],
     filmGrain: [settings.filmGrain, 0, 1, 0.01],
+    trail: [settings.trail, 0, 1, 0.01],
     spread: {
       jitter: [settings.jitter, 0, 10, 0.01],
       count: [settings.count, 256, maxCount, 256],
@@ -64,13 +65,9 @@ export async function createDebugger(settings, { maxCount, maxHistory }) {
       distance: [settings.distance, 1.5, 8, 0.1],
       spin: [settings.spin, -2, 2, 0.01],
     },
-    trail: {
-      trail: [settings.trail, 0, 1, 0.01],
-      history: [settings.history, 2, maxHistory, 1],
-    },
   })
 
-  dial.subscribe(({ additive, light, filmGrain, spread, size, elevation, pointer, camera, trail }) =>
-    Object.assign(settings, { additive, light, filmGrain }, spread, size, elevation, pointer, camera, trail),
+  dial.subscribe(({ additive, light, filmGrain, trail, spread, size, elevation, pointer, camera }) =>
+    Object.assign(settings, { additive, light, filmGrain, trail }, spread, size, elevation, pointer, camera),
   )
 }

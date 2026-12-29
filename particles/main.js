@@ -20,6 +20,8 @@ const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
 const FILM_RATE = 24 // how many times per second the film grain changes
 const MAX_HISTORY = 64 // as many as fit in a buffer that any graphics card takes
+// Places per second in a trail. A bit more than 60, so that a screen at 60 Hz remembers every frame
+const HISTORY_RATE = 75
 const MAX_POINTS = MAX_HISTORY + 1 // of a trail, same as in trail.wgsl
 
 // The debug panel changes these
@@ -41,7 +43,6 @@ const settings = {
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
   trail: 0.2, // how long the trail of a grain lasts, in seconds. 0 for no trail
-  history: 10, // how many past places a grain remembers, at most one per frame
 }
 
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
@@ -190,7 +191,7 @@ async function init() {
     ),
   ])
 
-  const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
+  const { UNIFORM, STORAGE, COPY_SRC, COPY_DST } = GPUBufferUsage
   const buffers = [
     device.createBuffer({ size: 176, usage: UNIFORM | COPY_DST }),
     device.createBuffer({ size: MAX_COUNT * 16, usage: STORAGE | COPY_DST }),
@@ -208,18 +209,27 @@ async function init() {
   const trailPipelines = drawPipelines.splice(0, modes.length)
   const drawGroups = drawPipelines.map((pipeline) => createGroup(pipeline, [scene, homes, grains]))
 
-  // The places that the grains remember. The buffer is only as big as needed
-  let memories = [] // when they were there, the latest first
-  let history
+  // The places that the grains remember. The buffer grows with the trails and keeps what is in it, so
+  // that they don't blink when their length changes
+  let memories = [] // the slot of each place and when the grains were there, the latest first
+  let history // how many places the trails need
+  let slots = 0 // how many the buffer has
   let places
   let rememberGroup
   let trailGroups
-  function createHistory() {
-    if (history === settings.history) return
-    history = settings.history
-    memories = []
-    places?.destroy()
-    places = device.createBuffer({ size: MAX_COUNT * history * 16, usage: STORAGE })
+  function updateHistory() {
+    history = Math.min(Math.max(Math.ceil(settings.trail * HISTORY_RATE) + 1, 2), MAX_HISTORY)
+    memories = memories.slice(0, history)
+    if (history <= slots) return
+    const previous = places
+    places = device.createBuffer({ size: MAX_COUNT * history * 16, usage: STORAGE | COPY_SRC | COPY_DST })
+    if (previous) {
+      const encoder = device.createCommandEncoder()
+      encoder.copyBufferToBuffer(previous, 0, places, 0, previous.size)
+      device.queue.submit([encoder.finish()])
+      previous.destroy()
+    }
+    slots = history
     // Written at 4 and read at 5
     rememberGroup = createGroup(rememberPipeline, { 0: scene, 2: grains, 3: trail, 4: { buffer: places } })
     trailGroups = trailPipelines.map((pipeline) =>
@@ -293,7 +303,7 @@ async function init() {
 
     resize()
     placeHomes()
-    createHistory()
+    updateHistory()
     updatePointer(delta)
 
     const steps = Math.ceil(delta / STEP)
@@ -325,7 +335,10 @@ async function init() {
     const points = getPoints()
     // Spaced so that all the places together are just enough for a trail
     const remembers = !memories.length || time - memories[0].time >= settings.trail / (history - 1)
-    const slot = memories.length ? (memories[0].slot + 1) % history : 0
+    // The first slot that no trail needs anymore
+    const used = new Set(memories.slice(0, history - 1).map((memory) => memory.slot))
+    let slot = 0
+    while (used.has(slot)) slot++
     if (remembers) memories = [{ slot, time }, ...memories].slice(0, history)
     const { r, g, b } = background
     device.queue.writeBuffer(buffers[3], 0, new Float32Array([...points.flat(), r, g, b, slot]))
@@ -391,7 +404,7 @@ async function init() {
 
   if (isLocal) {
     import('./debug.js')
-      .then(({ createDebugger }) => createDebugger(settings, { maxCount: MAX_COUNT, maxHistory: MAX_HISTORY }))
+      .then(({ createDebugger }) => createDebugger(settings, { maxCount: MAX_COUNT }))
       .catch(console.error)
   }
 }
