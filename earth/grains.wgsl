@@ -22,6 +22,7 @@ struct Scene {
   wander: f32, // how far a grain strays from its place on the surface
   wanderTime: f32,
   back: f32, // how much of the far side shows through the globe, from 0 to 1
+  shape: f32, // of the grains, see getEdge in draw.wgsl
 }
 
 struct Grain {
