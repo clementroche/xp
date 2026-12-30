@@ -18,7 +18,6 @@ const FILL = 0.76 // how much of the smallest side of the screen the sphere take
 const START = { longitude: 15, latitude: 18 } // what faces the eye at first, in degrees
 const MAX_TILT = 1.4 // in radians, short of the poles
 const DRAG = 6 // how far the pointer goes before it is a drag and not a click, in pixels
-const CALM = 0.25 // how slow a throw gets before the trails come back, in radians per second
 const MAX_THROW = 2.5 // radians per second, faster would smear the map
 const STEP = 1 / 90 // longest step of the simulation, in seconds
 const BLAST = 7
@@ -364,8 +363,8 @@ async function init() {
     for (const memory of memories) {
       const age = time - memory.time
       // The last point slides between two places, so that the end of a trail doesn't jump
-      const part = age > trailLength ? (trailLength - time + newer.time) / (newer.time - memory.time) : 1
-      points.push([newer.slot, memory.slot, part, Math.max(1 - age / trailLength, 0) ** 2])
+      const part = age > settings.trail ? (settings.trail - time + newer.time) / (newer.time - memory.time) : 1
+      points.push([newer.slot, memory.slot, part, Math.max(1 - age / settings.trail, 0) ** 2])
       if (part < 1) break
       newer = memory
     }
@@ -374,7 +373,6 @@ async function init() {
   }
 
   let time = 0
-  let trailLength = 0 // in seconds
   let wanderTime = 0
   let last
 
@@ -385,10 +383,6 @@ async function init() {
     // A throw slows down until only the spin is left
     view.speed *= Math.exp(-1.6 * delta)
     if (!pointer.drag) view.yaw += delta * (settings.spin + view.speed)
-    // No trails while the globe is dragged or thrown, they would smear the map. They then grow back as
-    // time goes, so that they never show the turn
-    const turning = pointer.drag?.moved || Math.abs(view.speed) > CALM
-    trailLength = turning ? 0 : Math.min(trailLength + delta, settings.trail)
     wanderTime += delta * settings.wanderSpeed
 
     resize()
@@ -451,7 +445,7 @@ async function init() {
     render.setPipeline(drawPipelines[mode])
     render.setBindGroup(0, drawGroups[mode])
     render.draw(4, count)
-    if (trailLength) {
+    if (settings.trail) {
       render.setPipeline(trailPipelines[mode])
       render.setBindGroup(0, trailGroups[mode])
       render.draw((history + 1) * 2, count)
