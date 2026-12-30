@@ -5,3 +5,5 @@ outline/debug.js
 outline/vendor/
 earth/debug.js
 earth/vendor/
+relief/debug.js
+relief/vendor/
