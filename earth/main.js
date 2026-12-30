@@ -15,8 +15,8 @@ const MODES = {
   },
 }
 const SHAPES = ['disc', 'square', 'cross', 'hexagon', 'triangle', 'mixed'] // same order as in draw.wgsl
-// Fewer and bigger grains, for shapes that can be told apart. ?shape=cross in the address starts with them
-const BIG = { count: 16384, size: 0.009 }
+// Fewer, bigger and more even grains, for shapes that can be told apart. ?shape=cross in the address starts with them
+const BIG = { count: 16384, size: 0.0065, jitter: 0.3 }
 const FILL = 0.76 // how much of the smallest side of the screen the sphere takes
 const START = { longitude: 15, latitude: 18 } // what faces the eye at first, in degrees
 const MAX_TILT = 1.4 // in radians, short of the poles
