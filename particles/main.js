@@ -39,7 +39,7 @@ const settings = {
   ripple: 0, // how far the surface moves, when the radius of the sphere is 1
   dust: 5, // how far a few loose grains hover, 1 is about a tenth of the radius
   push: 0.15, // how hard the pointer brushes grains off. A click has its own force
-  filmGrain: 0.12, // from 0 to 1
+  filmGrain: 0.5, // from 0 to 1
   distance: 1.5, // from the eye to the center of the sphere. Close, so that the back looks smaller
   spin: 0.25, // radians per second
   trail: 0.2, // how long the trail of a grain lasts, in seconds. 0 for no trail
