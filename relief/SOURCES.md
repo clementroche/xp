@@ -25,3 +25,7 @@ They give the height of the rock, under the seas and under the ice. They stop at
   2015. All rights reserved;
 - United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data
   courtesy of the U.S. Geological Survey.
+
+# Plates
+
+`plates.json` has the borders of the tectonic plates from [tectonicplates](https://github.com/fraxen/tectonicplates) by Hugo Ahlenius, Nordpil and Peter Bird, under the [Open Data Commons Attribution License](http://opendatacommons.org/licenses/by/1.0/), rounded to 0.01 degree. They were published by Peter Bird in _An updated digital model of plate boundaries_, 2003.
