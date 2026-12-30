@@ -66,23 +66,30 @@ fn getLevel(angle: f32) -> f32 {
   return max(0.0, log2(angle * f32(textureDimensions(heights).x) / (2.0 * PI)));
 }
 
-// A cubic B-spline, as straight blends would give contours with corners
+// The weights of a cubic B-spline
+fn getWeights(t: f32) -> vec4f {
+  let s = 1.0 - t;
+  return vec4f(s * s * s, 4.0 - 6.0 * t * t + 3.0 * t * t * t, 4.0 - 6.0 * s * s + 3.0 * s * s * s, t * t * t) / 6.0;
+}
+
+// Straight blends would give contours with corners. The sampler is not used, as its blends are too
+// coarse for lines this thin
 fn getSmoothLevel(place: vec2f, level: i32) -> f32 {
-  let size = vec2f(textureDimensions(heights, level));
-  let texel = place * size - 0.5;
-  let t = fract(texel);
-  let corner = floor(texel);
-  let w0 = (1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0;
-  let w1 = (4.0 - 6.0 * t * t + 3.0 * t * t * t) / 6.0;
-  let w3 = t * t * t / 6.0;
-  let w2 = 1.0 - w0 - w1 - w3;
-  let near = (corner - 0.5 + w1 / (w0 + w1)) / size;
-  let far = (corner + 1.5 + w3 / (w2 + w3)) / size;
-  let share = w2 + w3;
-  let l = f32(level);
-  let top = mix(textureSampleLevel(heights, linear, near, l).x, textureSampleLevel(heights, linear, vec2f(far.x, near.y), l).x, share.x);
-  let bottom = mix(textureSampleLevel(heights, linear, vec2f(near.x, far.y), l).x, textureSampleLevel(heights, linear, far, l).x, share.x);
-  return mix(top, bottom, share.y);
+  let size = vec2i(textureDimensions(heights, level));
+  let texel = place * vec2f(size) - 0.5;
+  let corner = vec2i(floor(texel));
+  let columns = getWeights(fract(texel.x));
+  let rows = getWeights(fract(texel.y));
+  var height = 0.0;
+  for (var y = 0; y < 4; y++) {
+    var row = vec4f();
+    for (var x = 0; x < 4; x++) {
+      let at = corner + vec2i(x, y) - 1;
+      row[x] = textureLoad(heights, vec2i((at.x + size.x) % size.x, clamp(at.y, 0, size.y - 1)), level).x;
+    }
+    height += dot(row, columns) * rows[y];
+  }
+  return height;
 }
 
 fn getSmoothHeight(direction: vec3f) -> f32 {

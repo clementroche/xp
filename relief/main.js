@@ -33,8 +33,8 @@ const settings = {
   coastWidth: 2.2,
   gridWidth: 1,
   plateWidth: 2, // 0 for no plates
-  interval: 1000, // between two contours, in meters. Halved each time the view gets twice as close
-  smoothing: 1.6, // of the contours, each step is twice as smooth
+  interval: 500, // between two contours, in meters. Halved each time the view gets twice as close
+  smoothing: 2.4, // of the contours, each step is twice as smooth
   shading: 0, // from 0 to 1, how much of the light of the clay shows on the map
   // The clay
   color: '#e9e2d4',
