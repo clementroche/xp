@@ -14,6 +14,9 @@ const MODES = {
     trailBlend: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
   },
 }
+const SHAPES = ['disc', 'square', 'cross', 'hexagon', 'triangle', 'mixed'] // same order as in draw.wgsl
+// Fewer, bigger and more even grains, for shapes that can be told apart. ?shape=cross in the address starts with them
+const BIG = { count: 16384, size: 0.0065, jitter: 0.3 }
 const FILL = 0.76 // how much of the smallest side of the screen the sphere takes
 const START = { longitude: 15, latitude: 18 } // what faces the eye at first, in degrees
 const MAX_TILT = 1.4 // in radians, short of the poles
@@ -32,6 +35,7 @@ const settings = {
   additive: true,
   jitter: 1, // how far a grain may be from its even place, 1 is the space between two grains
   count: MAX_COUNT,
+  shape: 'disc',
   wander: 0.01, // how far a grain strays from its place over time, when the radius of the sphere is 1
   wanderSpeed: 3, // in radians per second
   size: 0.002, // radius of a grain, when the radius of the sphere is 1
@@ -48,6 +52,9 @@ const settings = {
   spin: 0.12, // radians per second
   trail: 0.2, // how long the trail of a grain lasts, in seconds. 0 for no trail
 }
+
+const shape = new URLSearchParams(location.search).get('shape')
+if (SHAPES.includes(shape)) Object.assign(settings, BIG, { shape })
 
 const getFocal = () => FILL * Math.sqrt(settings.distance ** 2 - 1)
 
@@ -412,7 +419,7 @@ async function init() {
       (focal * side) / canvas.width, (focal * side) / canvas.height, distance, 2 / (focal * side),
       size, mode, settings.light, settings.sizeRandom,
       settings.sizeNoise, settings.noiseScale, settings.ripple, settings.dust,
-      settings.wander, wanderTime, settings.back, 0,
+      settings.wander, wanderTime, settings.back, SHAPES.indexOf(settings.shape),
     ]))
 
     const { background } = modes[mode]
@@ -486,7 +493,7 @@ async function init() {
 
   if (isLocal) {
     import('./debug.js')
-      .then(({ createDebugger }) => createDebugger(settings, { maxCount: MAX_COUNT }))
+      .then(({ createDebugger }) => createDebugger(settings, { maxCount: MAX_COUNT, shapes: SHAPES }))
       .catch(console.error)
   }
 }

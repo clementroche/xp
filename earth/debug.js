@@ -28,7 +28,7 @@ function createCounter() {
   return () => rate
 }
 
-export async function createDebugger(settings, { maxCount }) {
+export async function createDebugger(settings, { maxCount, shapes }) {
   await Promise.all([
     load('link', { rel: 'stylesheet', href: getUrl('styles.css') }),
     load('script', { src: getUrl('browser.global.js') }),
@@ -39,6 +39,7 @@ export async function createDebugger(settings, { maxCount }) {
   const dial = createDialKit('earth', {
     fps: { type: 'monitor', read: createCounter(), min: 0, decimals: 0, interval: 500 },
     additive: settings.additive,
+    shape: { type: 'select', options: shapes, default: settings.shape },
     light: [settings.light, 0, 1, 0.01],
     filmGrain: [settings.filmGrain, 0, 1, 0.01],
     trail: [settings.trail, 0, 1, 0.01],
@@ -68,7 +69,7 @@ export async function createDebugger(settings, { maxCount }) {
     },
   })
 
-  dial.subscribe(({ additive, light, filmGrain, trail, spread, size, elevation, pointer, camera }) =>
-    Object.assign(settings, { additive, light, filmGrain, trail }, spread, size, elevation, pointer, camera),
+  dial.subscribe(({ additive, shape, light, filmGrain, trail, spread, size, elevation, pointer, camera }) =>
+    Object.assign(settings, { additive, shape, light, filmGrain, trail }, spread, size, elevation, pointer, camera),
   )
 }

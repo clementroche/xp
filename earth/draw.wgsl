@@ -10,6 +10,7 @@ struct Vertex {
   @location(1) @interpolate(flat) radius: f32, // in pixels
   @location(2) @interpolate(flat) ink: vec3f,
   @location(3) @interpolate(flat) opacity: f32,
+  @location(4) @interpolate(flat) shape: u32,
 }
 
 // When the radius of a grain is 1. The position is in the world
@@ -56,6 +57,36 @@ fn getCoverage(radius: f32, distance: f32) -> f32 {
   return saturate(shown + 0.5 - distance) * min(1.0, pow(radius / shown, 2.0));
 }
 
+// In the order of SHAPES in main.js, and the last one mixes them all
+fn getShape(i: u32) -> u32 {
+  let shape = u32(scene.shape);
+  return select(shape, u32(fract(homes[i].w * 3571.3) * 5.0), shape == 5u);
+}
+
+// How far a place is from the edge of a grain, below 0 inside. All the shapes cover as much as the
+// disc of the same radius, so that none is brighter
+fn getEdge(place: vec2f, radius: f32, shape: u32) -> f32 {
+  let p = abs(place);
+  switch shape {
+    case 1u: { // square
+      return max(p.x, p.y) - 0.886 * radius;
+    }
+    case 2u: { // cross
+      let bar = vec2f(1.189, 0.396) * radius;
+      return min(max(p.x - bar.x, p.y - bar.y), max(p.x - bar.y, p.y - bar.x));
+    }
+    case 3u: { // hexagon
+      return max(p.x, p.x * 0.5 + p.y * 0.866) - 0.952 * radius;
+    }
+    case 4u: { // triangle
+      return max(-place.y, p.x * 0.866 + place.y * 0.5) - 0.778 * radius;
+    }
+    default: { // disc
+      return length(place) - radius;
+    }
+  }
+}
+
 @vertex
 fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Vertex {
   let position = scene.rotation * grains[i].position;
@@ -68,7 +99,8 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
   out.radius = radius;
   out.ink = getInk(i);
   out.opacity = getOpacity(position);
-  out.offset = quad * (radius + 1.0);
+  out.shape = getShape(i);
+  out.offset = quad * (radius * 1.6 + 1.0); // the tip of a triangle is the farthest
   let world = position.xy + out.offset * scene.pixel * depth;
   out.clip = vec4f(world * scene.scale, 0.0, depth);
   // Nothing to draw, or too close to the eye
@@ -78,7 +110,9 @@ fn vertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -
 
 @fragment
 fn fragment(in: Vertex) -> @location(0) vec4f {
-  let alpha = getCoverage(in.radius, length(in.offset)) * in.opacity;
+  // As a distance from the center, for getCoverage
+  let shown = max(in.radius, 0.5);
+  let alpha = getCoverage(in.radius, shown + getEdge(in.offset, shown, in.shape)) * in.opacity;
   // Inks multiply what is already there: two of them give blue, red or green, and all three give
   // black. Lights add up: two of them give yellow, cyan or magenta, and all three give white.
   let nothing = vec3f(1.0 - scene.additive);
