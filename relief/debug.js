@@ -28,7 +28,7 @@ function createCounter() {
   return () => rate
 }
 
-export async function createDebugger(settings, { minDistance, maxDistance }) {
+export async function createDebugger(settings, { looks, minDistance, maxDistance }) {
   await Promise.all([
     load('link', { rel: 'stylesheet', href: getUrl('styles.css') }),
     load('script', { src: getUrl('browser.global.js') }),
@@ -39,8 +39,28 @@ export async function createDebugger(settings, { minDistance, maxDistance }) {
   const dial = createDialKit('relief', {
     fps: { type: 'monitor', read: createCounter(), min: 0, decimals: 0, interval: 500 },
     exaggeration: [settings.exaggeration, 1, 100, 1],
-    color: settings.color,
-    background: settings.background,
+    look: { type: 'select', options: looks, default: settings.look },
+    flat: settings.flat,
+    map: {
+      interval: [settings.interval, 100, 4000, 100],
+      smoothing: [settings.smoothing, 0, 5, 0.1],
+      shading: [settings.shading, 0, 1, 0.01],
+      contourWidth: [settings.contourWidth, 0, 6, 0.1],
+      indexWidth: [settings.indexWidth, 0, 6, 0.1],
+      coastWidth: [settings.coastWidth, 0, 6, 0.1],
+      gridWidth: [settings.gridWidth, 0, 6, 0.1],
+      plateWidth: [settings.plateWidth, 0, 6, 0.1],
+      paper: settings.paper,
+      contour: settings.contour,
+      index: settings.index,
+      coast: settings.coast,
+      grid: settings.grid,
+      plate: settings.plate,
+    },
+    clay: {
+      color: settings.color,
+      background: settings.background,
+    },
     light: {
       lightAngle: [settings.lightAngle, 0, 360, 1],
       lightHeight: [settings.lightHeight, -20, 90, 1],
@@ -55,10 +75,11 @@ export async function createDebugger(settings, { minDistance, maxDistance }) {
     },
   })
 
-  let { distance } = settings
-  dial.subscribe(({ exaggeration, color, background, light, camera }) => {
-    Object.assign(settings, { exaggeration, color, background }, light, { spin: camera.spin })
-    // The wheel moves the camera too, so only a change of the slider counts
+  // The wheel moves the camera and a click unrolls the globe too, so only a change of the panel counts
+  let { distance, flat } = settings
+  dial.subscribe(({ exaggeration, look, map, clay, light, camera, ...values }) => {
+    Object.assign(settings, { exaggeration, look }, map, clay, light, { spin: camera.spin })
     if (camera.distance !== distance) settings.distance = distance = camera.distance
+    if (values.flat !== flat) settings.flat = flat = values.flat
   })
 }
