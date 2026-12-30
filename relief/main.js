@@ -33,7 +33,7 @@ const settings = {
   coastWidth: 2.2,
   gridWidth: 1,
   plateWidth: 2, // 0 for no plates
-  interval: 500, // between two contours, in meters. Halved each time the view gets twice as close
+  interval: 1000, // between two contours, in meters. Halved each time the view gets twice as close
   smoothing: 2.4, // of the contours, each step is twice as smooth
   shading: 0, // from 0 to 1, how much of the light of the clay shows on the map
   // The clay
@@ -347,7 +347,7 @@ async function init() {
     last = now
     // A throw slows down until only the spin is left
     view.speed *= Math.exp(-1.6 * delta)
-    if (!drag) view.yaw += delta * ((still ? 0 : settings.spin) + view.speed)
+    if (!drag) view.yaw += delta * ((still || settings.flat ? 0 : settings.spin) + view.speed)
     view.distance += (settings.distance - view.distance) * (1 - Math.exp(-10 * delta))
     view.exaggeration += (settings.exaggeration - view.exaggeration) * (1 - Math.exp(-2.5 * delta))
     resize()

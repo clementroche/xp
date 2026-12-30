@@ -7,6 +7,7 @@ const SHADOW_STEPS = 28;
 const SKY_SIDES = 8;
 const SKY_STEPS = 4;
 const GRID = vec2u(1536, 768); // cells, same as in main.js
+const MAX_LATITUDE = 1.4818; // of the flat map, 84.9 degrees as in main.js
 const GRATICULE = 15.0; // degrees between two lines of the grid
 
 struct Scene {
@@ -72,27 +73,37 @@ fn getWeights(t: f32) -> vec4f {
   return vec4f(s * s * s, 4.0 - 6.0 * t * t + 3.0 * t * t * t, 4.0 - 6.0 * s * s + 3.0 * s * s * s, t * t * t) / 6.0;
 }
 
-// Straight blends would give contours with corners. The sampler is not used, as its blends are too
+// How fast they change
+fn getSlopes(t: f32) -> vec4f {
+  let s = 1.0 - t;
+  return vec4f(-s * s, 3.0 * t * t - 4.0 * t, 4.0 * s - 3.0 * s * s, t * t) / 2.0;
+}
+
+// The height, then how much it changes with the longitude and with the latitude. Straight blends would give contours with corners. The sampler is not used, as its blends are too
 // coarse for lines this thin
-fn getSmoothLevel(place: vec2f, level: i32) -> f32 {
+fn getSmoothLevel(place: vec2f, level: i32) -> vec3f {
   let size = vec2i(textureDimensions(heights, level));
   let texel = place * vec2f(size) - 0.5;
   let corner = vec2i(floor(texel));
-  let columns = getWeights(fract(texel.x));
-  let rows = getWeights(fract(texel.y));
-  var height = 0.0;
+  let t = fract(texel);
+  let columns = getWeights(t.x);
+  let rows = getWeights(t.y);
+  let columnSlopes = getSlopes(t.x);
+  let rowSlopes = getSlopes(t.y);
+  var height = vec3f();
   for (var y = 0; y < 4; y++) {
     var row = vec4f();
     for (var x = 0; x < 4; x++) {
       let at = corner + vec2i(x, y) - 1;
       row[x] = textureLoad(heights, vec2i((at.x + size.x) % size.x, clamp(at.y, 0, size.y - 1)), level).x;
     }
-    height += dot(row, columns) * rows[y];
+    let along = dot(row, columns);
+    height += vec3f(along * rows[y], dot(row, columnSlopes) * rows[y], along * rowSlopes[y]);
   }
-  return height;
+  return height * vec3f(1.0, f32(size.x) / (2.0 * PI), -f32(size.y) / PI);
 }
 
-fn getSmoothHeight(direction: vec3f) -> f32 {
+fn getSmoothHeight(direction: vec3f) -> vec3f {
   let level = clamp(getLevel(scene.pixel * scene.ratio) + scene.smoothing, 0.0, 8.0);
   let place = getPlace(direction);
   return mix(getSmoothLevel(place, i32(level)), getSmoothLevel(place, i32(level) + 1), fract(level));
@@ -100,7 +111,7 @@ fn getSmoothHeight(direction: vec3f) -> f32 {
 
 // The rock, or its smooth version that the contours follow
 fn getGround(direction: vec3f, level: f32) -> f32 {
-  if (scene.isMap > 0.5) { return toRadius(direction, getSmoothHeight(direction)); }
+  if (scene.isMap > 0.5) { return toRadius(direction, getSmoothHeight(direction).x); }
   return getRadius(direction, level);
 }
 
@@ -110,7 +121,7 @@ fn project(turn: f32, latitude: f32, lift: f32) -> vec4f {
   let radius = getGround(direction, getLevel(PI / f32(GRID.y)));
   let globe = scene.rotation * (direction * (radius + lift));
   // The projection of Mercator, that keeps shapes
-  let plane = vec3f(turn, asinh(tan(clamp(latitude, -1.56, 1.56))) - scene.center.y, 1.0 + lift);
+  let plane = vec3f(turn, asinh(tan(clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE))) - scene.center.y, 1.0 + lift);
   let world = mix(globe, plane, scene.flatness);
   let depth = scene.distance - world.z;
   let near = 0.05;
@@ -214,14 +225,16 @@ fn getClay(direction: vec3f, color: vec3f, background: vec3f) -> vec3f {
 fn getLines(value: f32, change: f32, width: f32) -> f32 {
   let gap = abs(value - round(value)) / max(change, 1e-5);
   let line = saturate(width * scene.ratio * 0.5 + 0.5 - gap);
-  let tint = min(width * scene.ratio * change, 0.75);
-  return mix(line, tint, smoothstep(0.2, 0.5, change));
+  let tint = min(width * scene.ratio * change, 0.4);
+  return mix(line, tint, smoothstep(0.25, 0.5, change));
 }
 
 // Inks are blended as they are seen, like the colors of a page
 fn getMap(angles: vec2f, direction: vec3f) -> vec3f {
-  let height = getSmoothHeight(direction);
-  let change = fwidth(height);
+  let ground = getSmoothHeight(direction);
+  let height = ground.x;
+  // From a pixel to the next. fwidth(height) would be the same for four pixels, and lines would be jagged
+  let change = length(vec2f(dot(ground.yz, dpdx(angles)), dot(ground.yz, dpdy(angles))));
   let degrees = angles * 180.0 / PI / GRATICULE;
   let turn = fwidth(degrees);
 
