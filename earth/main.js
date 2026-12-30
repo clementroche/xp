@@ -32,7 +32,7 @@ const settings = {
   additive: true,
   jitter: 1, // how far a grain may be from its even place, 1 is the space between two grains
   count: MAX_COUNT,
-  wander: 0.008, // how far a grain strays from its place over time, when the radius of the sphere is 1
+  wander: 0.01, // how far a grain strays from its place over time, when the radius of the sphere is 1
   wanderSpeed: 3, // in radians per second
   size: 0.002, // radius of a grain, when the radius of the sphere is 1
   sizeRandom: 0.38, // from 0 to 1, how much the size changes from a grain to another
@@ -40,9 +40,9 @@ const settings = {
   noiseScale: 0.1, // higher for smaller patches
   light: 0, // from 0 to 1, how much the light and the edge hide grains
   ripple: 0, // how far the surface moves, when the radius of the sphere is 1
-  dust: 1, // how far a few loose grains hover, 1 is about a tenth of the radius
+  dust: 0.5, // how far a few loose grains hover, 1 is about a tenth of the radius
   push: 0.15, // how hard the pointer brushes grains off. A click has its own force
-  filmGrain: 0.12, // from 0 to 1
+  filmGrain: 0.25, // from 0 to 1
   back: 0.12, // from 0 to 1, how much of the far side shows through the globe
   distance: 3.2, // from the eye to the center of the sphere
   spin: 0.12, // radians per second
